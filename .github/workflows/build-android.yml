@@ -1,0 +1,84 @@
+name: Build ArkMind Mobile (Android APK)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Ensure Android SDK Platform 35 & Build-Tools 35.0.0
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> $GITHUB_ENV
+          yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Compile, package and sign ArkMind.apk
+        run: |
+          set -euo pipefail
+          SDK_ROOT="$ANDROID_SDK_ROOT"
+          ANDROID_JAR="$SDK_ROOT/platforms/android-35/android.jar"
+          BUILD_TOOLS="$SDK_ROOT/build-tools/35.0.0"
+          SRC_DIR="apps/mobile/app/src/main"
+          WORK_DIR="$(mktemp -d)"
+          OUT_DIR="apps/mobile/output"
+          mkdir -p "$WORK_DIR/classes" "$WORK_DIR/dex" "$OUT_DIR"
+
+          find "$SRC_DIR/java" -name "*.java" > "$WORK_DIR/sources.txt"
+          javac -encoding UTF-8 -Xlint:-options -source 8 -target 8 \
+            -bootclasspath "$ANDROID_JAR" \
+            -d "$WORK_DIR/classes" @"$WORK_DIR/sources.txt"
+
+          jar cf "$WORK_DIR/classes.jar" -C "$WORK_DIR/classes" .
+          "$BUILD_TOOLS/d8" --min-api 26 --lib "$ANDROID_JAR" --output "$WORK_DIR/dex" "$WORK_DIR/classes.jar"
+
+          "$BUILD_TOOLS/aapt2" compile --dir "$SRC_DIR/res" -o "$WORK_DIR/resources.zip"
+          "$BUILD_TOOLS/aapt2" link -I "$ANDROID_JAR" \
+            --manifest "$SRC_DIR/AndroidManifest.xml" \
+            -o "$WORK_DIR/unsigned.apk" "$WORK_DIR/resources.zip"
+
+          (cd "$WORK_DIR/dex" && zip -q "$WORK_DIR/unsigned.apk" *.dex)
+          "$BUILD_TOOLS/zipalign" -f 4 "$WORK_DIR/unsigned.apk" "$WORK_DIR/aligned.apk"
+
+          KEYSTORE="$WORK_DIR/arkmind-ci.p12"
+          KEY_PASS="arkmind-ci-release-key"
+          keytool -genkeypair -alias arkmind -keystore "$KEYSTORE" -storetype PKCS12 \
+            -storepass "$KEY_PASS" -keyalg RSA -keysize 3072 -sigalg SHA256withRSA \
+            -validity 10000 -dname "CN=ArkMind Mobile, O=ArkMind"
+
+          "$BUILD_TOOLS/apksigner" sign --ks "$KEYSTORE" --ks-key-alias arkmind \
+            --ks-pass "pass:$KEY_PASS" --v4-signing-enabled false \
+            --out "$OUT_DIR/ArkMind.apk" "$WORK_DIR/aligned.apk"
+          "$BUILD_TOOLS/apksigner" verify --verbose "$OUT_DIR/ArkMind.apk"
+          "$BUILD_TOOLS/zipalign" -c 4 "$OUT_DIR/ArkMind.apk"
+
+          SHA256="$(sha256sum "$OUT_DIR/ArkMind.apk" | awk '{print $1}')"
+          cat > "$OUT_DIR/latest.json" <<EOF
+          {
+            "versionCode": 17,
+            "versionName": "4.0.0",
+            "apkFile": "ArkMind.apk",
+            "sha256": "$SHA256",
+            "changelog": "ArkMind Mobile v4.0.0: 统一品牌升级、标准 YAML Frontmatter 日报格式、桌面端配对串一键绑定与桌面知识简报离线检索。"
+          }
+          EOF
+          ls -lh "$OUT_DIR"
+
+      - name: Upload ArkMind Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ArkMind-Mobile-Android
+          retention-days: 30
+          path: |
+            apps/mobile/output/ArkMind.apk
+            apps/mobile/output/latest.json

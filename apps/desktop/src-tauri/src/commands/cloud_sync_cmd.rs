@@ -1,0 +1,40 @@
+use std::path::Path;
+
+use crate::cloud_sync::engine;
+use crate::cloud_sync::types::{
+    CloudSyncConfig, CloudSyncRunReport, CloudSyncStatus, CloudSyncTestResult,
+};
+
+#[tauri::command]
+pub fn cloud_sync_get_config(project_path: String) -> Result<CloudSyncConfig, String> {
+    Ok(engine::load_config(Path::new(&project_path)))
+}
+
+#[tauri::command]
+pub fn cloud_sync_save_config(
+    project_path: String,
+    config: CloudSyncConfig,
+) -> Result<CloudSyncConfig, String> {
+    engine::save_config(Path::new(&project_path), &config)
+}
+
+#[tauri::command]
+pub fn cloud_sync_status(project_path: String) -> Result<CloudSyncStatus, String> {
+    Ok(engine::get_status(Path::new(&project_path)))
+}
+
+#[tauri::command]
+pub async fn cloud_sync_test_connection(config: CloudSyncConfig) -> Result<CloudSyncTestResult, String> {
+    Ok(engine::test_connection(&config).await)
+}
+
+#[tauri::command]
+pub async fn cloud_sync_run_now(project_path: String) -> Result<CloudSyncRunReport, String> {
+    engine::run_sync_once(Path::new(&project_path)).await
+}
+
+#[tauri::command]
+pub fn cloud_sync_export_pairing_uri(project_path: String) -> Result<String, String> {
+    let cfg = engine::load_config(Path::new(&project_path));
+    engine::build_pairing_uri(&cfg)
+}

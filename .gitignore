@@ -1,0 +1,23 @@
+# Dependencies & builds
+node_modules/
+dist/
+target/
+*.apk
+*.aab
+*.msi
+*.exe
+.DS_Store
+Thumbs.db
+
+# Local secrets & signing
+.env
+.env.local
+*.p12
+*.jks
+*.keystore
+*.dpapi
+config.json
+
+# IDE
+.vscode/
+.idea/

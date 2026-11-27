@@ -1,0 +1,958 @@
+package local.weixindigest;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import java.net.URI;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+final class AppConfig {
+    private static final String PREFS_NAME = "private_settings";
+
+    private static final String KEY_WEBDAV_URL = "webdav_url";
+    private static final String KEY_WEBDAV_USER = "webdav_user";
+    private static final String KEY_WEBDAV_PASS = "webdav_pass";
+    private static final String KEY_WEBDAV_ORGANIZE_YM = "webdav_organize_ym";
+    private static final String KEY_V1_MIGRATED = "v1_migrated_notice";
+
+    private static final String KEY_LLM_ENABLED = "llm_enabled";
+    private static final String KEY_LLM_FALLBACK = "llm_fallback_local";
+    private static final String KEY_LLM_BASE_URL = "llm_base_url";
+    private static final String KEY_LLM_MODEL = "llm_model";
+    private static final String KEY_LLM_API_KEY = "llm_api_key";
+    private static final String KEY_LLM_API_FORMAT = "llm_api_format";
+    private static final String KEY_INCLUDE_RAW = "include_raw_details";
+
+    // Digest push content category toggles
+    private static final String KEY_PUSH_DAILY_SUMMARY = "push_daily_summary";
+    private static final String KEY_PUSH_WEATHER_STEPS = "push_weather_steps";
+    private static final String KEY_PUSH_TODOS = "push_todos";
+    private static final String KEY_PUSH_PHOTO_NOTES = "push_photo_notes";
+    private static final String KEY_PUSH_MEALS = "push_meals";
+    private static final String KEY_PUSH_STATS = "push_stats";
+
+    // Daily summary fallback/status notice
+    private static final String KEY_LAST_SUMMARY_NOTICE = "last_summary_notice";
+
+    // Health notification capture
+    private static final String KEY_HEALTH_NOTIF_ENABLED = "health_notif_enabled";
+    private static final String KEY_CUSTOM_HEALTH_PKGS = "custom_health_pkgs";
+
+    // Weather & Steps settings
+    private static final String KEY_WEATHER_AUTO_LOC = "weather_auto_location";
+    private static final String KEY_WEATHER_CITY = "weather_city";
+    private static final String KEY_WEATHER_LAT = "weather_lat";
+    private static final String KEY_WEATHER_LON = "weather_lon";
+    private static final String KEY_STEPS_AUTO = "steps_auto_enabled";
+    private static final String KEY_STEP_LAST_DAY = "step_last_day";
+    private static final String KEY_STEP_LAST_RAW = "step_last_raw";
+    private static final String KEY_STEP_DAY_ACCUM = "step_day_accum";
+    private static final String KEY_STEP_LAST_SAMPLE_MS = "step_last_sample_ms";
+
+    // Vision LLM settings (multimodal food recognition)
+    private static final String KEY_VISION_USE_MAIN = "vision_use_main";
+    private static final String KEY_VISION_BASE_URL = "vision_base_url";
+    private static final String KEY_VISION_MODEL = "vision_model";
+    private static final String KEY_VISION_API_KEY = "vision_api_key";
+    private static final String KEY_VISION_API_FORMAT = "vision_api_format";
+
+    // Auto-update settings
+    private static final String KEY_AUTO_UPDATE_ENABLED = "auto_update_enabled";
+    private static final String KEY_UPDATE_CHANNEL = "update_channel";
+    private static final String KEY_UPDATE_WEBDAV_URL = "update_webdav_url";
+    private static final String KEY_UPDATE_GITHUB_REPO = "update_github_repo";
+    private static final String KEY_UPDATE_GITHUB_TOKEN = "update_github_token";
+    private static final String KEY_UPDATE_CUSTOM_URL = "update_custom_url";
+    private static final String KEY_LAST_UPDATE_CHECK_MS = "last_update_check_ms";
+    private static final String KEY_IGNORED_UPDATE_VER = "ignored_update_ver";
+
+    // Todo planner settings
+    private static final String KEY_TODO_LOOKBACK_DAYS = "todo_lookback_days";
+    private static final String KEY_TODO_AUTO_ON_SYNC = "todo_auto_on_sync";
+    private static final String KEY_LAST_TODO_GEN_DAY = "last_todo_gen_day";
+    private static final String KEY_LAST_TODO_GEN_MS = "last_todo_gen_ms";
+    private static final String KEY_LAST_TODO_GEN_SUMMARY = "last_todo_gen_summary";
+
+    private static final String KEY_SOURCES_CSV = "enabled_sources_csv";
+    private static final String KEY_CUSTOM_CCWORK = "custom_ccwork_pkgs";
+
+    private static final String KEY_SYNC_MODE = "sync_mode";
+    private static final String KEY_DAILY_HOUR = "daily_hour";
+    private static final String KEY_DAILY_MINUTE = "daily_minute";
+    private static final String KEY_INTERVAL_MIN = "interval_minutes";
+
+    private static final String KEY_LAST_SYNC_MS = "last_sync_ms";
+    private static final String KEY_LAST_SYNC_SUMMARY = "last_sync_summary";
+    private static final String KEY_LAST_ERROR = "last_error";
+
+    static final String DEFAULT_LLM_BASE_URL = "https://openrouter.ai/api/v1";
+    static final String DEFAULT_LLM_MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free";
+
+    static final String UPDATE_CHANNEL_WEBDAV = "webdav";
+    static final String UPDATE_CHANNEL_GITHUB = "github";
+    static final String UPDATE_CHANNEL_CUSTOM = "custom_url";
+    static final String DEFAULT_GITHUB_REPO = "jianghaixiaozhou/PhoneDailyReport";
+
+    private final SharedPreferences prefs;
+
+    private AppConfig(Context context) {
+        prefs = context.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        migrateV1IfNeeded();
+    }
+
+    static AppConfig get(Context context) {
+        return new AppConfig(context);
+    }
+
+    private void migrateV1IfNeeded() {
+        if (prefs.contains(KEY_WEBDAV_URL)) return;
+        String legacy = prefs.getString("pair", null);
+        if (legacy == null || legacy.trim().isEmpty()) return;
+        try {
+            JSONObject obj = new JSONObject(legacy);
+            String url = obj.optString("url", "").trim();
+            String user = obj.optString("username", "").trim();
+            String pass = obj.optString("password", "");
+            if (url.toLowerCase(Locale.ROOT).startsWith("https://") && !user.isEmpty() && !pass.isEmpty()) {
+                prefs.edit()
+                        .putString(KEY_WEBDAV_URL, url)
+                        .putString(KEY_WEBDAV_USER, user)
+                        .putString(KEY_WEBDAV_PASS, pass)
+                        .putBoolean(KEY_V1_MIGRATED, true)
+                        .apply();
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    String getWebdavUrl() {
+        return prefs.getString(KEY_WEBDAV_URL, "");
+    }
+
+    String getWebdavUser() {
+        return prefs.getString(KEY_WEBDAV_USER, "");
+    }
+
+    String getWebdavPass() {
+        return prefs.getString(KEY_WEBDAV_PASS, "");
+    }
+
+    boolean isOrganizeByYearMonth() {
+        return prefs.getBoolean(KEY_WEBDAV_ORGANIZE_YM, true);
+    }
+
+    void setOrganizeByYearMonth(boolean enabled) {
+        prefs.edit().putBoolean(KEY_WEBDAV_ORGANIZE_YM, enabled).apply();
+    }
+
+    boolean hasWebdav() {
+        return !getWebdavUrl().trim().isEmpty()
+                && !getWebdavUser().trim().isEmpty()
+                && !getWebdavPass().isEmpty();
+    }
+
+    boolean isV1MigratedNotice() {
+        return prefs.getBoolean(KEY_V1_MIGRATED, false);
+    }
+
+    void saveWebdav(String url, String user, String passOrEmptyKeep) throws Exception {
+        saveWebdav(url, user, passOrEmptyKeep, isOrganizeByYearMonth());
+    }
+
+    void saveWebdav(String url, String user, String passOrEmptyKeep, boolean organizeByYearMonth)
+            throws Exception {
+        String normalized = WebDavClient.normalizeDirUrl(url).toString();
+        String u = user == null ? "" : user.trim();
+        if (u.isEmpty()) throw new IllegalArgumentException("WebDAV 账号不能为空");
+        String effectivePass = (passOrEmptyKeep == null || passOrEmptyKeep.isEmpty())
+                ? getWebdavPass() : passOrEmptyKeep;
+        if (effectivePass.isEmpty()) throw new IllegalArgumentException("WebDAV 密码不能为空");
+        prefs.edit()
+                .putString(KEY_WEBDAV_URL, normalized)
+                .putString(KEY_WEBDAV_USER, u)
+                .putString(KEY_WEBDAV_PASS, effectivePass)
+                .putBoolean(KEY_WEBDAV_ORGANIZE_YM, organizeByYearMonth)
+                .putBoolean(KEY_V1_MIGRATED, false)
+                .remove(KEY_LAST_ERROR)
+                .apply();
+    }
+
+    boolean isLlmEnabled() {
+        return prefs.getBoolean(KEY_LLM_ENABLED, hasLlmCredentials());
+    }
+
+    boolean isLlmFallbackLocal() {
+        return prefs.getBoolean(KEY_LLM_FALLBACK, true);
+    }
+
+    boolean isIncludeRawDetails() {
+        return prefs.getBoolean(KEY_INCLUDE_RAW, true);
+    }
+
+    void setIncludeRawDetails(boolean include) {
+        prefs.edit().putBoolean(KEY_INCLUDE_RAW, include).apply();
+    }
+
+    boolean isPushDailySummary() {
+        return prefs.getBoolean(KEY_PUSH_DAILY_SUMMARY, true);
+    }
+
+    void setPushDailySummary(boolean enabled) {
+        prefs.edit().putBoolean(KEY_PUSH_DAILY_SUMMARY, enabled).apply();
+    }
+
+    boolean isPushWeatherSteps() {
+        return prefs.getBoolean(KEY_PUSH_WEATHER_STEPS, true);
+    }
+
+    void setPushWeatherSteps(boolean enabled) {
+        prefs.edit().putBoolean(KEY_PUSH_WEATHER_STEPS, enabled).apply();
+    }
+
+    boolean isPushTodos() {
+        return prefs.getBoolean(KEY_PUSH_TODOS, true);
+    }
+
+    void setPushTodos(boolean enabled) {
+        prefs.edit().putBoolean(KEY_PUSH_TODOS, enabled).apply();
+    }
+
+    boolean isPushPhotoNotes() {
+        return prefs.getBoolean(KEY_PUSH_PHOTO_NOTES, true);
+    }
+
+    void setPushPhotoNotes(boolean enabled) {
+        prefs.edit().putBoolean(KEY_PUSH_PHOTO_NOTES, enabled).apply();
+    }
+
+    boolean isPushMeals() {
+        return prefs.getBoolean(KEY_PUSH_MEALS, true);
+    }
+
+    void setPushMeals(boolean enabled) {
+        prefs.edit().putBoolean(KEY_PUSH_MEALS, enabled).apply();
+    }
+
+    boolean isPushStats() {
+        return prefs.getBoolean(KEY_PUSH_STATS, true);
+    }
+
+    void setPushStats(boolean enabled) {
+        prefs.edit().putBoolean(KEY_PUSH_STATS, enabled).apply();
+    }
+
+    DigestFormatter.PushSections getPushSections() {
+        return new DigestFormatter.PushSections(
+                isPushDailySummary(),
+                isPushWeatherSteps(),
+                isPushTodos(),
+                isPushPhotoNotes(),
+                isPushMeals(),
+                isIncludeRawDetails(),
+                isPushStats());
+    }
+
+    void savePushSections(DigestFormatter.PushSections sections) {
+        if (sections == null) return;
+        prefs.edit()
+                .putBoolean(KEY_PUSH_DAILY_SUMMARY, sections.dailySummary)
+                .putBoolean(KEY_PUSH_WEATHER_STEPS, sections.weatherSteps)
+                .putBoolean(KEY_PUSH_TODOS, sections.todos)
+                .putBoolean(KEY_PUSH_PHOTO_NOTES, sections.photoNotes)
+                .putBoolean(KEY_PUSH_MEALS, sections.meals)
+                .putBoolean(KEY_INCLUDE_RAW, sections.rawDetails)
+                .putBoolean(KEY_PUSH_STATS, sections.stats)
+                .apply();
+    }
+
+    String getLastSummaryNotice() {
+        return prefs.getString(KEY_LAST_SUMMARY_NOTICE, "");
+    }
+
+    void setLastSummaryNotice(String notice) {
+        prefs.edit().putString(KEY_LAST_SUMMARY_NOTICE, notice == null ? "" : notice.trim()).apply();
+    }
+
+    // --- Health Notification Capture ---
+
+    boolean isHealthNotifEnabled() {
+        return prefs.getBoolean(KEY_HEALTH_NOTIF_ENABLED, true);
+    }
+
+    void setHealthNotifEnabled(boolean enabled) {
+        prefs.edit().putBoolean(KEY_HEALTH_NOTIF_ENABLED, enabled).apply();
+    }
+
+    String getCustomHealthPkgs() {
+        return prefs.getString(KEY_CUSTOM_HEALTH_PKGS, "");
+    }
+
+    void setCustomHealthPkgs(String pkgs) {
+        prefs.edit().putString(KEY_CUSTOM_HEALTH_PKGS, pkgs == null ? "" : pkgs.trim()).apply();
+    }
+
+    // --- Weather & Steps ---
+
+    boolean isWeatherAutoLocation() {
+        return prefs.getBoolean(KEY_WEATHER_AUTO_LOC, true);
+    }
+
+    void setWeatherAutoLocation(boolean auto) {
+        prefs.edit().putBoolean(KEY_WEATHER_AUTO_LOC, auto).apply();
+    }
+
+    String getWeatherCity() {
+        return prefs.getString(KEY_WEATHER_CITY, "");
+    }
+
+    void setWeatherCity(String city) {
+        prefs.edit().putString(KEY_WEATHER_CITY, city == null ? "" : city.trim()).apply();
+    }
+
+    double getWeatherLat() {
+        String raw = prefs.getString(KEY_WEATHER_LAT, "").trim();
+        if (raw.isEmpty()) return Double.NaN;
+        try {
+            return Double.parseDouble(raw);
+        } catch (NumberFormatException ex) {
+            return Double.NaN;
+        }
+    }
+
+    double getWeatherLon() {
+        String raw = prefs.getString(KEY_WEATHER_LON, "").trim();
+        if (raw.isEmpty()) return Double.NaN;
+        try {
+            return Double.parseDouble(raw);
+        } catch (NumberFormatException ex) {
+            return Double.NaN;
+        }
+    }
+
+    boolean hasWeatherCoords() {
+        double lat = getWeatherLat();
+        double lon = getWeatherLon();
+        return !Double.isNaN(lat) && !Double.isNaN(lon)
+                && lat >= -90.0 && lat <= 90.0 && lon >= -180.0 && lon <= 180.0;
+    }
+
+    void saveWeatherLocation(String city, double lat, double lon) {
+        SharedPreferences.Editor ed = prefs.edit();
+        if (city != null) {
+            ed.putString(KEY_WEATHER_CITY, city.trim());
+        }
+        if (!Double.isNaN(lat) && !Double.isNaN(lon)) {
+            ed.putString(KEY_WEATHER_LAT, String.format(Locale.US, "%.4f", lat));
+            ed.putString(KEY_WEATHER_LON, String.format(Locale.US, "%.4f", lon));
+        }
+        ed.apply();
+    }
+
+    boolean isStepsAutoEnabled() {
+        return prefs.getBoolean(KEY_STEPS_AUTO, true);
+    }
+
+    void setStepsAutoEnabled(boolean enabled) {
+        prefs.edit().putBoolean(KEY_STEPS_AUTO, enabled).apply();
+    }
+
+    StepTracker.StepState getStepState() {
+        return new StepTracker.StepState(
+                prefs.getString(KEY_STEP_LAST_DAY, ""),
+                prefs.getLong(KEY_STEP_LAST_RAW, -1L),
+                prefs.getLong(KEY_STEP_DAY_ACCUM, 0L));
+    }
+
+    void saveStepState(StepTracker.StepState state, long sampledAtMs) {
+        if (state == null) return;
+        prefs.edit()
+                .putString(KEY_STEP_LAST_DAY, state.lastDay)
+                .putLong(KEY_STEP_LAST_RAW, state.lastRawTotal)
+                .putLong(KEY_STEP_DAY_ACCUM, state.dayAccumulated)
+                .putLong(KEY_STEP_LAST_SAMPLE_MS, sampledAtMs)
+                .apply();
+    }
+
+    long getStepLastSampleMs() {
+        return prefs.getLong(KEY_STEP_LAST_SAMPLE_MS, 0L);
+    }
+
+    void setStepLastSampleMs(long ms) {
+        prefs.edit().putLong(KEY_STEP_LAST_SAMPLE_MS, ms).apply();
+    }
+
+    String getLlmBaseUrl() {
+        return prefs.getString(KEY_LLM_BASE_URL, DEFAULT_LLM_BASE_URL);
+    }
+
+    String getLlmModel() {
+        return prefs.getString(KEY_LLM_MODEL, DEFAULT_LLM_MODEL);
+    }
+
+    String getLlmApiKey() {
+        return prefs.getString(KEY_LLM_API_KEY, "");
+    }
+
+    String getLlmApiFormat() {
+        return LlmClient.normalizeFormat(prefs.getString(KEY_LLM_API_FORMAT, LlmClient.FORMAT_AUTO));
+    }
+
+    boolean hasLlmCredentials() {
+        return !getLlmBaseUrl().trim().isEmpty()
+                && !getLlmModel().trim().isEmpty()
+                && !getLlmApiKey().trim().isEmpty();
+    }
+
+    private static String maskSecret(String secret) {
+        String k = secret == null ? "" : secret.trim();
+        if (k.isEmpty()) return "未设置";
+        if (k.length() <= 8) return "已设置（****）";
+        return k.substring(0, 4) + "…" + k.substring(k.length() - 4);
+    }
+
+    String maskedApiKey() {
+        return maskSecret(getLlmApiKey());
+    }
+
+    void saveLlm(
+            boolean enabled,
+            boolean fallbackLocal,
+            boolean includeRawDetails,
+            String baseUrl,
+            String model,
+            String apiKeyOrEmptyKeep)
+            throws Exception {
+        saveLlm(enabled, fallbackLocal, includeRawDetails, baseUrl, model, apiKeyOrEmptyKeep, getLlmApiFormat());
+    }
+
+    void saveLlm(
+            boolean enabled,
+            boolean fallbackLocal,
+            boolean includeRawDetails,
+            String baseUrl,
+            String model,
+            String apiKeyOrEmptyKeep,
+            String apiFormat)
+            throws Exception {
+        String urlTrim = baseUrl == null ? "" : baseUrl.trim();
+        String modelTrim = model == null ? "" : model.trim();
+        String fmt = LlmClient.normalizeFormat(apiFormat);
+        String effectiveKey = (apiKeyOrEmptyKeep == null || apiKeyOrEmptyKeep.trim().isEmpty())
+                ? getLlmApiKey() : apiKeyOrEmptyKeep.trim();
+        if (enabled) {
+            LlmClient.resolveEndpointUrl(urlTrim, fmt);
+            if (modelTrim.isEmpty()) throw new IllegalArgumentException("启用 AI 总结时模型名称不能为空");
+            if (effectiveKey.isEmpty()) throw new IllegalArgumentException("启用 AI 总结时 API Key 不能为空");
+        } else if (!urlTrim.isEmpty()) {
+            LlmClient.resolveEndpointUrl(urlTrim, fmt);
+        }
+        prefs.edit()
+                .putBoolean(KEY_LLM_ENABLED, enabled)
+                .putBoolean(KEY_LLM_FALLBACK, fallbackLocal)
+                .putBoolean(KEY_INCLUDE_RAW, includeRawDetails)
+                .putString(KEY_LLM_BASE_URL, urlTrim.isEmpty() ? DEFAULT_LLM_BASE_URL : urlTrim)
+                .putString(KEY_LLM_MODEL, modelTrim.isEmpty() ? DEFAULT_LLM_MODEL : modelTrim)
+                .putString(KEY_LLM_API_KEY, effectiveKey)
+                .putString(KEY_LLM_API_FORMAT, fmt)
+                .remove(KEY_LAST_ERROR)
+                .apply();
+    }
+
+    // --- Vision LLM ---
+
+    boolean isVisionUseMainApi() {
+        return prefs.getBoolean(KEY_VISION_USE_MAIN, true);
+    }
+
+    String getVisionBaseUrl() {
+        return prefs.getString(KEY_VISION_BASE_URL, "");
+    }
+
+    String getVisionModel() {
+        return prefs.getString(KEY_VISION_MODEL, "");
+    }
+
+    String getVisionApiKey() {
+        return prefs.getString(KEY_VISION_API_KEY, "");
+    }
+
+    String getVisionApiFormat() {
+        return LlmClient.normalizeFormat(prefs.getString(KEY_VISION_API_FORMAT, LlmClient.FORMAT_AUTO));
+    }
+
+    String getEffectiveVisionBaseUrl() {
+        if (isVisionUseMainApi()) return getLlmBaseUrl();
+        return getVisionBaseUrl();
+    }
+
+    String getEffectiveVisionModel() {
+        String explicit = getVisionModel().trim();
+        if (!explicit.isEmpty()) return explicit;
+        return isVisionUseMainApi() ? getLlmModel().trim() : "";
+    }
+
+    String getEffectiveVisionApiKey() {
+        if (isVisionUseMainApi()) return getLlmApiKey();
+        return getVisionApiKey();
+    }
+
+    String getEffectiveVisionApiFormat() {
+        if (isVisionUseMainApi()) return getLlmApiFormat();
+        return getVisionApiFormat();
+    }
+
+    boolean hasVisionConfigured() {
+        return !getEffectiveVisionBaseUrl().trim().isEmpty()
+                && !getEffectiveVisionModel().trim().isEmpty()
+                && !getEffectiveVisionApiKey().trim().isEmpty();
+    }
+
+    String maskedVisionApiKey() {
+        return maskSecret(getVisionApiKey());
+    }
+
+    void saveVision(
+            boolean useMainApi,
+            String baseUrl,
+            String model,
+            String apiKeyOrEmptyKeep,
+            String apiFormat)
+            throws Exception {
+        String urlTrim = baseUrl == null ? "" : baseUrl.trim();
+        String modelTrim = model == null ? "" : model.trim();
+        String fmt = LlmClient.normalizeFormat(apiFormat);
+        String effectiveKey = (apiKeyOrEmptyKeep == null || apiKeyOrEmptyKeep.trim().isEmpty())
+                ? getVisionApiKey() : apiKeyOrEmptyKeep.trim();
+        if (useMainApi) {
+            if (!urlTrim.isEmpty()) {
+                LlmClient.resolveEndpointUrl(urlTrim, fmt);
+            }
+        } else {
+            boolean anyProvided = !urlTrim.isEmpty() || !modelTrim.isEmpty() || !effectiveKey.isEmpty();
+            if (anyProvided) {
+                LlmClient.resolveEndpointUrl(urlTrim, fmt);
+                if (modelTrim.isEmpty()) throw new IllegalArgumentException("独立视觉模型名称不能为空");
+                if (effectiveKey.isEmpty()) throw new IllegalArgumentException("独立视觉模型 API Key 不能为空");
+            }
+        }
+        prefs.edit()
+                .putBoolean(KEY_VISION_USE_MAIN, useMainApi)
+                .putString(KEY_VISION_BASE_URL, urlTrim)
+                .putString(KEY_VISION_MODEL, modelTrim)
+                .putString(KEY_VISION_API_KEY, effectiveKey)
+                .putString(KEY_VISION_API_FORMAT, fmt)
+                .apply();
+    }
+
+    // --- Auto-Update ---
+
+    boolean isAutoUpdateEnabled() {
+        return prefs.getBoolean(KEY_AUTO_UPDATE_ENABLED, true);
+    }
+
+    String getUpdateChannel() {
+        String ch = prefs.getString(KEY_UPDATE_CHANNEL, UPDATE_CHANNEL_WEBDAV);
+        if (UPDATE_CHANNEL_GITHUB.equals(ch) || UPDATE_CHANNEL_CUSTOM.equals(ch)) {
+            return ch;
+        }
+        return UPDATE_CHANNEL_WEBDAV;
+    }
+
+    String getUpdateWebdavUrl() {
+        return prefs.getString(KEY_UPDATE_WEBDAV_URL, "");
+    }
+
+    String getEffectiveUpdateWebdavUrl() {
+        String explicit = getUpdateWebdavUrl().trim();
+        if (!explicit.isEmpty()) return explicit;
+        String digestUrl = getWebdavUrl().trim();
+        if (!digestUrl.isEmpty()) {
+            return AppUpdater.inferDefaultWebdavUpdateUrl(digestUrl);
+        }
+        return "";
+    }
+
+    String getUpdateGithubRepo() {
+        String r = prefs.getString(KEY_UPDATE_GITHUB_REPO, DEFAULT_GITHUB_REPO).trim();
+        return r.isEmpty() ? DEFAULT_GITHUB_REPO : r;
+    }
+
+    String getUpdateGithubToken() {
+        return prefs.getString(KEY_UPDATE_GITHUB_TOKEN, "");
+    }
+
+    String maskedGithubToken() {
+        return maskSecret(getUpdateGithubToken());
+    }
+
+    String getUpdateCustomJsonUrl() {
+        return prefs.getString(KEY_UPDATE_CUSTOM_URL, "");
+    }
+
+    long getLastUpdateCheckMs() {
+        return prefs.getLong(KEY_LAST_UPDATE_CHECK_MS, 0L);
+    }
+
+    void recordUpdateCheckNow() {
+        prefs.edit().putLong(KEY_LAST_UPDATE_CHECK_MS, System.currentTimeMillis()).apply();
+    }
+
+    long getIgnoredUpdateVersionCode() {
+        return prefs.getLong(KEY_IGNORED_UPDATE_VER, 0L);
+    }
+
+    void setIgnoredUpdateVersionCode(long versionCode) {
+        prefs.edit().putLong(KEY_IGNORED_UPDATE_VER, versionCode).apply();
+    }
+
+    private static String normalizeHttpsFileUrl(String rawUrl) throws Exception {
+        if (rawUrl == null || rawUrl.trim().isEmpty()) return "";
+        URI uri = new URI(rawUrl.trim());
+        if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null
+                || uri.getUserInfo() != null || uri.getFragment() != null) {
+            throw new IllegalArgumentException("自定义更新 JSON 地址须为合法的 https:// 地址");
+        }
+        return uri.toASCIIString();
+    }
+
+    void saveUpdateConfig(
+            boolean autoEnabled,
+            String channel,
+            String webdavUrl,
+            String githubRepo,
+            String githubTokenOrEmptyKeep,
+            String customJsonUrl)
+            throws Exception {
+        String validChannel = UPDATE_CHANNEL_WEBDAV;
+        if (UPDATE_CHANNEL_GITHUB.equals(channel)) validChannel = UPDATE_CHANNEL_GITHUB;
+        else if (UPDATE_CHANNEL_CUSTOM.equals(channel)) validChannel = UPDATE_CHANNEL_CUSTOM;
+
+        String davTrim = webdavUrl == null ? "" : webdavUrl.trim();
+        if (!davTrim.isEmpty()) {
+            davTrim = WebDavClient.normalizeDirUrl(davTrim).toString();
+        }
+        String repoTrim = githubRepo == null ? "" : githubRepo.trim();
+        if (repoTrim.isEmpty()) repoTrim = DEFAULT_GITHUB_REPO;
+        if (UPDATE_CHANNEL_GITHUB.equals(validChannel) && !repoTrim.contains("/")) {
+            throw new IllegalArgumentException("GitHub 仓库格式应为 owner/repo");
+        }
+
+        String token = (githubTokenOrEmptyKeep == null || githubTokenOrEmptyKeep.trim().isEmpty())
+                ? getUpdateGithubToken() : githubTokenOrEmptyKeep.trim();
+
+        String customNorm = normalizeHttpsFileUrl(customJsonUrl);
+        if (UPDATE_CHANNEL_CUSTOM.equals(validChannel) && customNorm.isEmpty()) {
+            throw new IllegalArgumentException("请填写自定义更新 JSON 地址");
+        }
+
+        prefs.edit()
+                .putBoolean(KEY_AUTO_UPDATE_ENABLED, autoEnabled)
+                .putString(KEY_UPDATE_CHANNEL, validChannel)
+                .putString(KEY_UPDATE_WEBDAV_URL, davTrim)
+                .putString(KEY_UPDATE_GITHUB_REPO, repoTrim)
+                .putString(KEY_UPDATE_GITHUB_TOKEN, token)
+                .putString(KEY_UPDATE_CUSTOM_URL, customNorm)
+                .apply();
+    }
+
+    // --- Todo Planner ---
+
+    static int clampLookbackDays(int days) {
+        return Math.max(1, Math.min(30, days));
+    }
+
+    int getTodoLookbackDays() {
+        return clampLookbackDays(prefs.getInt(KEY_TODO_LOOKBACK_DAYS, 7));
+    }
+
+    void setTodoLookbackDays(int days) {
+        prefs.edit().putInt(KEY_TODO_LOOKBACK_DAYS, clampLookbackDays(days)).apply();
+    }
+
+    boolean isTodoAutoOnSync() {
+        return prefs.getBoolean(KEY_TODO_AUTO_ON_SYNC, true);
+    }
+
+    void setTodoAutoOnSync(boolean auto) {
+        prefs.edit().putBoolean(KEY_TODO_AUTO_ON_SYNC, auto).apply();
+    }
+
+    String getLastTodoGenDay() {
+        return prefs.getString(KEY_LAST_TODO_GEN_DAY, "");
+    }
+
+    long getLastTodoGenMs() {
+        return prefs.getLong(KEY_LAST_TODO_GEN_MS, 0L);
+    }
+
+    String getLastTodoGenSummary() {
+        return prefs.getString(KEY_LAST_TODO_GEN_SUMMARY, "");
+    }
+
+    void recordTodoGen(String day, String summary) {
+        prefs.edit()
+                .putString(KEY_LAST_TODO_GEN_DAY, day == null ? "" : day)
+                .putLong(KEY_LAST_TODO_GEN_MS, System.currentTimeMillis())
+                .putString(KEY_LAST_TODO_GEN_SUMMARY, summary == null ? "" : summary)
+                .apply();
+    }
+
+    // --- Sources & Schedule ---
+
+    List<String> getEnabledSources() {
+        String raw = prefs.getString(KEY_SOURCES_CSV, null);
+        if (raw == null) {
+            return new ArrayList<String>(SourceCatalog.ALL_SOURCES);
+        }
+        Set<String> set = new LinkedHashSet<String>();
+        for (String tok : raw.split(",")) {
+            String t = tok.trim();
+            if (SourceCatalog.ALL_SOURCES.contains(t)) {
+                set.add(t);
+            }
+        }
+        List<String> ordered = new ArrayList<String>();
+        for (String src : SourceCatalog.ALL_SOURCES) {
+            if (set.contains(src)) ordered.add(src);
+        }
+        return ordered;
+    }
+
+    List<String> getEnabledSourceLabels() {
+        List<String> srcs = getEnabledSources();
+        List<String> labels = new ArrayList<String>(srcs.size());
+        for (String src : srcs) {
+            labels.add(SourceCatalog.labelOf(src));
+        }
+        return labels;
+    }
+
+    boolean isSourceEnabled(String source) {
+        return getEnabledSources().contains(source);
+    }
+
+    void setEnabledSources(List<String> sources) {
+        Set<String> valid = new LinkedHashSet<String>();
+        if (sources != null) {
+            for (String s : sources) {
+                if (SourceCatalog.ALL_SOURCES.contains(s)) valid.add(s);
+            }
+        }
+        StringBuilder csv = new StringBuilder();
+        for (String src : SourceCatalog.ALL_SOURCES) {
+            if (valid.contains(src)) {
+                if (csv.length() > 0) csv.append(',');
+                csv.append(src);
+            }
+        }
+        prefs.edit().putString(KEY_SOURCES_CSV, csv.toString()).apply();
+    }
+
+    void setSourceEnabled(String source, boolean enabled) {
+        List<String> current = getEnabledSources();
+        if (enabled && !current.contains(source)) current.add(source);
+        else if (!enabled) current.remove(source);
+        setEnabledSources(current);
+    }
+
+    String getCustomCcworkPkgs() {
+        return prefs.getString(KEY_CUSTOM_CCWORK, "");
+    }
+
+    void setCustomCcworkPkgs(String pkgs) {
+        prefs.edit().putString(KEY_CUSTOM_CCWORK, pkgs == null ? "" : pkgs.trim()).apply();
+    }
+
+    String getSyncMode() {
+        String mode = prefs.getString(KEY_SYNC_MODE, SyncScheduler.MODE_DAILY);
+        if (SyncScheduler.MODE_OFF.equals(mode) || SyncScheduler.MODE_INTERVAL.equals(mode)
+                || SyncScheduler.MODE_DAILY.equals(mode)) {
+            return mode;
+        }
+        return SyncScheduler.MODE_DAILY;
+    }
+
+    int getDailyHour() {
+        return SyncScheduler.clampHour(prefs.getInt(KEY_DAILY_HOUR, 23));
+    }
+
+    int getDailyMinute() {
+        return SyncScheduler.clampMinute(prefs.getInt(KEY_DAILY_MINUTE, 30));
+    }
+
+    int getIntervalMinutes() {
+        return SyncScheduler.clampIntervalMinutes(prefs.getInt(KEY_INTERVAL_MIN, 60));
+    }
+
+    void saveSchedule(String mode, int hour, int minute, int intervalMinutes) {
+        String validMode = SyncScheduler.MODE_DAILY;
+        if (SyncScheduler.MODE_OFF.equals(mode)) validMode = SyncScheduler.MODE_OFF;
+        else if (SyncScheduler.MODE_INTERVAL.equals(mode)) validMode = SyncScheduler.MODE_INTERVAL;
+        prefs.edit()
+                .putString(KEY_SYNC_MODE, validMode)
+                .putInt(KEY_DAILY_HOUR, SyncScheduler.clampHour(hour))
+                .putInt(KEY_DAILY_MINUTE, SyncScheduler.clampMinute(minute))
+                .putInt(KEY_INTERVAL_MIN, SyncScheduler.clampIntervalMinutes(intervalMinutes))
+                .apply();
+    }
+
+    long getLastSyncMs() {
+        return prefs.getLong(KEY_LAST_SYNC_MS, 0L);
+    }
+
+    String getLastSyncSummary() {
+        return prefs.getString(KEY_LAST_SYNC_SUMMARY, "");
+    }
+
+    String getLastError() {
+        return WebDavClient.explainSavedSyncError(prefs.getString(KEY_LAST_ERROR, ""));
+    }
+
+    void recordSuccess(String summary) {
+        prefs.edit()
+                .putLong(KEY_LAST_SYNC_MS, System.currentTimeMillis())
+                .putString(KEY_LAST_SYNC_SUMMARY, summary == null ? "" : summary)
+                .remove(KEY_LAST_ERROR)
+                .apply();
+    }
+
+    void recordError(String error) {
+        prefs.edit()
+                .putString(KEY_LAST_ERROR, error == null ? "" : error)
+                .apply();
+    }
+
+    static String importJson(Context context, String rawJson) throws Exception {
+        JSONObject root = new JSONObject(rawJson.trim());
+        AppConfig cfg = AppConfig.get(context);
+        List<String> importedParts = new ArrayList<String>();
+
+        if (root.has("webdav") || root.has("llm") || root.has("sources") || root.has("schedule")
+                || root.has("include_raw_details") || root.has("vision")
+                || root.has("update") || root.has("todo")
+                || root.has("digest_sections") || root.has("summary_schedule")
+                || root.has("weather") || root.has("steps") || root.has("health")) {
+            JSONObject wd = root.optJSONObject("webdav");
+            if (wd != null) {
+                boolean orgYm = wd.optBoolean("organize_by_year_month", cfg.isOrganizeByYearMonth());
+                cfg.saveWebdav(wd.getString("url"), wd.getString("username"), wd.optString("password", ""), orgYm);
+                importedParts.add("WebDAV");
+            }
+            boolean includeRaw = root.optBoolean("include_raw_details", cfg.isIncludeRawDetails());
+            JSONObject llm = root.optJSONObject("llm");
+            if (llm != null) {
+                boolean enabled = llm.optBoolean("enabled", true);
+                boolean fallback = llm.optBoolean("fallback_local", true);
+                String baseUrl = llm.optString("base_url", DEFAULT_LLM_BASE_URL);
+                String model = llm.optString("model", DEFAULT_LLM_MODEL);
+                String apiKey = llm.optString("api_key", "");
+                String apiFormat = llm.optString("api_format", cfg.getLlmApiFormat());
+                cfg.saveLlm(enabled, fallback, includeRaw, baseUrl, model, apiKey, apiFormat);
+                importedParts.add("AI模型");
+            } else if (root.has("include_raw_details")) {
+                cfg.setIncludeRawDetails(includeRaw);
+            }
+            JSONObject vision = root.optJSONObject("vision");
+            if (vision != null) {
+                cfg.saveVision(
+                        vision.optBoolean("use_main_api", cfg.isVisionUseMainApi()),
+                        vision.optString("base_url", cfg.getVisionBaseUrl()),
+                        vision.optString("model", cfg.getVisionModel()),
+                        vision.optString("api_key", ""),
+                        vision.optString("api_format", cfg.getVisionApiFormat()));
+                importedParts.add("视觉模型");
+            }
+            JSONObject upd = root.optJSONObject("update");
+            if (upd != null) {
+                cfg.saveUpdateConfig(
+                        upd.optBoolean("enabled", cfg.isAutoUpdateEnabled()),
+                        upd.optString("channel", cfg.getUpdateChannel()),
+                        upd.optString("webdav_url", cfg.getUpdateWebdavUrl()),
+                        upd.optString("github_repo", cfg.getUpdateGithubRepo()),
+                        upd.optString("github_token", ""),
+                        upd.optString("custom_url", cfg.getUpdateCustomJsonUrl()));
+                importedParts.add("自动更新");
+            }
+            JSONObject todo = root.optJSONObject("todo");
+            if (todo != null) {
+                if (todo.has("lookback_days")) {
+                    cfg.setTodoLookbackDays(todo.optInt("lookback_days", cfg.getTodoLookbackDays()));
+                }
+                if (todo.has("auto_on_sync")) {
+                    cfg.setTodoAutoOnSync(todo.optBoolean("auto_on_sync", cfg.isTodoAutoOnSync()));
+                }
+                importedParts.add("待办规则");
+            }
+            JSONArray sourcesArr = root.optJSONArray("sources");
+            if (sourcesArr != null) {
+                List<String> list = new ArrayList<String>();
+                for (int i = 0; i < sourcesArr.length(); i++) {
+                    String s = sourcesArr.optString(i, "").trim().toLowerCase(Locale.ROOT);
+                    if (SourceCatalog.ALL_SOURCES.contains(s)) list.add(s);
+                }
+                cfg.setEnabledSources(list);
+                importedParts.add("通知来源");
+            }
+            if (root.has("custom_ccwork_packages")) {
+                cfg.setCustomCcworkPkgs(root.optString("custom_ccwork_packages", ""));
+            }
+            JSONObject sched = root.optJSONObject("schedule");
+            if (sched != null) {
+                cfg.saveSchedule(
+                        sched.optString("mode", cfg.getSyncMode()),
+                        sched.optInt("hour", cfg.getDailyHour()),
+                        sched.optInt("minute", cfg.getDailyMinute()),
+                        sched.optInt("interval_minutes", cfg.getIntervalMinutes()));
+                importedParts.add("同步计划");
+            }
+            JSONObject sec = root.optJSONObject("digest_sections");
+            if (sec != null) {
+                cfg.savePushSections(new DigestFormatter.PushSections(
+                        sec.optBoolean("daily_summary", cfg.isPushDailySummary()),
+                        sec.optBoolean("weather_steps", cfg.isPushWeatherSteps()),
+                        sec.optBoolean("todos", cfg.isPushTodos()),
+                        sec.optBoolean("photo_notes", cfg.isPushPhotoNotes()),
+                        sec.optBoolean("meals", cfg.isPushMeals()),
+                        sec.optBoolean("raw_details", cfg.isIncludeRawDetails()),
+                        sec.optBoolean("stats", cfg.isPushStats())));
+                importedParts.add("日报大类");
+            }
+            JSONObject steps = root.optJSONObject("steps");
+            if (steps != null && steps.has("auto_enabled")) {
+                cfg.setStepsAutoEnabled(steps.optBoolean("auto_enabled", cfg.isStepsAutoEnabled()));
+                importedParts.add("步数设置");
+            }
+            JSONObject health = root.optJSONObject("health");
+            if (health != null) {
+                if (health.has("notifications_enabled")) {
+                    cfg.setHealthNotifEnabled(
+                            health.optBoolean("notifications_enabled", cfg.isHealthNotifEnabled()));
+                }
+                if (health.has("custom_packages")) {
+                    cfg.setCustomHealthPkgs(health.optString("custom_packages", cfg.getCustomHealthPkgs()));
+                }
+                importedParts.add("健康通知");
+            }
+            if (importedParts.isEmpty()) {
+                throw new IllegalArgumentException("JSON 中未包含有效配置项");
+            }
+            StringBuilder summary = new StringBuilder();
+            for (int i = 0; i < importedParts.size(); i++) {
+                if (i > 0) summary.append("、");
+                summary.append(importedParts.get(i));
+            }
+            return summary.toString();
+        }
+
+        if (root.has("url") && root.has("username") && root.has("password")) {
+            cfg.saveWebdav(root.getString("url"), root.getString("username"), root.getString("password"));
+            return "WebDAV（来自旧版配对文件）";
+        }
+        throw new IllegalArgumentException("无法识别的配置 JSON 格式");
+    }
+}

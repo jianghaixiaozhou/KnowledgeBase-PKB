@@ -1,0 +1,600 @@
+use chrono::Utc;
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+use tauri::Emitter;
+use walkdir::WalkDir;
+
+use super::types::{
+    CloudSyncConfig, CloudSyncRunReport, CloudSyncState, CloudSyncStatus, CloudSyncTestResult,
+    SyncedFileRecord,
+};
+use super::webdav;
+
+const CONFIG_REL_PATH: &str = ".llm-wiki/cloud-sync.json";
+const STATE_REL_PATH: &str = ".llm-wiki/cloud-sync-state.json";
+
+static ACTIVE_SYNC_PROJECTS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+static LAST_POLL_BY_PROJECT: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+
+fn active_sync_projects() -> &'static Mutex<HashSet<String>> {
+    ACTIVE_SYNC_PROJECTS.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn last_poll_map() -> &'static Mutex<HashMap<String, Instant>> {
+    LAST_POLL_BY_PROJECT.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn project_key(project_path: &Path) -> String {
+    project_path
+        .to_string_lossy()
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_string()
+}
+
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+pub fn load_config(project_path: &Path) -> CloudSyncConfig {
+    let path = project_path.join(CONFIG_REL_PATH);
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<CloudSyncConfig>(&raw).ok())
+        .map(|c| c.normalized())
+        .unwrap_or_default()
+}
+
+pub fn save_config(project_path: &Path, cfg: &CloudSyncConfig) -> Result<CloudSyncConfig, String> {
+    let normalized = cfg.normalized();
+    let path = project_path.join(CONFIG_REL_PATH);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("Failed to create config dir: {e}"))?;
+    }
+    let json = serde_json::to_string_pretty(&normalized)
+        .map_err(|e| format!("Failed to serialize cloud sync config: {e}"))?;
+    write_atomic(&path, json.as_bytes())?;
+    Ok(normalized)
+}
+
+pub fn load_state(project_path: &Path) -> CloudSyncState {
+    let path = project_path.join(STATE_REL_PATH);
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<CloudSyncState>(&raw).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_state(project_path: &Path, state: &CloudSyncState) -> Result<(), String> {
+    let path = project_path.join(STATE_REL_PATH);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("Failed to create state dir: {e}"))?;
+    }
+    let json = serde_json::to_string_pretty(state)
+        .map_err(|e| format!("Failed to serialize cloud sync state: {e}"))?;
+    write_atomic(&path, json.as_bytes())
+}
+
+pub fn write_atomic(target: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("Failed to create parent dir: {e}"))?;
+    }
+    let file_name = target
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("file");
+    let tmp = target.with_file_name(format!(".{file_name}.arkmind.tmp"));
+    fs::write(&tmp, bytes).map_err(|e| format!("Failed to write temp file: {e}"))?;
+    if let Err(err) = fs::rename(&tmp, target) {
+        // Windows rename fails if destination already exists in some cases; fallback to overwrite
+        let _ = fs::remove_file(target);
+        fs::rename(&tmp, target).map_err(|e2| {
+            let _ = fs::remove_file(&tmp);
+            format!("Failed to finalize atomic write ({err} / {e2})")
+        })?;
+    }
+    Ok(())
+}
+
+fn safe_join_rel(base: &Path, rel: &str) -> Result<PathBuf, String> {
+    let mut out = base.to_path_buf();
+    for comp in Path::new(rel).components() {
+        match comp {
+            Component::Normal(part) => out.push(part),
+            Component::CurDir => {}
+            _ => return Err(format!("Unsafe relative path rejected: {rel}")),
+        }
+    }
+    Ok(out)
+}
+
+fn conflict_path_for(target: &Path) -> PathBuf {
+    let stem = target
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("daily");
+    target.with_file_name(format!("{stem}.mobile-conflict.md"))
+}
+
+pub fn get_status(project_path: &Path) -> CloudSyncStatus {
+    let cfg = load_config(project_path);
+    let state = load_state(project_path);
+    let key = project_key(project_path);
+    let running = active_sync_projects()
+        .lock()
+        .map(|set| set.contains(&key))
+        .unwrap_or(false);
+    CloudSyncStatus {
+        enabled: cfg.enabled,
+        provider: cfg.provider.clone(),
+        remote_daily_url: webdav::join_webdav_url(&cfg.webdav_url, &cfg.remote_daily_dir, true),
+        local_target_dir: project_path
+            .join(&cfg.local_daily_subdir)
+            .to_string_lossy()
+            .replace('\\', "/"),
+        synced_file_count: state.files.len(),
+        last_sync_at: state.last_sync_at,
+        last_error: state.last_error,
+        running,
+    }
+}
+
+pub fn build_pairing_uri(cfg: &CloudSyncConfig) -> Result<String, String> {
+    let norm = cfg.normalized();
+    if !norm.has_credentials() {
+        return Err("Please configure WebDAV URL, username, and app password first.".to_string());
+    }
+    Ok(format!(
+        "arkmind://sync?v=1&provider={}&url={}&user={}&pass={}&dailyDir={}&feedDir={}",
+        webdav::encode_path_segment(&norm.provider),
+        webdav::encode_path_segment(&norm.webdav_url),
+        webdav::encode_path_segment(&norm.username),
+        webdav::encode_path_segment(&norm.password),
+        webdav::encode_path_segment(&norm.remote_daily_dir),
+        webdav::encode_path_segment(&norm.remote_feed_dir),
+    ))
+}
+
+pub async fn test_connection(cfg: &CloudSyncConfig) -> CloudSyncTestResult {
+    let norm = cfg.normalized();
+    if !norm.has_credentials() {
+        return CloudSyncTestResult {
+            ok: false,
+            message: "请先填写坚果云/WebDAV 地址、账号和应用密码".to_string(),
+            daily_files_found: 0,
+        };
+    }
+    let client = match webdav::build_client() {
+        Ok(c) => c,
+        Err(e) => {
+            return CloudSyncTestResult {
+                ok: false,
+                message: e,
+                daily_files_found: 0,
+            }
+        }
+    };
+    let daily_url = webdav::join_webdav_url(&norm.webdav_url, &norm.remote_daily_dir, true);
+    match webdav::list_markdown_recursive(&client, &daily_url, &norm.username, &norm.password, 3).await {
+        Ok(files) => CloudSyncTestResult {
+            ok: true,
+            message: format!("连接成功，云端日报目录共发现 {} 篇 Markdown 日报", files.len()),
+            daily_files_found: files.len(),
+        },
+        Err(err) => CloudSyncTestResult {
+            ok: false,
+            message: err,
+            daily_files_found: 0,
+        },
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WikiFeedItem {
+    title: String,
+    rel_path: String,
+    excerpt: String,
+    updated_at: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WikiFeedSnapshot {
+    version: u32,
+    generated_at: String,
+    project_name: String,
+    total_pages: usize,
+    items: Vec<WikiFeedItem>,
+}
+
+fn build_wiki_feed_json(project_path: &Path) -> Option<String> {
+    let wiki_dir = project_path.join("wiki");
+    if !wiki_dir.is_dir() {
+        return None;
+    }
+    let mut entries: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
+    for entry in WalkDir::new(&wiki_dir)
+        .max_depth(4)
+        .into_iter()
+        .filter_map(Result::ok)
+    {
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()).map(|s| s.eq_ignore_ascii_case("md")) != Some(true) {
+            continue;
+        }
+        let mtime = entry
+            .metadata()
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .unwrap_or(std::time::UNIX_EPOCH);
+        entries.push((mtime, path.to_path_buf()));
+    }
+    entries.sort_by(|a, b| b.0.cmp(&a.0));
+    let total_pages = entries.len();
+    let mut items = Vec::new();
+    for (mtime, path) in entries.into_iter().take(150) {
+        let Ok(raw) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let rel_path = path
+            .strip_prefix(project_path)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let title = extract_markdown_title(&raw).unwrap_or_else(|| {
+            path.file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("Untitled")
+                .to_string()
+        });
+        let excerpt = extract_markdown_excerpt(&raw, 240);
+        let updated_at: chrono::DateTime<Utc> = mtime.into();
+        items.push(WikiFeedItem {
+            title,
+            rel_path,
+            excerpt,
+            updated_at: updated_at.to_rfc3339(),
+        });
+    }
+    let project_name = project_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("ArkMind")
+        .to_string();
+    let snapshot = WikiFeedSnapshot {
+        version: 1,
+        generated_at: Utc::now().to_rfc3339(),
+        project_name,
+        total_pages,
+        items,
+    };
+    serde_json::to_string_pretty(&snapshot).ok()
+}
+
+fn extract_markdown_title(raw: &str) -> Option<String> {
+    let body = strip_frontmatter(raw);
+    for line in body.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("# ") {
+            let t = rest.trim();
+            if !t.is_empty() {
+                return Some(t.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn extract_markdown_excerpt(raw: &str, max_chars: usize) -> String {
+    let body = strip_frontmatter(raw);
+    let mut buf = String::new();
+    for line in body.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with("```") {
+            continue;
+        }
+        if !buf.is_empty() {
+            buf.push(' ');
+        }
+        buf.push_str(trimmed);
+        if buf.chars().count() >= max_chars {
+            break;
+        }
+    }
+    buf.chars().take(max_chars).collect()
+}
+
+fn strip_frontmatter(raw: &str) -> &str {
+    let trimmed = raw.trim_start();
+    if let Some(rest) = trimmed.strip_prefix("---") {
+        if let Some(end_idx) = rest.find("\n---") {
+            return &rest[end_idx + 4..];
+        }
+    }
+    raw
+}
+
+pub async fn run_sync_once(project_path: &Path) -> Result<CloudSyncRunReport, String> {
+    let key = project_key(project_path);
+    {
+        let mut set = active_sync_projects()
+            .lock()
+            .map_err(|_| "Cloud sync lock poisoned".to_string())?;
+        if !set.insert(key.clone()) {
+            return Err("该知识库正在同步中，请稍候".to_string());
+        }
+    }
+
+    let result = run_sync_inner(project_path).await;
+
+    if let Ok(mut set) = active_sync_projects().lock() {
+        set.remove(&key);
+    }
+    result
+}
+
+async fn run_sync_inner(project_path: &Path) -> Result<CloudSyncRunReport, String> {
+    let cfg = load_config(project_path);
+    if !cfg.has_credentials() {
+        return Err("请先配置坚果云/WebDAV 账号与应用密码".to_string());
+    }
+    let mut state = load_state(project_path);
+    let client = webdav::build_client()?;
+    let now = Utc::now().to_rfc3339();
+
+    // Ensure remote daily directory exists (so fresh accounts initialize cleanly)
+    let _ = webdav::ensure_dir_recursive(
+        &client,
+        &cfg.webdav_url,
+        &cfg.remote_daily_dir,
+        &cfg.username,
+        &cfg.password,
+    )
+    .await;
+
+    let daily_url = webdav::join_webdav_url(&cfg.webdav_url, &cfg.remote_daily_dir, true);
+    let remote_files = match webdav::list_markdown_recursive(
+        &client,
+        &daily_url,
+        &cfg.username,
+        &cfg.password,
+        3,
+    )
+    .await
+    {
+        Ok(list) => list,
+        Err(err) => {
+            state.last_error = Some(err.clone());
+            let _ = save_state(project_path, &state);
+            return Err(err);
+        }
+    };
+
+    let local_root = project_path.join(&cfg.local_daily_subdir);
+    let mut downloaded = 0usize;
+    let mut updated = 0usize;
+    let mut conflicts = 0usize;
+    let mut skipped = 0usize;
+    let mut newly_written_paths: Vec<PathBuf> = Vec::new();
+
+    for rf in remote_files {
+        let local_target = match safe_join_rel(&local_root, &rf.rel_path) {
+            Ok(p) => p,
+            Err(_) => {
+                skipped += 1;
+                continue;
+            }
+        };
+
+        // Fast-path skip if ETag unchanged and local file still exists
+        if let Some(prev) = state.files.get(&rf.rel_path) {
+            if prev.remote_etag.is_some()
+                && prev.remote_etag == rf.etag
+                && local_target.is_file()
+            {
+                skipped += 1;
+                continue;
+            }
+        }
+
+        let (remote_content, fetched_etag) =
+            match webdav::get_text(&client, &rf.full_url, &cfg.username, &cfg.password).await {
+                Ok(pair) => pair,
+                Err(_) => {
+                    skipped += 1;
+                    continue;
+                }
+            };
+
+        let remote_hash = sha256_hex(remote_content.as_bytes());
+        let effective_etag = fetched_etag.or(rf.etag.clone());
+        let local_rel = local_target
+            .strip_prefix(project_path)
+            .unwrap_or(&local_target)
+            .to_string_lossy()
+            .replace('\\', "/");
+
+        if !local_target.is_file() {
+            write_atomic(&local_target, remote_content.as_bytes())?;
+            downloaded += 1;
+            newly_written_paths.push(local_target.clone());
+        } else {
+            let local_bytes = fs::read(&local_target).unwrap_or_default();
+            let local_hash = sha256_hex(&local_bytes);
+            if local_hash == remote_hash {
+                skipped += 1;
+            } else {
+                let prev_hash = state
+                    .files
+                    .get(&rf.rel_path)
+                    .map(|r| r.last_synced_hash.as_str());
+                if prev_hash == Some(local_hash.as_str()) {
+                    write_atomic(&local_target, remote_content.as_bytes())?;
+                    updated += 1;
+                    newly_written_paths.push(local_target.clone());
+                } else {
+                    // User modified local copy; preserve local file and save remote as conflict copy
+                    let conflict_target = conflict_path_for(&local_target);
+                    write_atomic(&conflict_target, remote_content.as_bytes())?;
+                    conflicts += 1;
+                    newly_written_paths.push(conflict_target);
+                }
+            }
+        }
+
+        state.files.insert(
+            rf.rel_path.clone(),
+            SyncedFileRecord {
+                remote_path: rf.rel_path,
+                local_rel_path: local_rel,
+                last_synced_hash: remote_hash,
+                remote_etag: effective_etag,
+                synced_at: now.clone(),
+            },
+        );
+    }
+
+    // Trigger SAG2 incremental indexing & adaptive extraction for synced daily reports
+    if !newly_written_paths.is_empty() {
+        let paths_for_index = newly_written_paths.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            for p in paths_for_index {
+                crate::sag_index::on_source_file_added(&p);
+            }
+        })
+        .await;
+    }
+
+    // Push governance digest & lightweight wiki feed snapshot back to mobile
+    let mut feed_pushed = false;
+    if cfg.push_digest_to_mobile {
+        if webdav::ensure_dir_recursive(
+            &client,
+            &cfg.webdav_url,
+            &cfg.remote_feed_dir,
+            &cfg.username,
+            &cfg.password,
+        )
+        .await
+        .is_ok()
+        {
+            let digest_path = project_path.join("wiki").join("attention-digest.md");
+            if let Ok(digest_md) = fs::read_to_string(&digest_path) {
+                let remote_digest_url = webdav::join_webdav_url(
+                    &cfg.webdav_url,
+                    &format!("{}/attention-digest.md", cfg.remote_feed_dir),
+                    false,
+                );
+                if webdav::put_text(
+                    &client,
+                    &remote_digest_url,
+                    &cfg.username,
+                    &cfg.password,
+                    &digest_md,
+                    "text/markdown; charset=utf-8",
+                )
+                .await
+                .is_ok()
+                {
+                    feed_pushed = true;
+                }
+            }
+            if let Some(feed_json) = build_wiki_feed_json(project_path) {
+                let remote_feed_url = webdav::join_webdav_url(
+                    &cfg.webdav_url,
+                    &format!("{}/wiki-feed.json", cfg.remote_feed_dir),
+                    false,
+                );
+                if webdav::put_text(
+                    &client,
+                    &remote_feed_url,
+                    &cfg.username,
+                    &cfg.password,
+                    &feed_json,
+                    "application/json; charset=utf-8",
+                )
+                .await
+                .is_ok()
+                {
+                    feed_pushed = true;
+                }
+            }
+        }
+    }
+
+    state.last_sync_at = Some(now.clone());
+    state.last_error = None;
+    save_state(project_path, &state)?;
+
+    let message = format!(
+        "同步完成：新增 {downloaded} 篇、更新 {updated} 篇、跳过 {skipped} 篇{}",
+        if conflicts > 0 {
+            format!("、冲突保留 {conflicts} 篇")
+        } else {
+            String::new()
+        }
+    );
+
+    Ok(CloudSyncRunReport {
+        ok: true,
+        downloaded,
+        updated,
+        conflicts,
+        skipped,
+        feed_pushed,
+        message,
+        synced_at: now,
+    })
+}
+
+pub fn start_background_sync_loop(app: tauri::AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(30));
+        loop {
+            interval.tick().await;
+            let project_str = crate::clip_server::current_project_path();
+            if project_str.trim().is_empty() {
+                continue;
+            }
+            let project_path = PathBuf::from(&project_str);
+            if !project_path.is_dir() {
+                continue;
+            }
+            let cfg = load_config(&project_path);
+            if !cfg.enabled || !cfg.has_credentials() {
+                continue;
+            }
+            let key = project_key(&project_path);
+            let should_run = {
+                let guard = last_poll_map().lock();
+                match guard {
+                    Ok(map) => match map.get(&key) {
+                        Some(last) => last.elapsed() >= Duration::from_secs(cfg.poll_interval_secs),
+                        None => true,
+                    },
+                    Err(_) => false,
+                }
+            };
+            if !should_run {
+                continue;
+            }
+            if let Ok(mut map) = last_poll_map().lock() {
+                map.insert(key, Instant::now());
+            }
+            if let Ok(report) = run_sync_once(&project_path).await {
+                if report.downloaded > 0 || report.updated > 0 || report.conflicts > 0 {
+                    let _ = app.emit("cloud-sync-updated", &report);
+                }
+            }
+        }
+    });
+}

@@ -1,0 +1,85 @@
+name: Build ArkMind Desktop (Windows)
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_tests:
+        description: "Run Rust SAG2, CloudSync & search unit tests before building"
+        required: false
+        default: true
+        type: boolean
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: apps/desktop
+    env:
+      CARGO_HTTP_MULTIPLEXING: "false"
+      CARGO_NET_RETRY: "5"
+      CARGO_HTTP_TIMEOUT: "60"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+
+      - name: Install protoc
+        uses: arduino/setup-protoc@v3
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install frontend dependencies
+        run: npm install
+
+      - name: Build bundled MCP server
+        run: |
+          npm --prefix mcp-server ci
+          npm run mcp:build
+
+      - name: Run Rust unit tests (SAG2, CloudSync, Search)
+        if: ${{ inputs.run_tests }}
+        working-directory: apps/desktop/src-tauri
+        run: |
+          cargo test sag_index
+          cargo test cloud_sync
+          cargo test commands::search
+
+      - name: Build Windows desktop installer (.msi / .exe)
+        run: npm run tauri build
+
+      - name: Package portable Windows zip
+        shell: pwsh
+        run: |
+          $outDir = "dist-windows"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+          $portableDir = "$outDir/ArkMind-portable"
+          New-Item -ItemType Directory -Force -Path $portableDir | Out-Null
+          Copy-Item "src-tauri/target/release/llm-wiki.exe" "$portableDir/ArkMind.exe"
+          if (Test-Path "src-tauri/pdfium/pdfium.dll") {
+            Copy-Item "src-tauri/pdfium/pdfium.dll" "$portableDir/"
+          }
+          Compress-Archive -Path "$portableDir/*" -DestinationPath "$outDir/ArkMind-Desktop-windows-x64-portable.zip" -Force
+
+      - name: Upload Windows installers & portable package
+        uses: actions/upload-artifact@v4
+        with:
+          name: ArkMind-Desktop-Windows-x64
+          retention-days: 30
+          path: |
+            apps/desktop/src-tauri/target/release/bundle/msi/*.msi
+            apps/desktop/src-tauri/target/release/bundle/nsis/*-setup.exe
+            apps/desktop/dist-windows/ArkMind-Desktop-windows-x64-portable.zip

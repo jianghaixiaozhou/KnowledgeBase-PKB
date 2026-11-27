@@ -1,0 +1,6152 @@
+package local.weixindigest;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.TimePickerDialog;
+import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.DialogInterface;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Paint;
+import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.provider.MediaStore;
+import android.provider.Settings;
+import android.text.InputType;
+import android.text.TextUtils;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.CompoundButton;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Switch;
+import android.widget.TextView;
+import android.widget.TimePicker;
+import android.widget.Toast;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Date;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+public final class SetupActivity extends Activity {
+    private static final int REQ_OPEN_CONFIG = 101;
+    private static final int REQ_CAPTURE_MEAL_PHOTO = 102;
+    private static final int REQ_PICK_MEAL_IMAGES = 103;
+    private static final int REQ_UNKNOWN_APP_SOURCES = 104;
+    private static final int REQ_CAPTURE_PHOTO_NOTE = 105;
+    private static final int REQ_PICK_PHOTO_NOTE_IMAGES = 106;
+    private static final int REQ_PICK_HEALTH_IMAGES = 107;
+    private static final int REQ_PERM_ACTIVITY = 201;
+    private static final int REQ_PERM_LOCATION = 202;
+
+    private static final int MAX_CONFIG_BYTES = 64 * 1024;
+    private static final long AUTO_UPDATE_INTERVAL_MS = 6L * 3600L * 1000L;
+
+    private static final int TAB_HOME = 0;
+    private static final int TAB_RECORD = 1;
+    private static final int TAB_TODO = 2;
+    private static final int TAB_SETTINGS = 3;
+
+    private static final String SUBTAB_PHOTO = "photo";
+    private static final String SUBTAB_MEAL = "meal";
+    private static final String SUBTAB_HEALTH = "health";
+
+    private static final String SUBSET_SYNC = "sync";
+    private static final String SUBSET_AI = "ai";
+    private static final String SUBSET_SYSTEM = "system";
+
+    private LinearLayout rootShell;
+    private LinearLayout topHeaderBar;
+    private LinearLayout bottomNavBar;
+    private TextView headerPermBadge;
+    private ScrollView[] pages;
+    private LinearLayout[] navButtons;
+    private LinearLayout[] navIconWraps;
+    private ImageView[] navIconViews;
+    private TextView[] navLabels;
+    private int currentTab = TAB_HOME;
+
+    // Home page views
+    private LinearLayout updateBanner;
+    private TextView updateBannerText;
+    private LinearLayout permBanner;
+    private LinearLayout reconnectBanner;
+    private LinearLayout v1MigrationBanner;
+    private LinearLayout errorBanner;
+    private TextView errorBannerText;
+    private TextView overviewSubtitle;
+    private TextView todayMsgMetricVal;
+    private TextView todayPhotoMetricVal;
+    private TextView todayMealMetricVal;
+    private TextView todayTodoMetricVal;
+    private TextView overviewMetaText;
+    private final Map<String, Switch> sourceSwitches = new LinkedHashMap<String, Switch>();
+    private final Map<String, TextView> sourceCounts = new LinkedHashMap<String, TextView>();
+    private Switch healthSourceSwitch;
+    private TextView healthSourceCountTv;
+    private LinearLayout feedContainer;
+
+    // Record tab views (日常小计 + 三餐饮食 + 身体状况)
+    private final Map<String, TextView> recordSubTabBtns = new LinkedHashMap<String, TextView>();
+    private String selectedRecordSubTab = SUBTAB_PHOTO;
+    private LinearLayout photoNoteSubPage;
+    private LinearLayout mealSubPage;
+    private LinearLayout healthSubPage;
+
+    // Daily note (日常小计) views
+    private TextView photoVisionBannerText;
+    private final Map<String, TextView> photoCategorySegmentBtns = new LinkedHashMap<String, TextView>();
+    private String selectedPhotoCategory = PhotoNoteProcessor.CATEGORY_AUTO;
+    private EditText photoNoteInput;
+    private final Map<String, TextView> photoDayFilterBtns = new LinkedHashMap<String, TextView>();
+    private boolean photoViewToday = true;
+    private LinearLayout photoListContainer;
+
+    // Meal page views
+    private TextView mealVisionBannerText;
+    private final Map<String, TextView> mealTypeSegmentBtns = new LinkedHashMap<String, TextView>();
+    private String selectedMealType = EventQueue.MealRecord.MEAL_LUNCH;
+    private EditText mealNoteInput;
+    private final Map<String, TextView> mealDayFilterBtns = new LinkedHashMap<String, TextView>();
+    private boolean mealViewToday = true;
+    private LinearLayout mealListContainer;
+
+    // Health page (身体状况) views
+    private final Map<String, TextView> healthDayFilterBtns = new LinkedHashMap<String, TextView>();
+    private boolean healthViewToday = true;
+    private TextView healthSleepValTv;
+    private TextView healthSleepSubTv;
+    private TextView healthStepsValTv;
+    private TextView healthStepsSubTv;
+    private TextView healthVitalValTv;
+    private TextView healthVitalSubTv;
+    private TextView healthSleepStageText;
+    private Switch healthNotifSwitch;
+    private LinearLayout healthListContainer;
+
+    // Todo page views
+    private final Map<Integer, TextView> todoLookbackChips = new LinkedHashMap<Integer, TextView>();
+    private Button generateTodoBtn;
+    private TextView todoGenMetaText;
+    private final Map<String, TextView> todoFilterBtns = new LinkedHashMap<String, TextView>();
+    private String selectedTodoFilter = "daily";
+    private TextView todoScopeHeaderText;
+    private LinearLayout todoListContainer;
+
+    // Settings sub-tabs
+    private final Map<String, TextView> settingsSubTabBtns = new LinkedHashMap<String, TextView>();
+    private String selectedSettingsSubTab = SUBSET_SYNC;
+    private LinearLayout settingsSyncSubPage;
+    private LinearLayout settingsAiSubPage;
+    private LinearLayout settingsSystemSubPage;
+
+    // Sync & WebDAV views (inside Settings -> 同步与云盘)
+    private final Map<String, TextView> modeSegmentBtns = new LinkedHashMap<String, TextView>();
+    private String selectedSyncMode = SyncScheduler.MODE_DAILY;
+    private LinearLayout dailyPanel;
+    private LinearLayout intervalPanel;
+    private LinearLayout manualPanel;
+    private TextView dailyClockValue;
+    private EditText intervalInput;
+    private TextView schedulePreviewText;
+    private Switch todoAutoOnSyncSwitch;
+    private int pendingDailyHour;
+    private int pendingDailyMinute;
+    private EditText webdavUrlInput;
+    private EditText webdavUserInput;
+    private EditText webdavPassInput;
+    private Switch organizeByYmSwitch;
+    private TextView webdavPathPreviewText;
+
+    // Push content categories (inside Settings -> 同步与云盘)
+    private Switch pushSummarySwitch;
+    private Switch pushWeatherStepsSwitch;
+    private Switch pushTodosSwitch;
+    private Switch pushPhotosSwitch;
+    private Switch pushMealsSwitch;
+    private Switch pushRawSwitch;
+    private Switch pushStatsSwitch;
+    private boolean updatingPushSwitches = false;
+
+    // Settings page views (Text LLM)
+    private Switch llmEnableSwitch;
+    private Switch llmFallbackSwitch;
+    private final Map<String, TextView> llmFormatSegmentBtns = new LinkedHashMap<String, TextView>();
+    private String selectedLlmFormat = LlmClient.FORMAT_AUTO;
+    private EditText llmBaseUrlInput;
+    private EditText llmModelInput;
+    private EditText llmApiKeyInput;
+
+    // Settings page views (Vision LLM)
+    private Switch visionUseMainSwitch;
+    private final Map<String, TextView> visionFormatSegmentBtns = new LinkedHashMap<String, TextView>();
+    private String selectedVisionFormat = LlmClient.FORMAT_AUTO;
+    private EditText visionBaseUrlInput;
+    private EditText visionModelInput;
+    private EditText visionApiKeyInput;
+
+    // Settings page views (Auto-Update)
+    private TextView updateCurrentVerText;
+    private Switch autoUpdateSwitch;
+    private final Map<String, TextView> updateChannelBtns = new LinkedHashMap<String, TextView>();
+    private String selectedUpdateChannel = AppConfig.UPDATE_CHANNEL_WEBDAV;
+    private LinearLayout updateWebdavPanel;
+    private LinearLayout updateGithubPanel;
+    private LinearLayout updateCustomPanel;
+    private EditText updateWebdavUrlInput;
+    private EditText updateGithubRepoInput;
+    private EditText updateGithubTokenInput;
+    private EditText updateCustomUrlInput;
+
+    // Weather & Steps views (inside Settings -> 系统与更新)
+    private Switch weatherAutoLocSwitch;
+    private EditText weatherCityInput;
+    private TextView weatherCachePreviewText;
+    private Switch stepsAutoSwitch;
+    private TextView stepsPermAndValPreviewText;
+
+    private TextView settingsPermState;
+    private TextView settingsTotalCacheText;
+
+    private final List<Button> busyLockButtons = new ArrayList<Button>();
+
+    private AppUpdater.UpdateInfo pendingBannerUpdate;
+    private boolean pendingInstallAfterPerm = false;
+    private boolean autoUpdateCheckStarted = false;
+    private boolean weatherAutoInitStarted = false;
+    private boolean autoReconnectTriggeredInResume = false;
+    private final Runnable listenerStateCallback = new Runnable() {
+        @Override
+        public void run() {
+            if (!isFinishing() && !isDestroyed()) {
+                refreshStatus();
+            }
+        }
+    };
+
+    private int dp(int v) {
+        return UiStyle.dp(this, v);
+    }
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        configureSystemBarAppearance();
+
+        rootShell = new LinearLayout(this);
+        rootShell.setOrientation(LinearLayout.VERTICAL);
+        rootShell.setBackgroundColor(UiStyle.BG_PAGE);
+
+        topHeaderBar = buildTopHeader();
+        rootShell.addView(topHeaderBar);
+
+        FrameLayout contentFrame = new FrameLayout(this);
+        pages = new ScrollView[]{
+                buildHomePage(),
+                buildRecordPage(),
+                buildTodoPage(),
+                buildSettingsPage()
+        };
+        for (int i = 0; i < pages.length; i++) {
+            pages[i].setVisibility(i == 0 ? View.VISIBLE : View.GONE);
+            contentFrame.addView(pages[i], new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+        rootShell.addView(contentFrame, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        bottomNavBar = buildBottomNav();
+        rootShell.addView(bottomNavBar);
+
+        installEdgeToEdgeInsets();
+
+        loadInputsFromConfig();
+        switchTab(TAB_HOME);
+        setContentView(rootShell);
+        rootShell.requestApplyInsets();
+        handleIncomingShareIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleIncomingShareIntent(intent);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void configureSystemBarAppearance() {
+        Window window = getWindow();
+        if (window == null) return;
+        window.setStatusBarColor(UiStyle.BG_PAGE);
+        window.setNavigationBarColor(UiStyle.BG_CARD);
+        if (Build.VERSION.SDK_INT >= 30) {
+            View decor = window.getDecorView();
+            WindowInsetsController wic = decor != null ? decor.getWindowInsetsController() : null;
+            if (wic != null) {
+                int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                wic.setSystemBarsAppearance(mask, mask);
+            }
+        } else {
+            View decor = window.getDecorView();
+            if (decor != null) {
+                int flags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                if (Build.VERSION.SDK_INT >= 27) {
+                    flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                }
+                decor.setSystemUiVisibility(flags);
+            }
+        }
+    }
+
+    private void installEdgeToEdgeInsets() {
+        rootShell.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            @Override
+            public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
+                if (Build.VERSION.SDK_INT >= 30) {
+                    android.graphics.Insets sys = insets.getInsets(
+                            WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                    android.graphics.Insets ime = insets.getInsets(WindowInsets.Type.ime());
+                    boolean imeVisible = insets.isVisible(WindowInsets.Type.ime());
+
+                    rootShell.setPadding(sys.left, 0, sys.right, imeVisible ? ime.bottom : 0);
+                    topHeaderBar.setPadding(dp(16), sys.top + dp(10), dp(16), dp(10));
+                    bottomNavBar.setPadding(0, 0, 0, sys.bottom);
+                    bottomNavBar.setVisibility(imeVisible ? View.GONE : View.VISIBLE);
+                    return WindowInsets.CONSUMED;
+                }
+                @SuppressWarnings("deprecation")
+                int top = insets.getSystemWindowInsetTop();
+                @SuppressWarnings("deprecation")
+                int bottom = insets.getSystemWindowInsetBottom();
+                @SuppressWarnings("deprecation")
+                int left = insets.getSystemWindowInsetLeft();
+                @SuppressWarnings("deprecation")
+                int right = insets.getSystemWindowInsetRight();
+                if (Build.VERSION.SDK_INT >= 28 && insets.getDisplayCutout() != null) {
+                    top = Math.max(top, insets.getDisplayCutout().getSafeInsetTop());
+                }
+                rootShell.setPadding(left, 0, right, 0);
+                topHeaderBar.setPadding(dp(16), top + dp(12), dp(16), dp(10));
+                bottomNavBar.setPadding(0, 0, 0, bottom);
+                @SuppressWarnings("deprecation")
+                WindowInsets consumed = insets.consumeSystemWindowInsets();
+                return consumed;
+            }
+        });
+    }
+
+    private LinearLayout buildTopHeader() {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackgroundColor(UiStyle.BG_PAGE);
+        bar.setPadding(dp(16), dp(14), dp(16), dp(10));
+
+        LinearLayout left = new LinearLayout(this);
+        left.setOrientation(LinearLayout.HORIZONTAL);
+        left.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView title = new TextView(this);
+        title.setText("日迹");
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setTextColor(UiStyle.TEXT_PRIMARY);
+        title.setMaxLines(1);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        left.addView(title);
+
+        TextView ver = new TextView(this);
+        ver.setText("v" + AppUpdater.currentVersionName(this));
+        ver.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        ver.setTextColor(UiStyle.TEXT_MUTED);
+        LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        vlp.setMargins(dp(8), dp(2), 0, 0);
+        left.addView(ver, vlp);
+
+        LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        leftLp.setMargins(0, 0, dp(8), 0);
+        bar.addView(left, leftLp);
+
+        headerPermBadge = UiStyle.createPillBadge(this, "检查中", UiStyle.WARN_BG, UiStyle.WARN_TEXT);
+        headerPermBadge.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (!WeixinListener.enabled(SetupActivity.this)) {
+                    startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+                } else if (!WeixinListener.isConnected()) {
+                    attemptForceReconnectListener();
+                } else {
+                    openSettingsSection(SUBSET_SYSTEM);
+                }
+            }
+        });
+        bar.addView(headerPermBadge);
+        return bar;
+    }
+
+    private LinearLayout buildBottomNav() {
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setBackgroundColor(UiStyle.BG_CARD);
+
+        View topLine = new View(this);
+        topLine.setBackgroundColor(UiStyle.HAIRLINE);
+        container.addView(topLine, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(dp(8), dp(6), dp(8), dp(6));
+
+        String[] labels = new String[]{"今日", "记录", "待办", "设置"};
+        String[] iconNames = new String[]{
+                "ic_nav_home",
+                "ic_nav_record",
+                "ic_nav_todo",
+                "ic_nav_settings"
+        };
+        navButtons = new LinearLayout[labels.length];
+        navIconWraps = new LinearLayout[labels.length];
+        navIconViews = new ImageView[labels.length];
+        navLabels = new TextView[labels.length];
+
+        for (int i = 0; i < labels.length; i++) {
+            final int tabIdx = i;
+            LinearLayout item = new LinearLayout(this);
+            item.setOrientation(LinearLayout.VERTICAL);
+            item.setGravity(Gravity.CENTER);
+            item.setPadding(dp(4), dp(4), dp(4), dp(4));
+            item.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    switchTab(tabIdx);
+                }
+            });
+
+            LinearLayout pill = new LinearLayout(this);
+            pill.setGravity(Gravity.CENTER);
+            ImageView iv = new ImageView(this);
+            int iconResId = getResources().getIdentifier(iconNames[i], "drawable", getPackageName());
+            if (iconResId != 0) {
+                iv.setImageResource(iconResId);
+            }
+            pill.addView(iv, new LinearLayout.LayoutParams(dp(20), dp(20)));
+            item.addView(pill, new LinearLayout.LayoutParams(dp(52), dp(28)));
+
+            TextView tv = new TextView(this);
+            tv.setText(labels[i]);
+            tv.setGravity(Gravity.CENTER);
+            tv.setMaxLines(1);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tlp.setMargins(0, dp(3), 0, 0);
+            item.addView(tv, tlp);
+
+            row.addView(item, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            navButtons[i] = item;
+            navIconWraps[i] = pill;
+            navIconViews[i] = iv;
+            navLabels[i] = tv;
+        }
+        container.addView(row);
+        return container;
+    }
+
+    private void switchTab(int index) {
+        currentTab = index;
+        for (int i = 0; i < pages.length; i++) {
+            boolean active = (i == index);
+            pages[i].setVisibility(active ? View.VISIBLE : View.GONE);
+            if (active) {
+                navIconWraps[i].setBackground(UiStyle.rounded(this, UiStyle.PRIMARY_SOFT, 0, 0, 14));
+                tintNavIcon(navIconViews[i], UiStyle.PRIMARY);
+                navLabels[i].setTextColor(UiStyle.PRIMARY);
+                navLabels[i].setTypeface(Typeface.DEFAULT_BOLD);
+            } else {
+                navIconWraps[i].setBackgroundColor(0x00000000);
+                tintNavIcon(navIconViews[i], UiStyle.TEXT_MUTED);
+                navLabels[i].setTextColor(UiStyle.TEXT_SECONDARY);
+                navLabels[i].setTypeface(Typeface.DEFAULT);
+            }
+        }
+    }
+
+    private void tintNavIcon(ImageView iv, int color) {
+        if (iv == null) return;
+        Drawable d = iv.getDrawable();
+        if (d != null) {
+            Drawable mutated = d.mutate();
+            mutated.setTint(color);
+            iv.setImageDrawable(mutated);
+        }
+    }
+
+    private void switchRecordSubTab(String subTab) {
+        if (SUBTAB_MEAL.equals(subTab)) selectedRecordSubTab = SUBTAB_MEAL;
+        else if (SUBTAB_HEALTH.equals(subTab)) selectedRecordSubTab = SUBTAB_HEALTH;
+        else selectedRecordSubTab = SUBTAB_PHOTO;
+
+        if (photoNoteSubPage != null) {
+            photoNoteSubPage.setVisibility(
+                    SUBTAB_PHOTO.equals(selectedRecordSubTab) ? View.VISIBLE : View.GONE);
+        }
+        if (mealSubPage != null) {
+            mealSubPage.setVisibility(
+                    SUBTAB_MEAL.equals(selectedRecordSubTab) ? View.VISIBLE : View.GONE);
+        }
+        if (healthSubPage != null) {
+            healthSubPage.setVisibility(
+                    SUBTAB_HEALTH.equals(selectedRecordSubTab) ? View.VISIBLE : View.GONE);
+        }
+        if (!recordSubTabBtns.isEmpty()) {
+            styleSegmentButtons(recordSubTabBtns, selectedRecordSubTab);
+        }
+    }
+
+    private void switchSettingsSubTab(String subTab) {
+        if (SUBSET_AI.equals(subTab)) selectedSettingsSubTab = SUBSET_AI;
+        else if (SUBSET_SYSTEM.equals(subTab)) selectedSettingsSubTab = SUBSET_SYSTEM;
+        else selectedSettingsSubTab = SUBSET_SYNC;
+
+        if (settingsSyncSubPage != null) {
+            settingsSyncSubPage.setVisibility(
+                    SUBSET_SYNC.equals(selectedSettingsSubTab) ? View.VISIBLE : View.GONE);
+        }
+        if (settingsAiSubPage != null) {
+            settingsAiSubPage.setVisibility(
+                    SUBSET_AI.equals(selectedSettingsSubTab) ? View.VISIBLE : View.GONE);
+        }
+        if (settingsSystemSubPage != null) {
+            settingsSystemSubPage.setVisibility(
+                    SUBSET_SYSTEM.equals(selectedSettingsSubTab) ? View.VISIBLE : View.GONE);
+        }
+        if (!settingsSubTabBtns.isEmpty()) {
+            styleSegmentButtons(settingsSubTabBtns, selectedSettingsSubTab);
+        }
+    }
+
+    private void openSettingsSection(String subTab) {
+        switchTab(TAB_SETTINGS);
+        switchSettingsSubTab(subTab);
+    }
+
+    private ScrollView wrapScroll(LinearLayout inner) {
+        ScrollView sv = new ScrollView(this);
+        sv.setFillViewport(true);
+        inner.setPadding(dp(16), dp(4), dp(16), dp(20));
+        sv.addView(inner, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return sv;
+    }
+
+    private LinearLayout createSegmentedTrack() {
+        LinearLayout track = new LinearLayout(this);
+        track.setOrientation(LinearLayout.HORIZONTAL);
+        track.setBackground(UiStyle.rounded(this, UiStyle.BG_SUBTLE, 0, 0, 13));
+        track.setPadding(dp(3), dp(3), dp(3), dp(3));
+        return track;
+    }
+
+    private void styleSegmentButtons(Map<String, TextView> map, String activeKey) {
+        for (Map.Entry<String, TextView> e : map.entrySet()) {
+            boolean active = e.getKey().equals(activeKey);
+            TextView tv = e.getValue();
+            if (active) {
+                tv.setBackground(UiStyle.rounded(this, UiStyle.BG_CARD, UiStyle.HAIRLINE, 1, 10));
+                tv.setTextColor(UiStyle.PRIMARY);
+                tv.setTypeface(Typeface.DEFAULT_BOLD);
+            } else {
+                tv.setBackgroundColor(0x00000000);
+                tv.setTextColor(UiStyle.TEXT_SECONDARY);
+                tv.setTypeface(Typeface.DEFAULT);
+            }
+        }
+    }
+
+    private LinearLayout buildDayFilterSwitch(
+            final Map<String, TextView> btnMap,
+            final boolean isTodaySelected,
+            final Runnable onSelectToday,
+            final Runnable onSelectYesterday) {
+        LinearLayout daySwitch = new LinearLayout(this);
+        daySwitch.setOrientation(LinearLayout.HORIZONTAL);
+        daySwitch.setBackground(UiStyle.rounded(this, UiStyle.BG_SUBTLE, 0, 0, 10));
+        daySwitch.setPadding(dp(3), dp(3), dp(3), dp(3));
+        String[][] dayOpts = new String[][]{{"today", "今日"}, {"yesterday", "昨日"}};
+        for (final String[] opt : dayOpts) {
+            TextView tv = new TextView(this);
+            tv.setText(opt[1]);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+            tv.setPadding(dp(10), dp(4), dp(10), dp(4));
+            tv.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    styleSegmentButtons(btnMap, opt[0]);
+                    if ("today".equals(opt[0])) {
+                        onSelectToday.run();
+                    } else {
+                        onSelectYesterday.run();
+                    }
+                }
+            });
+            btnMap.put(opt[0], tv);
+            daySwitch.addView(tv);
+        }
+        styleSegmentButtons(btnMap, isTodaySelected ? "today" : "yesterday");
+        return daySwitch;
+    }
+
+    // ==================== TAB 0: HOME (今日) ====================
+
+    private TextView buildOverviewTile(
+            LinearLayout row,
+            String label,
+            int accentColor,
+            int bgColor,
+            boolean addRightMargin,
+            View.OnClickListener listener) {
+        LinearLayout tile = new LinearLayout(this);
+        tile.setOrientation(LinearLayout.VERTICAL);
+        tile.setGravity(Gravity.CENTER);
+        tile.setBackground(UiStyle.rippleRounded(
+                this, bgColor, 0, 0, 14, UiStyle.PRIMARY_RIPPLE));
+        tile.setPadding(dp(6), dp(11), dp(6), dp(11));
+        tile.setOnClickListener(listener);
+
+        TextView val = new TextView(this);
+        val.setText("0");
+        val.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f);
+        val.setTypeface(Typeface.DEFAULT_BOLD);
+        val.setTextColor(accentColor);
+        tile.addView(val);
+
+        TextView lbl = new TextView(this);
+        lbl.setText(label);
+        lbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        lbl.setTextColor(UiStyle.TEXT_SECONDARY);
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        llp.setMargins(0, dp(2), 0, 0);
+        tile.addView(lbl, llp);
+
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        if (addRightMargin) tlp.setMargins(0, 0, dp(7), 0);
+        row.addView(tile, tlp);
+        return val;
+    }
+
+    private ScrollView buildHomePage() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+
+        // Banner 0: App Update available
+        updateBanner = new LinearLayout(this);
+        updateBanner.setOrientation(LinearLayout.HORIZONTAL);
+        updateBanner.setGravity(Gravity.CENTER_VERTICAL);
+        updateBanner.setBackground(UiStyle.rounded(this, UiStyle.OK_BG, UiStyle.OK_BORDER, 1, 14));
+        updateBanner.setPadding(dp(14), dp(10), dp(14), dp(10));
+        updateBanner.setVisibility(View.GONE);
+        updateBannerText = new TextView(this);
+        updateBannerText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        updateBannerText.setTextColor(UiStyle.OK_TEXT);
+        updateBanner.addView(updateBannerText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button updBtn = UiStyle.createChipButton(this, "升级");
+        updBtn.setTextColor(UiStyle.OK_TEXT);
+        updBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (pendingBannerUpdate != null) {
+                    showUpdateDialog(pendingBannerUpdate);
+                }
+            }
+        });
+        updateBanner.addView(updBtn);
+        root.addView(updateBanner, UiStyle.cardParams(this));
+
+        // Banner 1: permission missing
+        permBanner = new LinearLayout(this);
+        permBanner.setOrientation(LinearLayout.HORIZONTAL);
+        permBanner.setGravity(Gravity.CENTER_VERTICAL);
+        permBanner.setBackground(UiStyle.rounded(this, UiStyle.WARN_BG, UiStyle.WARN_BORDER, 1, 14));
+        permBanner.setPadding(dp(14), dp(12), dp(14), dp(12));
+        TextView permMsg = new TextView(this);
+        permMsg.setText("尚未开启“通知使用权”，日迹无法捕捉微信 / QQ / 云上协同 / 荣耀运动健康消息");
+        permMsg.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        permMsg.setTextColor(UiStyle.WARN_TEXT);
+        permBanner.addView(permMsg, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button permGoBtn = UiStyle.createChipButton(this, "立即开启");
+        permGoBtn.setTextColor(UiStyle.WARN_TEXT);
+        permGoBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+            }
+        });
+        permBanner.addView(permGoBtn);
+        root.addView(permBanner, UiStyle.cardParams(this));
+
+        // Banner 1b: permission granted, but listener disconnected (e.g. after APK upgrade or system kill)
+        reconnectBanner = new LinearLayout(this);
+        reconnectBanner.setOrientation(LinearLayout.HORIZONTAL);
+        reconnectBanner.setGravity(Gravity.CENTER_VERTICAL);
+        reconnectBanner.setBackground(UiStyle.rounded(this, UiStyle.ERR_BG, UiStyle.ERR_BORDER, 1, 14));
+        reconnectBanner.setPadding(dp(14), dp(12), dp(14), dp(12));
+        reconnectBanner.setVisibility(View.GONE);
+        TextView reconnectMsg = new TextView(this);
+        reconnectMsg.setText("通知使用权已开启，但监听服务未连接（覆盖升级或系统清理后台后常见），消息将无法捕捉");
+        reconnectMsg.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        reconnectMsg.setTextColor(UiStyle.ERR_TEXT);
+        reconnectBanner.addView(reconnectMsg, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button reconnectBtn = UiStyle.createChipButton(this, "一键重连");
+        reconnectBtn.setTextColor(UiStyle.ERR_TEXT);
+        reconnectBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                attemptForceReconnectListener();
+            }
+        });
+        reconnectBanner.addView(reconnectBtn);
+        root.addView(reconnectBanner, UiStyle.cardParams(this));
+
+        // Banner 2: v1 migration notice
+        v1MigrationBanner = new LinearLayout(this);
+        v1MigrationBanner.setOrientation(LinearLayout.HORIZONTAL);
+        v1MigrationBanner.setGravity(Gravity.CENTER_VERTICAL);
+        v1MigrationBanner.setBackground(UiStyle.rounded(this, UiStyle.PRIMARY_SOFT, UiStyle.PRIMARY_BORDER, 1, 14));
+        v1MigrationBanner.setPadding(dp(14), dp(12), dp(14), dp(12));
+        TextView migMsg = new TextView(this);
+        migMsg.setText("已沿用旧版坚果云账号，请到「设置 → 同步与云盘」把目录改为专门存放 .md 的 /dav/通知日报/");
+        migMsg.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        migMsg.setTextColor(UiStyle.PRIMARY_TEXT);
+        v1MigrationBanner.addView(migMsg, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button migBtn = UiStyle.createChipButton(this, "去设置");
+        migBtn.setTextColor(UiStyle.PRIMARY_TEXT);
+        migBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openSettingsSection(SUBSET_SYNC);
+            }
+        });
+        v1MigrationBanner.addView(migBtn);
+        root.addView(v1MigrationBanner, UiStyle.cardParams(this));
+
+        // Banner 3: recent error
+        errorBanner = new LinearLayout(this);
+        errorBanner.setOrientation(LinearLayout.VERTICAL);
+        errorBanner.setBackground(UiStyle.rounded(this, UiStyle.ERR_BG, UiStyle.ERR_BORDER, 1, 14));
+        errorBanner.setPadding(dp(14), dp(10), dp(14), dp(10));
+        errorBannerText = new TextView(this);
+        errorBannerText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        errorBannerText.setTextColor(UiStyle.ERR_TEXT);
+        errorBanner.addView(errorBannerText);
+        root.addView(errorBanner, UiStyle.cardParams(this));
+
+        // Card 1: Clean, uncluttered today overview & actions
+        LinearLayout overviewCard = UiStyle.createCard(this);
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView cardTitle = UiStyle.createCardTitle(this, "今日概览");
+        topRow.addView(cardTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        overviewSubtitle = UiStyle.createSubtleText(this, "");
+        topRow.addView(overviewSubtitle);
+        overviewCard.addView(topRow);
+
+        LinearLayout metricsRow = new LinearLayout(this);
+        metricsRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mlp.setMargins(0, dp(12), 0, dp(10));
+
+        todayMsgMetricVal = buildOverviewTile(
+                metricsRow, "消息", UiStyle.ACCENT_MSG, UiStyle.ACCENT_MSG_BG, true,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        showAllTodayEventsDialog();
+                    }
+                });
+        todayPhotoMetricVal = buildOverviewTile(
+                metricsRow, "小计", UiStyle.ACCENT_PHOTO, UiStyle.ACCENT_PHOTO_BG, true,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        switchTab(TAB_RECORD);
+                        switchRecordSubTab(SUBTAB_PHOTO);
+                    }
+                });
+        todayMealMetricVal = buildOverviewTile(
+                metricsRow, "饮食", UiStyle.ACCENT_MEAL, UiStyle.ACCENT_MEAL_BG, true,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        switchTab(TAB_RECORD);
+                        switchRecordSubTab(SUBTAB_MEAL);
+                    }
+                });
+        todayTodoMetricVal = buildOverviewTile(
+                metricsRow, "待办", UiStyle.ACCENT_TODO, UiStyle.ACCENT_TODO_BG, false,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        switchTab(TAB_TODO);
+                    }
+                });
+        overviewCard.addView(metricsRow, mlp);
+
+        LinearLayout metaPill = new LinearLayout(this);
+        metaPill.setOrientation(LinearLayout.HORIZONTAL);
+        metaPill.setGravity(Gravity.CENTER_VERTICAL);
+        metaPill.setBackground(UiStyle.rounded(this, UiStyle.BG_SUBTLE, 0, 0, 10));
+        metaPill.setPadding(dp(12), dp(8), dp(12), dp(8));
+
+        overviewMetaText = UiStyle.createSubtleText(this, "");
+        overviewMetaText.setMaxLines(2);
+        overviewMetaText.setEllipsize(TextUtils.TruncateAt.END);
+        overviewMetaText.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                AppConfig cfg = AppConfig.get(SetupActivity.this);
+                if (cfg.hasWebdav() && cfg.getLastSyncMs() > 0L) {
+                    showLatestPreview();
+                } else {
+                    openSettingsSection(SUBSET_SYNC);
+                }
+            }
+        });
+        metaPill.addView(overviewMetaText, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView syncYestQuickTv = new TextView(this);
+        syncYestQuickTv.setText("同步昨日 ›");
+        syncYestQuickTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        syncYestQuickTv.setTypeface(Typeface.DEFAULT_BOLD);
+        syncYestQuickTv.setTextColor(UiStyle.PRIMARY);
+        syncYestQuickTv.setPadding(dp(10), dp(2), 0, dp(2));
+        syncYestQuickTv.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                runManualSync(SyncScheduler.yesterdayDay(System.currentTimeMillis()));
+            }
+        });
+        metaPill.addView(syncYestQuickTv);
+        overviewCard.addView(metaPill, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        Button syncTodayBtn = UiStyle.createPrimaryButton(this, "生成并上传今日日报");
+        syncTodayBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                runManualSync(SyncScheduler.todayDay(System.currentTimeMillis()));
+            }
+        });
+        busyLockButtons.add(syncTodayBtn);
+        LinearLayout.LayoutParams btnFull = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        btnFull.setMargins(0, dp(12), 0, dp(8));
+        overviewCard.addView(syncTodayBtn, btnFull);
+
+        LinearLayout secRow = new LinearLayout(this);
+        secRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button genSumBtn = UiStyle.createTonalButton(this, "生成今日总结");
+        genSumBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                runGenerateDailySummary(SyncScheduler.todayDay(System.currentTimeMillis()));
+            }
+        });
+        busyLockButtons.add(genSumBtn);
+        LinearLayout.LayoutParams halfLeft = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        halfLeft.setMargins(0, 0, dp(5), 0);
+        secRow.addView(genSumBtn, halfLeft);
+
+        Button previewBtn = UiStyle.createSecondaryButton(this, "预览日报");
+        previewBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showLatestPreview();
+            }
+        });
+        LinearLayout.LayoutParams halfRight = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        halfRight.setMargins(dp(5), 0, 0, 0);
+        secRow.addView(previewBtn, halfRight);
+        overviewCard.addView(secRow);
+
+        root.addView(overviewCard, UiStyle.cardParams(this));
+
+        // Card 2: Source switches
+        LinearLayout sourceCard = UiStyle.createCard(this);
+        LinearLayout srcHeader = new LinearLayout(this);
+        srcHeader.setOrientation(LinearLayout.HORIZONTAL);
+        srcHeader.setGravity(Gravity.CENTER_VERTICAL);
+        srcHeader.addView(UiStyle.createCardTitle(this, "通知来源"),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        srcHeader.addView(UiStyle.createSubtleText(this, "实时生效"));
+        sourceCard.addView(srcHeader);
+
+        AppConfig cfg = AppConfig.get(this);
+        for (int i = 0; i < SourceCatalog.ALL_SOURCES.size(); i++) {
+            final String src = SourceCatalog.ALL_SOURCES.get(i);
+            sourceCard.addView(UiStyle.createHairline(this, i == 0 ? 10 : 6, 6));
+
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, dp(4), 0, dp(4));
+
+            View dot = new View(this);
+            dot.setBackground(UiStyle.rounded(this, SourceCatalog.colorOf(src), 0, 0, 5));
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(10), dp(10));
+            dlp.setMargins(0, 0, dp(10), 0);
+            row.addView(dot, dlp);
+
+            LinearLayout textCol = new LinearLayout(this);
+            textCol.setOrientation(LinearLayout.VERTICAL);
+            TextView nameTv = new TextView(this);
+            nameTv.setText(SourceCatalog.labelOf(src));
+            nameTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+            nameTv.setTypeface(Typeface.DEFAULT_BOLD);
+            nameTv.setTextColor(UiStyle.TEXT_PRIMARY);
+            textCol.addView(nameTv);
+
+            TextView cntTv = UiStyle.createSubtleText(this, "今日 0 条 · 昨日 0 条");
+            textCol.addView(cntTv);
+            sourceCounts.put(src, cntTv);
+
+            row.addView(textCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            Switch sw = new Switch(this);
+            sw.setChecked(cfg.isSourceEnabled(src));
+            sw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+                @Override
+                public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                    AppConfig.get(SetupActivity.this).setSourceEnabled(src, isChecked);
+                    refreshStatus();
+                }
+            });
+            sourceSwitches.put(src, sw);
+            row.addView(sw);
+            sourceCard.addView(row);
+        }
+
+        sourceCard.addView(UiStyle.createHairline(this, 6, 6));
+        LinearLayout healthSrcRow = new LinearLayout(this);
+        healthSrcRow.setOrientation(LinearLayout.HORIZONTAL);
+        healthSrcRow.setGravity(Gravity.CENTER_VERTICAL);
+        healthSrcRow.setPadding(0, dp(4), 0, dp(4));
+
+        View healthDot = new View(this);
+        healthDot.setBackground(UiStyle.rounded(this, UiStyle.ACCENT_HEALTH, 0, 0, 5));
+        LinearLayout.LayoutParams hdlp = new LinearLayout.LayoutParams(dp(10), dp(10));
+        hdlp.setMargins(0, 0, dp(10), 0);
+        healthSrcRow.addView(healthDot, hdlp);
+
+        LinearLayout healthTextCol = new LinearLayout(this);
+        healthTextCol.setOrientation(LinearLayout.VERTICAL);
+        TextView healthNameTv = new TextView(this);
+        healthNameTv.setText("荣耀运动健康");
+        healthNameTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        healthNameTv.setTypeface(Typeface.DEFAULT_BOLD);
+        healthNameTv.setTextColor(UiStyle.TEXT_PRIMARY);
+        healthTextCol.addView(healthNameTv);
+
+        healthSourceCountTv = UiStyle.createSubtleText(this, "今日 0 条 · 昨日 0 条");
+        healthTextCol.addView(healthSourceCountTv);
+        healthSrcRow.addView(healthTextCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        healthSourceSwitch = new Switch(this);
+        healthSourceSwitch.setChecked(cfg.isHealthNotifEnabled());
+        healthSourceSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                AppConfig c = AppConfig.get(SetupActivity.this);
+                if (c.isHealthNotifEnabled() == isChecked) return;
+                c.setHealthNotifEnabled(isChecked);
+                refreshStatus();
+            }
+        });
+        healthSrcRow.addView(healthSourceSwitch);
+        sourceCard.addView(healthSrcRow);
+
+        sourceCard.addView(UiStyle.createHairline(this, 8, 8));
+        TextView ccworkLink = new TextView(this);
+        ccworkLink.setText("核对 / 自定义「云上协同」包名 ›");
+        ccworkLink.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        ccworkLink.setTypeface(Typeface.DEFAULT_BOLD);
+        ccworkLink.setTextColor(UiStyle.PRIMARY);
+        ccworkLink.setPadding(0, dp(4), 0, dp(2));
+        ccworkLink.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showCcworkPackagesDialog();
+            }
+        });
+        sourceCard.addView(ccworkLink);
+
+        TextView healthPkgLink = new TextView(this);
+        healthPkgLink.setText("核对 / 自定义「荣耀运动健康」包名 ›");
+        healthPkgLink.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        healthPkgLink.setTypeface(Typeface.DEFAULT_BOLD);
+        healthPkgLink.setTextColor(UiStyle.PRIMARY);
+        healthPkgLink.setPadding(0, dp(6), 0, dp(2));
+        healthPkgLink.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showHealthPackagesDialog();
+            }
+        });
+        sourceCard.addView(healthPkgLink);
+
+        root.addView(sourceCard, UiStyle.cardParams(this));
+
+        // Card 3: Live feed of recent captured messages today
+        LinearLayout feedCard = UiStyle.createCard(this);
+        LinearLayout feedHeader = new LinearLayout(this);
+        feedHeader.setOrientation(LinearLayout.HORIZONTAL);
+        feedHeader.setGravity(Gravity.CENTER_VERTICAL);
+        feedHeader.addView(UiStyle.createCardTitle(this, "今日最新捕捉"),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView viewAllTv = new TextView(this);
+        viewAllTv.setText("查看全部 ›");
+        viewAllTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        viewAllTv.setTypeface(Typeface.DEFAULT_BOLD);
+        viewAllTv.setTextColor(UiStyle.PRIMARY);
+        viewAllTv.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showAllTodayEventsDialog();
+            }
+        });
+        feedHeader.addView(viewAllTv);
+        feedCard.addView(feedHeader);
+
+        feedContainer = new LinearLayout(this);
+        feedContainer.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        flp.setMargins(0, dp(8), 0, 0);
+        feedCard.addView(feedContainer, flp);
+        root.addView(feedCard, UiStyle.cardParams(this));
+
+        return wrapScroll(root);
+    }
+
+    // ==================== TAB 1: RECORD (记录：日常小计 + 三餐饮食 + 身体状况) ====================
+
+    private ScrollView buildRecordPage() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout subTabRow = createSegmentedTrack();
+        String[][] subTabs = new String[][]{
+                {SUBTAB_PHOTO, "日常小计"},
+                {SUBTAB_MEAL, "三餐饮食"},
+                {SUBTAB_HEALTH, "身体状况"}
+        };
+        for (final String[] st : subTabs) {
+            TextView tv = new TextView(this);
+            tv.setText(st[1]);
+            tv.setGravity(Gravity.CENTER);
+            tv.setMaxLines(1);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+            tv.setPadding(dp(4), dp(8), dp(4), dp(8));
+            tv.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    switchRecordSubTab(st[0]);
+                }
+            });
+            recordSubTabBtns.put(st[0], tv);
+            subTabRow.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        LinearLayout.LayoutParams stlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        stlp.setMargins(0, dp(2), 0, dp(12));
+        root.addView(subTabRow, stlp);
+
+        photoNoteSubPage = buildPhotoNoteSubPage();
+        mealSubPage = buildMealSubPage();
+        healthSubPage = buildHealthSubPage();
+        root.addView(photoNoteSubPage);
+        root.addView(mealSubPage);
+        root.addView(healthSubPage);
+        switchRecordSubTab(selectedRecordSubTab);
+
+        return wrapScroll(root);
+    }
+
+    private LinearLayout buildPhotoNoteSubPage() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+
+        // Card 1: Capture / pick info photo
+        LinearLayout entryCard = UiStyle.createCard(this);
+        entryCard.addView(UiStyle.createCardTitle(this, "日常小计"));
+        TextView sub = UiStyle.createSubtleText(this,
+                "拍下白板、PPT、文档、票据或随手记，自动提炼要点与待办写入今日日报；原图识别后即清理，不上传云端。");
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.setMargins(0, dp(4), 0, dp(10));
+        entryCard.addView(sub, slp);
+
+        photoVisionBannerText = new TextView(this);
+        photoVisionBannerText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        photoVisionBannerText.setPadding(dp(12), dp(8), dp(12), dp(8));
+        photoVisionBannerText.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openSettingsSection(SUBSET_AI);
+            }
+        });
+        LinearLayout.LayoutParams vblp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        vblp.setMargins(0, 0, 0, dp(10));
+        entryCard.addView(photoVisionBannerText, vblp);
+
+        LinearLayout catSegRow = createSegmentedTrack();
+        String[][] cats = new String[][]{
+                {PhotoNoteProcessor.CATEGORY_AUTO, "自动"},
+                {EventQueue.PhotoNoteRecord.CAT_WORK, "工作"},
+                {EventQueue.PhotoNoteRecord.CAT_DOC, "资料"},
+                {EventQueue.PhotoNoteRecord.CAT_RECEIPT, "票据"},
+                {EventQueue.PhotoNoteRecord.CAT_MEMO, "随记"}
+        };
+        for (final String[] c : cats) {
+            TextView tv = new TextView(this);
+            tv.setText(c[1]);
+            tv.setGravity(Gravity.CENTER);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            tv.setPadding(dp(2), dp(8), dp(2), dp(8));
+            tv.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    selectedPhotoCategory = c[0];
+                    styleSegmentButtons(photoCategorySegmentBtns, selectedPhotoCategory);
+                }
+            });
+            photoCategorySegmentBtns.put(c[0], tv);
+            catSegRow.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        styleSegmentButtons(photoCategorySegmentBtns, selectedPhotoCategory);
+        entryCard.addView(catSegRow);
+
+        photoNoteInput = UiStyle.addLabeledInput(
+                this, entryCard, "补充背景 / 重点（可选）", "例如：评审会白板、提取关键参数或截止时间",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+
+        LinearLayout photoBtnRow = new LinearLayout(this);
+        photoBtnRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams pblp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pblp.setMargins(0, dp(12), 0, dp(8));
+
+        Button cameraBtn = UiStyle.createPrimaryButton(this, "拍照识图");
+        cameraBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                launchPhotoNoteCamera();
+            }
+        });
+        busyLockButtons.add(cameraBtn);
+        LinearLayout.LayoutParams cl1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        cl1.setMargins(0, 0, dp(5), 0);
+        photoBtnRow.addView(cameraBtn, cl1);
+
+        Button albumBtn = UiStyle.createTonalButton(this, "相册选图");
+        albumBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                launchPhotoNoteAlbumPicker();
+            }
+        });
+        busyLockButtons.add(albumBtn);
+        LinearLayout.LayoutParams cl2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        cl2.setMargins(dp(5), 0, 0, 0);
+        photoBtnRow.addView(albumBtn, cl2);
+        entryCard.addView(photoBtnRow, pblp);
+
+        Button textOnlyPhotoBtn = UiStyle.createSecondaryButton(this, "纯文字记一条（不拍图）");
+        textOnlyPhotoBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                String initCat = PhotoNoteProcessor.CATEGORY_AUTO.equals(selectedPhotoCategory)
+                        ? EventQueue.PhotoNoteRecord.CAT_MEMO : selectedPhotoCategory;
+                showPhotoNoteEditDialog(
+                        null, initCat, "", photoNoteInput.getText().toString().trim(), "", "", null);
+            }
+        });
+        entryCard.addView(textOnlyPhotoBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        root.addView(entryCard, UiStyle.cardParams(this));
+
+        // Card 2: Daily note list
+        LinearLayout listCard = UiStyle.createCard(this);
+        LinearLayout listHeader = new LinearLayout(this);
+        listHeader.setOrientation(LinearLayout.HORIZONTAL);
+        listHeader.setGravity(Gravity.CENTER_VERTICAL);
+        listHeader.addView(UiStyle.createCardTitle(this, "已保存日常小计"),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        listHeader.addView(buildDayFilterSwitch(
+                photoDayFilterBtns,
+                photoViewToday,
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        photoViewToday = true;
+                        refreshPhotoNoteList();
+                    }
+                },
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        photoViewToday = false;
+                        refreshPhotoNoteList();
+                    }
+                }));
+        listCard.addView(listHeader);
+
+        photoListContainer = new LinearLayout(this);
+        photoListContainer.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams pllp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pllp.setMargins(0, dp(10), 0, 0);
+        listCard.addView(photoListContainer, pllp);
+        root.addView(listCard, UiStyle.cardParams(this));
+
+        return root;
+    }
+
+    private LinearLayout buildMealSubPage() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+
+        // Card 1: Capture / pick meal image
+        LinearLayout entryCard = UiStyle.createCard(this);
+        entryCard.addView(UiStyle.createCardTitle(this, "三餐与额外饮食"));
+        TextView sub = UiStyle.createSubtleText(this,
+                "拍照或选择饮食照片，由视觉模型提炼吃了什么写入今日日报；原图本地识别后即清除，不上传云端。");
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.setMargins(0, dp(4), 0, dp(10));
+        entryCard.addView(sub, slp);
+
+        mealVisionBannerText = new TextView(this);
+        mealVisionBannerText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        mealVisionBannerText.setPadding(dp(12), dp(8), dp(12), dp(8));
+        mealVisionBannerText.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openSettingsSection(SUBSET_AI);
+            }
+        });
+        LinearLayout.LayoutParams vblp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        vblp.setMargins(0, 0, 0, dp(10));
+        entryCard.addView(mealVisionBannerText, vblp);
+
+        LinearLayout mealSegRow = createSegmentedTrack();
+        for (final String mType : EventQueue.MealRecord.ALL_MEAL_TYPES) {
+            TextView tv = new TextView(this);
+            tv.setText(EventQueue.MealRecord.mealTypeLabel(mType));
+            tv.setGravity(Gravity.CENTER);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+            tv.setPadding(dp(4), dp(8), dp(4), dp(8));
+            tv.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    selectedMealType = mType;
+                    styleSegmentButtons(mealTypeSegmentBtns, selectedMealType);
+                }
+            });
+            mealTypeSegmentBtns.put(mType, tv);
+            mealSegRow.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        styleSegmentButtons(mealTypeSegmentBtns, selectedMealType);
+        entryCard.addView(mealSegRow);
+
+        mealNoteInput = UiStyle.addLabeledInput(
+                this, entryCard, "饮食补充说明（可选）", "例如：少油少盐、喝了一杯无糖拿铁",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+
+        LinearLayout photoBtnRow = new LinearLayout(this);
+        photoBtnRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams pblp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pblp.setMargins(0, dp(12), 0, dp(8));
+
+        Button cameraBtn = UiStyle.createPrimaryButton(this, "拍照识图");
+        cameraBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                launchMealCamera();
+            }
+        });
+        busyLockButtons.add(cameraBtn);
+        LinearLayout.LayoutParams cl1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        cl1.setMargins(0, 0, dp(5), 0);
+        photoBtnRow.addView(cameraBtn, cl1);
+
+        Button albumBtn = UiStyle.createTonalButton(this, "相册选图");
+        albumBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                launchMealAlbumPicker();
+            }
+        });
+        busyLockButtons.add(albumBtn);
+        LinearLayout.LayoutParams cl2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        cl2.setMargins(dp(5), 0, 0, 0);
+        photoBtnRow.addView(albumBtn, cl2);
+        entryCard.addView(photoBtnRow, pblp);
+
+        Button textOnlyMealBtn = UiStyle.createSecondaryButton(this, "纯文字记录饮食（不拍图）");
+        textOnlyMealBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showMealEditDialog(null, selectedMealType, mealNoteInput.getText().toString().trim(), "");
+            }
+        });
+        entryCard.addView(textOnlyMealBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        root.addView(entryCard, UiStyle.cardParams(this));
+
+        // Card 2: Meal records list
+        LinearLayout listCard = UiStyle.createCard(this);
+        LinearLayout listHeader = new LinearLayout(this);
+        listHeader.setOrientation(LinearLayout.HORIZONTAL);
+        listHeader.setGravity(Gravity.CENTER_VERTICAL);
+        listHeader.addView(UiStyle.createCardTitle(this, "已保存饮食记录"),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        listHeader.addView(buildDayFilterSwitch(
+                mealDayFilterBtns,
+                mealViewToday,
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        mealViewToday = true;
+                        refreshMealList();
+                    }
+                },
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        mealViewToday = false;
+                        refreshMealList();
+                    }
+                }));
+        listCard.addView(listHeader);
+
+        mealListContainer = new LinearLayout(this);
+        mealListContainer.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams mllp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mllp.setMargins(0, dp(10), 0, 0);
+        listCard.addView(mealListContainer, mllp);
+        root.addView(listCard, UiStyle.cardParams(this));
+
+        return root;
+    }
+
+    private TextView[] buildHealthTile(
+            LinearLayout row, String label, int accentColor, int bgColor, boolean addRightMargin) {
+        LinearLayout tile = new LinearLayout(this);
+        tile.setOrientation(LinearLayout.VERTICAL);
+        tile.setGravity(Gravity.CENTER);
+        tile.setBackground(UiStyle.rippleRounded(this, bgColor, 0, 0, 14, UiStyle.PRIMARY_RIPPLE));
+        tile.setPadding(dp(8), dp(12), dp(8), dp(10));
+        tile.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                long now = System.currentTimeMillis();
+                String targetDay = healthViewToday
+                        ? SyncScheduler.todayDay(now) : SyncScheduler.yesterdayDay(now);
+                showHealthMetricsEditDialog(targetDay);
+            }
+        });
+
+        TextView val = new TextView(this);
+        val.setText("--");
+        val.setGravity(Gravity.CENTER);
+        val.setMaxLines(1);
+        val.setEllipsize(TextUtils.TruncateAt.END);
+        val.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17.5f);
+        val.setTypeface(Typeface.DEFAULT_BOLD);
+        val.setTextColor(accentColor);
+        tile.addView(val);
+
+        TextView sub = new TextView(this);
+        sub.setText(label);
+        sub.setGravity(Gravity.CENTER);
+        sub.setMaxLines(1);
+        sub.setEllipsize(TextUtils.TruncateAt.END);
+        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        sub.setTextColor(UiStyle.TEXT_SECONDARY);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.setMargins(0, dp(3), 0, 0);
+        tile.addView(sub, slp);
+
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        if (addRightMargin) tlp.setMargins(0, 0, dp(7), 0);
+        row.addView(tile, tlp);
+        return new TextView[]{val, sub};
+    }
+
+    private LinearLayout buildHealthSubPage() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+
+        // Card 1: Body status overview & actions
+        LinearLayout overviewCard = UiStyle.createCard(this);
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.addView(UiStyle.createCardTitle(this, "身体状况概览"),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        header.addView(buildDayFilterSwitch(
+                healthDayFilterBtns,
+                healthViewToday,
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        healthViewToday = true;
+                        refreshHealthSubPage();
+                    }
+                },
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        healthViewToday = false;
+                        refreshHealthSubPage();
+                    }
+                }));
+        overviewCard.addView(header);
+
+        LinearLayout metricsRow = new LinearLayout(this);
+        metricsRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mlp.setMargins(0, dp(12), 0, dp(8));
+
+        TextView[] sleepPair = buildHealthTile(
+                metricsRow, "睡眠", UiStyle.ACCENT_HEALTH, UiStyle.ACCENT_HEALTH_BG, true);
+        healthSleepValTv = sleepPair[0];
+        healthSleepSubTv = sleepPair[1];
+
+        TextView[] stepPair = buildHealthTile(
+                metricsRow, "步数", UiStyle.ACCENT_MSG, UiStyle.ACCENT_MSG_BG, true);
+        healthStepsValTv = stepPair[0];
+        healthStepsSubTv = stepPair[1];
+
+        TextView[] vitalPair = buildHealthTile(
+                metricsRow, "体征", UiStyle.ACCENT_VITAL, UiStyle.ACCENT_VITAL_BG, false);
+        healthVitalValTv = vitalPair[0];
+        healthVitalSubTv = vitalPair[1];
+        overviewCard.addView(metricsRow, mlp);
+
+        healthSleepStageText = UiStyle.createSubtleText(this, "");
+        healthSleepStageText.setBackground(UiStyle.rounded(this, UiStyle.BG_SUBTLE, 0, 0, 10));
+        healthSleepStageText.setPadding(dp(12), dp(8), dp(12), dp(8));
+        healthSleepStageText.setVisibility(View.GONE);
+        LinearLayout.LayoutParams sslp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sslp.setMargins(0, 0, 0, dp(10));
+        overviewCard.addView(healthSleepStageText, sslp);
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams brlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        brlp.setMargins(0, dp(2), 0, 0);
+
+        Button scanBtn = UiStyle.createTonalButton(this, "读取通知栏");
+        scanBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                runScanActiveHealthNotifications();
+            }
+        });
+        busyLockButtons.add(scanBtn);
+        LinearLayout.LayoutParams b1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        b1.setMargins(0, 0, dp(5), 0);
+        btnRow.addView(scanBtn, b1);
+
+        Button editBtn = UiStyle.createSecondaryButton(this, "手动记录 / 修改");
+        editBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                long now = System.currentTimeMillis();
+                String targetDay = healthViewToday
+                        ? SyncScheduler.todayDay(now) : SyncScheduler.yesterdayDay(now);
+                showHealthMetricsEditDialog(targetDay);
+            }
+        });
+        LinearLayout.LayoutParams b2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        b2.setMargins(dp(5), 0, 0, 0);
+        btnRow.addView(editBtn, b2);
+        overviewCard.addView(btnRow, brlp);
+
+        overviewCard.addView(UiStyle.createHairline(this, 12, 8));
+        LinearLayout linksRow = new LinearLayout(this);
+        linksRow.setOrientation(LinearLayout.HORIZONTAL);
+        linksRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView shotLink = new TextView(this);
+        shotLink.setText("截图识别（可选）›");
+        shotLink.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        shotLink.setTypeface(Typeface.DEFAULT_BOLD);
+        shotLink.setTextColor(UiStyle.PRIMARY);
+        shotLink.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (ensureVisionReadyOrJump()) {
+                    launchImageDocumentPicker(REQ_PICK_HEALTH_IMAGES);
+                }
+            }
+        });
+        linksRow.addView(shotLink, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView pkgLink = new TextView(this);
+        pkgLink.setText("健康应用包名 ›");
+        pkgLink.setGravity(Gravity.END);
+        pkgLink.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        pkgLink.setTypeface(Typeface.DEFAULT_BOLD);
+        pkgLink.setTextColor(UiStyle.PRIMARY);
+        pkgLink.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showHealthPackagesDialog();
+            }
+        });
+        linksRow.addView(pkgLink);
+        overviewCard.addView(linksRow);
+
+        root.addView(overviewCard, UiStyle.cardParams(this));
+
+        // Card 2: Honor Health auto-capture setting & guidance
+        LinearLayout autoCard = UiStyle.createCard(this);
+        autoCard.addView(UiStyle.createCardTitle(this, "荣耀运动健康自动收集"));
+        autoCard.addView(UiStyle.createHairline(this, 8, 4));
+        healthNotifSwitch = addSwitchRow(
+                autoCard,
+                "自动收集健康通知",
+                "自动解析荣耀运动健康的常驻步数栏、睡眠晨报、运动总结与心率提醒");
+        healthNotifSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                AppConfig c = AppConfig.get(SetupActivity.this);
+                if (c.isHealthNotifEnabled() == isChecked) return;
+                c.setHealthNotifEnabled(isChecked);
+                refreshStatus();
+            }
+        });
+
+        LinearLayout guideBox = new LinearLayout(this);
+        guideBox.setOrientation(LinearLayout.VERTICAL);
+        guideBox.setBackground(UiStyle.rounded(this, UiStyle.BG_SUBTLE, 0, 0, 10));
+        guideBox.setPadding(dp(12), dp(10), dp(12), dp(10));
+        TextView guideTv = UiStyle.createSubtleText(this,
+                "开启建议：在「荣耀运动健康 → 我的 → 设置」中开启“消息通知”与“计步通知栏常驻/动态步数”，并在手机系统通知管理中允许荣耀运动健康通知及后台保活。");
+        guideBox.addView(guideTv);
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        glp.setMargins(0, dp(8), 0, 0);
+        autoCard.addView(guideBox, glp);
+        root.addView(autoCard, UiStyle.cardParams(this));
+
+        // Card 3: Captured health records list
+        LinearLayout listCard = UiStyle.createCard(this);
+        LinearLayout listHeader = new LinearLayout(this);
+        listHeader.setOrientation(LinearLayout.HORIZONTAL);
+        listHeader.setGravity(Gravity.CENTER_VERTICAL);
+        listHeader.addView(UiStyle.createCardTitle(this, "健康通知与记录明细"),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button addNoteBtn = UiStyle.createChipButton(this, "+ 记一条");
+        addNoteBtn.setTextColor(UiStyle.PRIMARY_TEXT);
+        addNoteBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                long now = System.currentTimeMillis();
+                String targetDay = healthViewToday
+                        ? SyncScheduler.todayDay(now) : SyncScheduler.yesterdayDay(now);
+                showHealthRecordNoteDialog(null, targetDay);
+            }
+        });
+        listHeader.addView(addNoteBtn);
+        listCard.addView(listHeader);
+
+        healthListContainer = new LinearLayout(this);
+        healthListContainer.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams hllp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hllp.setMargins(0, dp(10), 0, 0);
+        listCard.addView(healthListContainer, hllp);
+        root.addView(listCard, UiStyle.cardParams(this));
+
+        return root;
+    }
+
+    // ==================== TAB 2: TODO (待办) ====================
+
+    private ScrollView buildTodoPage() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+
+        // Card 1: Generator
+        LinearLayout genCard = UiStyle.createCard(this);
+        genCard.addView(UiStyle.createCardTitle(this, "往日日报智能待办"));
+        TextView genSub = UiStyle.createSubtleText(this,
+                "参考一定时间范围的往日日报与今日消息，自动识别在后续日报中已完结的事项并去重，生成当日与当周待办并自动更新今日日报。");
+        genSub.setLineSpacing(dp(2), 1f);
+        LinearLayout.LayoutParams gslp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        gslp.setMargins(0, dp(4), 0, dp(10));
+        genCard.addView(genSub, gslp);
+
+        TextView rangeLabel = UiStyle.createSubtleText(this, "参考往日日报时间范围：");
+        genCard.addView(rangeLabel);
+
+        LinearLayout chipRow = createSegmentedTrack();
+        LinearLayout.LayoutParams crlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        crlp.setMargins(0, dp(6), 0, dp(10));
+        int[] lookbacks = new int[]{3, 7, 14, 30};
+        for (int i = 0; i < lookbacks.length; i++) {
+            final int days = lookbacks[i];
+            TextView chip = new TextView(this);
+            chip.setText("近 " + days + " 天");
+            chip.setGravity(Gravity.CENTER);
+            chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            chip.setPadding(dp(4), dp(7), dp(4), dp(7));
+            chip.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    AppConfig.get(SetupActivity.this).setTodoLookbackDays(days);
+                    updateTodoLookbackChips();
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            todoLookbackChips.put(days, chip);
+            chipRow.addView(chip, lp);
+        }
+        genCard.addView(chipRow, crlp);
+
+        generateTodoBtn = UiStyle.createPrimaryButton(this, "根据往日日报生成当日/当周待办");
+        generateTodoBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                runGenerateTodos();
+            }
+        });
+        busyLockButtons.add(generateTodoBtn);
+        genCard.addView(generateTodoBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        Button addTodoBtn = UiStyle.createTonalButton(this, "+ 手动新增待办条目");
+        addTodoBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                String defaultScope = "weekly".equals(selectedTodoFilter)
+                        ? EventQueue.TodoItem.SCOPE_WEEKLY : EventQueue.TodoItem.SCOPE_DAILY;
+                showTodoEditDialog(null, defaultScope);
+            }
+        });
+        LinearLayout.LayoutParams atlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        atlp.setMargins(0, dp(8), 0, dp(8));
+        genCard.addView(addTodoBtn, atlp);
+
+        todoGenMetaText = UiStyle.createSubtleText(this, "");
+        genCard.addView(todoGenMetaText);
+
+        root.addView(genCard, UiStyle.cardParams(this));
+
+        // Card 2: Interactive Todo List
+        LinearLayout listCard = UiStyle.createCard(this);
+        LinearLayout segRow = createSegmentedTrack();
+        String[][] filters = new String[][]{
+                {"daily", "当日待办"},
+                {"weekly", "当周待办"},
+                {"history", "已完成/已删"}
+        };
+        for (final String[] f : filters) {
+            TextView tv = new TextView(this);
+            tv.setText(f[1]);
+            tv.setGravity(Gravity.CENTER);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            tv.setPadding(dp(4), dp(8), dp(4), dp(8));
+            tv.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    selectedTodoFilter = f[0];
+                    styleSegmentButtons(todoFilterBtns, selectedTodoFilter);
+                    refreshTodoList();
+                }
+            });
+            todoFilterBtns.put(f[0], tv);
+            segRow.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        styleSegmentButtons(todoFilterBtns, selectedTodoFilter);
+        listCard.addView(segRow);
+
+        todoScopeHeaderText = UiStyle.createSubtleText(this, "");
+        LinearLayout.LayoutParams shlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        shlp.setMargins(0, dp(10), 0, dp(6));
+        listCard.addView(todoScopeHeaderText, shlp);
+
+        todoListContainer = new LinearLayout(this);
+        todoListContainer.setOrientation(LinearLayout.VERTICAL);
+        listCard.addView(todoListContainer);
+
+        root.addView(listCard, UiStyle.cardParams(this));
+
+        return wrapScroll(root);
+    }
+
+    // ==================== TAB 3: SETTINGS (设置：同步与云盘 / 模型配置 / 系统与更新) ====================
+
+    private ScrollView buildSettingsPage() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout subTabRow = createSegmentedTrack();
+        String[][] subTabs = new String[][]{
+                {SUBSET_SYNC, "同步与云盘"},
+                {SUBSET_AI, "模型配置"},
+                {SUBSET_SYSTEM, "系统与更新"}
+        };
+        for (final String[] st : subTabs) {
+            TextView tv = new TextView(this);
+            tv.setText(st[1]);
+            tv.setGravity(Gravity.CENTER);
+            tv.setMaxLines(1);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+            tv.setPadding(dp(4), dp(8), dp(4), dp(8));
+            tv.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    switchSettingsSubTab(st[0]);
+                }
+            });
+            settingsSubTabBtns.put(st[0], tv);
+            subTabRow.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        LinearLayout.LayoutParams stlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        stlp.setMargins(0, dp(2), 0, dp(12));
+        root.addView(subTabRow, stlp);
+
+        settingsSyncSubPage = buildSettingsSyncSubPage();
+        settingsAiSubPage = buildSettingsAiSubPage();
+        settingsSystemSubPage = buildSettingsSystemSubPage();
+        root.addView(settingsSyncSubPage);
+        root.addView(settingsAiSubPage);
+        root.addView(settingsSystemSubPage);
+        switchSettingsSubTab(selectedSettingsSubTab);
+
+        return wrapScroll(root);
+    }
+
+    private LinearLayout buildSettingsSyncSubPage() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+
+        // Card 1: WebDAV settings
+        LinearLayout davCard = UiStyle.createCard(this);
+        davCard.addView(UiStyle.createCardTitle(this, "坚果云 / WebDAV 输出目录"));
+        TextView davTip = UiStyle.createSubtleText(this,
+                "建议新建专门目录（如 https://dav.jianguoyun.com/dav/通知日报/），电脑端坚果云绑定到知识库 raw/sources/社交信息/通知日报");
+        LinearLayout.LayoutParams dtlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dtlp.setMargins(0, dp(4), 0, dp(2));
+        davCard.addView(davTip, dtlp);
+
+        webdavUrlInput = UiStyle.addLabeledInput(
+                this, davCard, "WebDAV 目录地址", "https://dav.jianguoyun.com/dav/通知日报/",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        webdavUserInput = UiStyle.addLabeledInput(
+                this, davCard, "WebDAV 账号 / 邮箱", "example@qq.com",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+        webdavPassInput = UiStyle.addLabeledInput(
+                this, davCard, "第三方应用密码", "请输入应用密码",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+
+        davCard.addView(UiStyle.createHairline(this, 10, 4));
+        organizeByYmSwitch = addSwitchRow(
+                davCard,
+                "按年/月文件夹自动同步",
+                "自动创建并上传到 YYYY/MM月/YYYY-MM-DD.md（如 2026/11月/2026-11-24.md）");
+        organizeByYmSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                AppConfig.get(SetupActivity.this).setOrganizeByYearMonth(isChecked);
+                updateWebdavPathPreview();
+                refreshStatus();
+            }
+        });
+
+        webdavPathPreviewText = UiStyle.createSubtleText(this, "");
+        LinearLayout.LayoutParams wplp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        wplp.setMargins(0, dp(4), 0, dp(2));
+        davCard.addView(webdavPathPreviewText, wplp);
+
+        LinearLayout davBtns = new LinearLayout(this);
+        davBtns.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams dblp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dblp.setMargins(0, dp(12), 0, dp(8));
+
+        Button testDavBtn = UiStyle.createTonalButton(this, "测试连接");
+        testDavBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                runTestWebdav();
+            }
+        });
+        busyLockButtons.add(testDavBtn);
+        LinearLayout.LayoutParams hl = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        hl.setMargins(0, 0, dp(5), 0);
+        davBtns.addView(testDavBtn, hl);
+
+        Button saveDavBtn = UiStyle.createPrimaryButton(this, "保存配置");
+        saveDavBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                saveWebdavFromUi();
+            }
+        });
+        LinearLayout.LayoutParams hr = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        hr.setMargins(dp(5), 0, 0, 0);
+        davBtns.addView(saveDavBtn, hr);
+        davCard.addView(davBtns, dblp);
+
+        Button pairUriBtn = UiStyle.createPrimaryButton(this, "粘贴 ArkMind 桌面配对串（一键绑定同账号）");
+        pairUriBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showArkMindPairingDialog();
+            }
+        });
+        LinearLayout.LayoutParams pairLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pairLp.setMargins(0, 0, 0, dp(8));
+        davCard.addView(pairUriBtn, pairLp);
+
+        Button desktopFeedBtn = UiStyle.createTonalButton(this, "桌面知识简报与离线检索（ArkMind Feed）");
+        desktopFeedBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showArkMindKnowledgeFeedDialog();
+            }
+        });
+        LinearLayout.LayoutParams feedLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        feedLp.setMargins(0, 0, 0, dp(8));
+        davCard.addView(desktopFeedBtn, feedLp);
+
+                Button importBtn = UiStyle.createSecondaryButton(this, "从 JSON 文件一键导入配置");
+        importBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("*/*");
+                startActivityForResult(intent, REQ_OPEN_CONFIG);
+            }
+        });
+        davCard.addView(importBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        root.addView(davCard, UiStyle.cardParams(this));
+
+        // Card 2: Auto-sync schedule
+        LinearLayout schedCard = UiStyle.createCard(this);
+        schedCard.addView(UiStyle.createCardTitle(this, "自动同步计划"));
+        TextView schedSub = UiStyle.createSubtleText(this, "选择每日定时、固定间隔，或仅手动生成上传；推送前自动按最新消息生成当日总结");
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.setMargins(0, dp(2), 0, dp(10));
+        schedCard.addView(schedSub, slp);
+
+        LinearLayout segRow = createSegmentedTrack();
+        String[][] modes = new String[][]{
+                {SyncScheduler.MODE_DAILY, "每日定时"},
+                {SyncScheduler.MODE_INTERVAL, "固定间隔"},
+                {SyncScheduler.MODE_OFF, "仅手动"}
+        };
+        for (final String[] entry : modes) {
+            TextView tv = new TextView(this);
+            tv.setText(entry[1]);
+            tv.setGravity(Gravity.CENTER);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+            tv.setPadding(dp(6), dp(8), dp(6), dp(8));
+            tv.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    applySyncModeSelection(entry[0]);
+                }
+            });
+            modeSegmentBtns.put(entry[0], tv);
+            segRow.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        schedCard.addView(segRow);
+
+        // Daily panel
+        dailyPanel = new LinearLayout(this);
+        dailyPanel.setOrientation(LinearLayout.VERTICAL);
+        dailyPanel.setGravity(Gravity.CENTER);
+        dailyPanel.setBackground(UiStyle.rippleRounded(
+                this, UiStyle.BG_SUBTLE, UiStyle.BORDER, 1, 12, UiStyle.PRIMARY_RIPPLE));
+        dailyPanel.setPadding(dp(16), dp(14), dp(16), dp(14));
+        dailyClockValue = new TextView(this);
+        dailyClockValue.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28f);
+        dailyClockValue.setTypeface(Typeface.DEFAULT_BOLD);
+        dailyClockValue.setTextColor(UiStyle.PRIMARY);
+        dailyPanel.addView(dailyClockValue);
+        TextView clockHint = UiStyle.createSubtleText(this, "点击修改每天自动汇总并上传的时间");
+        dailyPanel.addView(clockHint);
+        dailyPanel.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                new TimePickerDialog(
+                        SetupActivity.this,
+                        new TimePickerDialog.OnTimeSetListener() {
+                            @Override
+                            public void onTimeSet(TimePicker view, int hourOfDay, int minute) {
+                                pendingDailyHour = hourOfDay;
+                                pendingDailyMinute = minute;
+                                updateScheduleControls();
+                            }
+                        },
+                        pendingDailyHour,
+                        pendingDailyMinute,
+                        true).show();
+            }
+        });
+        LinearLayout.LayoutParams dailyPlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dailyPlp.setMargins(0, dp(12), 0, 0);
+        schedCard.addView(dailyPanel, dailyPlp);
+
+        // Interval panel
+        intervalPanel = new LinearLayout(this);
+        intervalPanel.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout chipRow = new LinearLayout(this);
+        chipRow.setOrientation(LinearLayout.HORIZONTAL);
+        int[] presetMins = new int[]{15, 30, 60, 120, 240};
+        String[] presetNames = new String[]{"15分", "30分", "1小时", "2小时", "4小时"};
+        for (int i = 0; i < presetMins.length; i++) {
+            final int mins = presetMins[i];
+            Button chip = UiStyle.createChipButton(this, presetNames[i]);
+            chip.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    intervalInput.setText(String.valueOf(mins));
+                }
+            });
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i < presetMins.length - 1) clp.setMargins(0, 0, dp(4), 0);
+            chipRow.addView(chip, clp);
+        }
+        intervalPanel.addView(chipRow);
+        intervalInput = UiStyle.addLabeledInput(
+                this, intervalPanel, "间隔分钟数（至少 15 分钟）", "例如 60", InputType.TYPE_CLASS_NUMBER);
+        LinearLayout.LayoutParams intPlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        intPlp.setMargins(0, dp(12), 0, 0);
+        schedCard.addView(intervalPanel, intPlp);
+
+        // Manual-only panel
+        manualPanel = new LinearLayout(this);
+        manualPanel.setOrientation(LinearLayout.VERTICAL);
+        manualPanel.setBackground(UiStyle.rounded(this, UiStyle.BG_SUBTLE, UiStyle.HAIRLINE, 1, 10));
+        manualPanel.setPadding(dp(12), dp(10), dp(12), dp(10));
+        manualPanel.addView(UiStyle.createSubtleText(this, "当前仅保留后台通知捕捉，不会自动触发大模型总结或上传，只在你点击「今日」页按钮时运行。"));
+        LinearLayout.LayoutParams manPlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        manPlp.setMargins(0, dp(12), 0, 0);
+        schedCard.addView(manualPanel, manPlp);
+
+        schedulePreviewText = UiStyle.createSubtleText(this, "");
+        LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        spLp.setMargins(0, dp(10), 0, dp(8));
+        schedCard.addView(schedulePreviewText, spLp);
+
+        schedCard.addView(UiStyle.createHairline(this, 2, 4));
+        todoAutoOnSyncSwitch = addSwitchRow(
+                schedCard,
+                "每日自动同步时参考往日日报更新待办",
+                "自动补全当日/当周待办，已完结事项不重复生成");
+        todoAutoOnSyncSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                AppConfig.get(SetupActivity.this).setTodoAutoOnSync(isChecked);
+            }
+        });
+
+        Button saveSchedBtn = UiStyle.createPrimaryButton(this, "保存自动同步计划");
+        saveSchedBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                saveScheduleFromUi();
+            }
+        });
+        LinearLayout.LayoutParams sslp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sslp.setMargins(0, dp(10), 0, 0);
+        schedCard.addView(saveSchedBtn, sslp);
+
+        root.addView(schedCard, UiStyle.cardParams(this));
+
+        // Card 3: Push content categories
+        LinearLayout pushCard = UiStyle.createCard(this);
+        pushCard.addView(UiStyle.createCardTitle(this, "日报推送内容大类"));
+        TextView pushSub = UiStyle.createSubtleText(this, "自由勾选生成与推送日报时包含的内容模块，实时生效");
+        LinearLayout.LayoutParams pslp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pslp.setMargins(0, dp(2), 0, dp(6));
+        pushCard.addView(pushSub, pslp);
+
+        pushSummarySwitch = addSwitchRow(
+                pushCard, "每日总结", "按今日进展、未完成和明日安排汇总通知、小计与待办");
+        pushCard.addView(UiStyle.createHairline(this, 4, 4));
+        pushWeatherStepsSwitch = addSwitchRow(
+                pushCard, "天气与身体状况", "记录当日天气实况、睡眠、步数、运动及健康通知");
+        pushCard.addView(UiStyle.createHairline(this, 4, 4));
+        pushTodosSwitch = addSwitchRow(
+                pushCard, "今日待办", "包含当日待办与本周进行中待办");
+        pushCard.addView(UiStyle.createHairline(this, 4, 4));
+        pushPhotosSwitch = addSwitchRow(
+                pushCard, "日常小计", "已识别提炼的日常小计与关键要点");
+        pushCard.addView(UiStyle.createHairline(this, 4, 4));
+        pushMealsSwitch = addSwitchRow(
+                pushCard, "今日饮食", "三餐与额外饮食提炼记录");
+        pushCard.addView(UiStyle.createHairline(this, 4, 4));
+        pushRawSwitch = addSwitchRow(
+                pushCard, "原始内容（收发明细）", "在日报末尾保留按会话整理的全部收发原文");
+        pushCard.addView(UiStyle.createHairline(this, 4, 4));
+        pushStatsSwitch = addSwitchRow(
+                pushCard, "统计摘要", "消息条数、会话数量与每日记录统计");
+
+        Switch[] pushSwitches = new Switch[]{
+                pushSummarySwitch, pushWeatherStepsSwitch, pushTodosSwitch,
+                pushPhotosSwitch, pushMealsSwitch, pushRawSwitch, pushStatsSwitch
+        };
+        for (final Switch sw : pushSwitches) {
+            sw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+                @Override
+                public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                    onPushSectionToggleChanged(sw);
+                }
+            });
+        }
+        root.addView(pushCard, UiStyle.cardParams(this));
+        return root;
+    }
+
+    private Switch addSwitchRow(LinearLayout parent, String title, String subtitle) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(4), 0, dp(4));
+
+        LinearLayout textCol = new LinearLayout(this);
+        textCol.setOrientation(LinearLayout.VERTICAL);
+        TextView t = new TextView(this);
+        t.setText(title);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setTextColor(UiStyle.TEXT_PRIMARY);
+        textCol.addView(t);
+        if (subtitle != null && !subtitle.isEmpty()) {
+            textCol.addView(UiStyle.createSubtleText(this, subtitle));
+        }
+        row.addView(textCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        Switch sw = new Switch(this);
+        row.addView(sw);
+        parent.addView(row);
+        return sw;
+    }
+
+    private LinearLayout buildSettingsAiSubPage() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+
+        // Card 1: Text AI config
+        LinearLayout llmCard = UiStyle.createCard(this);
+        llmCard.addView(UiStyle.createCardTitle(this, "AI 大模型总结（OpenAI / Anthropic）"));
+        llmCard.addView(UiStyle.createHairline(this, 8, 4));
+        llmEnableSwitch = addSwitchRow(llmCard, "启用 AI 大模型总结", "自动提炼谁发了什么、我回复了什么与待办");
+        llmCard.addView(UiStyle.createHairline(this, 4, 4));
+        llmFallbackSwitch = addSwitchRow(llmCard, "AI 失败时自动降级本地汇总", "网络限流或超时时仍保留本地事件汇总并上传");
+        llmCard.addView(UiStyle.createHairline(this, 6, 8));
+
+        llmCard.addView(UiStyle.createSubtleText(this, "接口协议："));
+
+        LinearLayout fmtSegRow = createSegmentedTrack();
+        String[][] llmFormats = new String[][]{
+                {LlmClient.FORMAT_AUTO, "自动识别"},
+                {LlmClient.FORMAT_OPENAI, "OpenAI"},
+                {LlmClient.FORMAT_ANTHROPIC, "Anthropic"}
+        };
+        for (final String[] entry : llmFormats) {
+            TextView tv = new TextView(this);
+            tv.setText(entry[1]);
+            tv.setGravity(Gravity.CENTER);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+            tv.setPadding(dp(6), dp(8), dp(6), dp(8));
+            tv.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    applyLlmFormatSelection(entry[0]);
+                }
+            });
+            llmFormatSegmentBtns.put(entry[0], tv);
+            fmtSegRow.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        LinearLayout.LayoutParams fslp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        fslp.setMargins(0, dp(6), 0, dp(4));
+        llmCard.addView(fmtSegRow, fslp);
+
+        TextView fmtTip = UiStyle.createSubtleText(
+                this, "自动识别会根据 URL 自动区分 OpenAI (/chat/completions) 与 Anthropic (/v1/messages)");
+        LinearLayout.LayoutParams ftlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ftlp.setMargins(0, 0, 0, dp(8));
+        llmCard.addView(fmtTip, ftlp);
+
+        llmCard.addView(UiStyle.createSubtleText(this, "常用接口快速填充："));
+
+        LinearLayout presetRow = new LinearLayout(this);
+        presetRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams prlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        prlp.setMargins(0, dp(6), 0, dp(2));
+
+        Button openRouterBtn = UiStyle.createChipButton(this, "OpenRouter (免费模型)");
+        openRouterBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                applyLlmFormatSelection(LlmClient.FORMAT_AUTO);
+                llmBaseUrlInput.setText(AppConfig.DEFAULT_LLM_BASE_URL);
+                llmModelInput.setText(AppConfig.DEFAULT_LLM_MODEL);
+            }
+        });
+        LinearLayout.LayoutParams pl1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        pl1.setMargins(0, 0, dp(6), 0);
+        presetRow.addView(openRouterBtn, pl1);
+
+        Button deepSeekBtn = UiStyle.createChipButton(this, "DeepSeek 官方");
+        deepSeekBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                applyLlmFormatSelection(LlmClient.FORMAT_AUTO);
+                llmBaseUrlInput.setText("https://api.deepseek.com/v1");
+                llmModelInput.setText("deepseek-chat");
+            }
+        });
+        LinearLayout.LayoutParams pl2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        pl2.setMargins(dp(6), 0, 0, 0);
+        presetRow.addView(deepSeekBtn, pl2);
+        llmCard.addView(presetRow, prlp);
+
+        llmBaseUrlInput = UiStyle.addLabeledInput(
+                this, llmCard, "API Base URL", "https://openrouter.ai/api/v1",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        llmModelInput = UiStyle.addLabeledInput(
+                this, llmCard, "模型名称", "nvidia/nemotron-3-ultra-550b-a55b:free",
+                InputType.TYPE_CLASS_TEXT);
+        llmApiKeyInput = UiStyle.addLabeledInput(
+                this, llmCard, "API Key", "请输入 API Key",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+
+        LinearLayout llmBtns = new LinearLayout(this);
+        llmBtns.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams lblp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lblp.setMargins(0, dp(14), 0, 0);
+
+        Button testLlmBtn = UiStyle.createTonalButton(this, "测试大模型");
+        testLlmBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                runTestLlm();
+            }
+        });
+        busyLockButtons.add(testLlmBtn);
+        LinearLayout.LayoutParams lhl = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lhl.setMargins(0, 0, dp(5), 0);
+        llmBtns.addView(testLlmBtn, lhl);
+
+        Button saveLlmBtn = UiStyle.createPrimaryButton(this, "保存 AI 配置");
+        saveLlmBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                saveLlmFromUi();
+            }
+        });
+        LinearLayout.LayoutParams lhr = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lhr.setMargins(dp(5), 0, 0, 0);
+        llmBtns.addView(saveLlmBtn, lhr);
+        llmCard.addView(llmBtns, lblp);
+
+        root.addView(llmCard, UiStyle.cardParams(this));
+
+        // Card 2: Multimodal Vision LLM (for daily notes & meal image extraction)
+        LinearLayout visionCard = UiStyle.createCard(this);
+        visionCard.addView(UiStyle.createCardTitle(this, "多模态视觉大模型（日常小计 / 饮食识图）"));
+        visionCard.addView(UiStyle.createHairline(this, 8, 4));
+        visionUseMainSwitch = addSwitchRow(
+                visionCard,
+                "复用主 AI 接口地址与 API Key",
+                "可仅填视觉模型名，或关闭后单独配置独立多模态接口");
+        visionUseMainSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                updateVisionInputStates();
+            }
+        });
+        visionCard.addView(UiStyle.createHairline(this, 4, 8));
+
+        visionCard.addView(UiStyle.createSubtleText(this, "视觉接口协议："));
+        LinearLayout vFmtRow = createSegmentedTrack();
+        for (final String[] entry : llmFormats) {
+            TextView tv = new TextView(this);
+            tv.setText(entry[1]);
+            tv.setGravity(Gravity.CENTER);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+            tv.setPadding(dp(6), dp(8), dp(6), dp(8));
+            tv.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    if (!visionUseMainSwitch.isChecked()) {
+                        selectedVisionFormat = LlmClient.normalizeFormat(entry[0]);
+                        styleSegmentButtons(visionFormatSegmentBtns, selectedVisionFormat);
+                    }
+                }
+            });
+            visionFormatSegmentBtns.put(entry[0], tv);
+            vFmtRow.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        LinearLayout.LayoutParams vfslp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        vfslp.setMargins(0, dp(6), 0, dp(4));
+        visionCard.addView(vFmtRow, vfslp);
+
+        visionBaseUrlInput = UiStyle.addLabeledInput(
+                this, visionCard, "视觉 API Base URL", "https://openrouter.ai/api/v1",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        visionModelInput = UiStyle.addLabeledInput(
+                this, visionCard, "视觉模型名称", "例如 gpt-4o-mini / qwen-vl-max / claude-sonnet",
+                InputType.TYPE_CLASS_TEXT);
+        visionApiKeyInput = UiStyle.addLabeledInput(
+                this, visionCard, "视觉 API Key", "请输入 API Key",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+
+        LinearLayout vBtns = new LinearLayout(this);
+        vBtns.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams vblp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        vblp.setMargins(0, dp(14), 0, 0);
+
+        Button testVisionBtn = UiStyle.createTonalButton(this, "测试视觉模型");
+        testVisionBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                runTestVisionLlm();
+            }
+        });
+        busyLockButtons.add(testVisionBtn);
+        LinearLayout.LayoutParams vhl = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        vhl.setMargins(0, 0, dp(5), 0);
+        vBtns.addView(testVisionBtn, vhl);
+
+        Button saveVisionBtn = UiStyle.createPrimaryButton(this, "保存视觉配置");
+        saveVisionBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                saveVisionFromUi();
+            }
+        });
+        LinearLayout.LayoutParams vhr = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        vhr.setMargins(dp(5), 0, 0, 0);
+        vBtns.addView(saveVisionBtn, vhr);
+        visionCard.addView(vBtns, vblp);
+
+        root.addView(visionCard, UiStyle.cardParams(this));
+        return root;
+    }
+
+    private LinearLayout buildSettingsSystemSubPage() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+
+        // Card 0: Weather & phone step sensor
+        LinearLayout wsCard = UiStyle.createCard(this);
+        wsCard.addView(UiStyle.createCardTitle(this, "天气与手机计步"));
+        TextView wsSub = UiStyle.createSubtleText(this,
+                "每日天气自动接入免费 Open-Meteo 实况预报；手机计步传感器可在未收到手表步数通知时作为兜底。");
+        LinearLayout.LayoutParams wsubLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        wsubLp.setMargins(0, dp(4), 0, dp(6));
+        wsCard.addView(wsSub, wsubLp);
+
+        weatherAutoLocSwitch = addSwitchRow(
+                wsCard, "自动使用手机定位获取天气", "仅申请粗略定位权限用于匹配城市坐标");
+        weatherAutoLocSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                AppConfig.get(SetupActivity.this).setWeatherAutoLocation(isChecked);
+                refreshStatus();
+            }
+        });
+
+        weatherCityInput = UiStyle.addLabeledInput(
+                this, wsCard, "默认城市（无定位权限或手动指定城市）", "例如：济南 / 北京 / 上海",
+                InputType.TYPE_CLASS_TEXT);
+
+        LinearLayout weatherBtnRow = new LinearLayout(this);
+        weatherBtnRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams wbrLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        wbrLp.setMargins(0, dp(10), 0, dp(6));
+
+        Button locRefreshBtn = UiStyle.createTonalButton(this, "授权定位并刷新");
+        locRefreshBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                requestLocationAndRefreshWeather();
+            }
+        });
+        busyLockButtons.add(locRefreshBtn);
+        LinearLayout.LayoutParams wl1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        wl1.setMargins(0, 0, dp(5), 0);
+        weatherBtnRow.addView(locRefreshBtn, wl1);
+
+        Button searchCityBtn = UiStyle.createPrimaryButton(this, "搜索城市并查天气");
+        searchCityBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                runSearchCityWeather();
+            }
+        });
+        busyLockButtons.add(searchCityBtn);
+        LinearLayout.LayoutParams wl2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        wl2.setMargins(dp(5), 0, 0, 0);
+        weatherBtnRow.addView(searchCityBtn, wl2);
+        wsCard.addView(weatherBtnRow, wbrLp);
+
+        weatherCachePreviewText = UiStyle.createSubtleText(this, "");
+        wsCard.addView(weatherCachePreviewText);
+
+        wsCard.addView(UiStyle.createHairline(this, 10, 4));
+        stepsAutoSwitch = addSwitchRow(
+                wsCard, "启用手机计步传感器兜底", "当今日尚未收到荣耀运动健康步数通知时，自动读取手机步数");
+        stepsAutoSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                AppConfig.get(SetupActivity.this).setStepsAutoEnabled(isChecked);
+                refreshStatus();
+            }
+        });
+
+        stepsPermAndValPreviewText = UiStyle.createSubtleText(this, "");
+        LinearLayout.LayoutParams spvLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        spvLp.setMargins(0, dp(4), 0, dp(8));
+        wsCard.addView(stepsPermAndValPreviewText, spvLp);
+
+        Button reqStepsBtn = UiStyle.createTonalButton(this, "授权计步权限并采集一次");
+        reqStepsBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                requestActivityAndSampleSteps();
+            }
+        });
+        busyLockButtons.add(reqStepsBtn);
+        wsCard.addView(reqStepsBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView goHealthTv = new TextView(this);
+        goHealthTv.setText("前往「记录 → 身体状况」查看睡眠、健康通知与手表步数 ›");
+        goHealthTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        goHealthTv.setTypeface(Typeface.DEFAULT_BOLD);
+        goHealthTv.setTextColor(UiStyle.PRIMARY);
+        goHealthTv.setPadding(0, dp(10), 0, dp(2));
+        goHealthTv.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                switchTab(TAB_RECORD);
+                switchRecordSubTab(SUBTAB_HEALTH);
+            }
+        });
+        wsCard.addView(goHealthTv);
+
+        root.addView(wsCard, UiStyle.cardParams(this));
+
+        // Card 1: In-app auto-updater
+        LinearLayout updCard = UiStyle.createCard(this);
+        updCard.addView(UiStyle.createCardTitle(this, "端侧自动升级"));
+        updateCurrentVerText = UiStyle.createSubtleText(this, "");
+        LinearLayout.LayoutParams uvlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        uvlp.setMargins(0, dp(4), 0, dp(4));
+        updCard.addView(updateCurrentVerText, uvlp);
+
+        autoUpdateSwitch = addSwitchRow(updCard, "启动时自动检查更新", "定期检查更新源并提示一键下载安装");
+        updCard.addView(UiStyle.createHairline(this, 6, 8));
+
+        updCard.addView(UiStyle.createSubtleText(this, "更新源通道："));
+        LinearLayout chSegRow = createSegmentedTrack();
+        String[][] channels = new String[][]{
+                {AppConfig.UPDATE_CHANNEL_WEBDAV, "WebDAV"},
+                {AppConfig.UPDATE_CHANNEL_GITHUB, "GitHub"},
+                {AppConfig.UPDATE_CHANNEL_CUSTOM, "自定义 URL"}
+        };
+        for (final String[] entry : channels) {
+            TextView tv = new TextView(this);
+            tv.setText(entry[1]);
+            tv.setGravity(Gravity.CENTER);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            tv.setPadding(dp(4), dp(8), dp(4), dp(8));
+            tv.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    applyUpdateChannelSelection(entry[0]);
+                }
+            });
+            updateChannelBtns.put(entry[0], tv);
+            chSegRow.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        LinearLayout.LayoutParams chlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        chlp.setMargins(0, dp(6), 0, dp(4));
+        updCard.addView(chSegRow, chlp);
+
+        // WebDAV update panel
+        updateWebdavPanel = new LinearLayout(this);
+        updateWebdavPanel.setOrientation(LinearLayout.VERTICAL);
+        updateWebdavUrlInput = UiStyle.addLabeledInput(
+                this, updateWebdavPanel, "WebDAV 更新目录（含 latest.json 与 APK）",
+                "留空默认使用 …/日迹更新/",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        Button fillDavUpdateBtn = UiStyle.createChipButton(this, "按当前同步地址推算默认更新目录");
+        fillDavUpdateBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                String inferred = AppUpdater.inferDefaultWebdavUpdateUrl(webdavUrlInput.getText().toString());
+                if (inferred.isEmpty()) {
+                    Toast.makeText(SetupActivity.this, "请先在「设置 → 同步与云盘」填写 WebDAV 目录", Toast.LENGTH_SHORT).show();
+                } else {
+                    updateWebdavUrlInput.setText(inferred);
+                }
+            }
+        });
+        LinearLayout.LayoutParams fblp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        fblp.setMargins(0, dp(6), 0, 0);
+        updateWebdavPanel.addView(fillDavUpdateBtn, fblp);
+        updCard.addView(updateWebdavPanel);
+
+        // GitHub Release update panel
+        updateGithubPanel = new LinearLayout(this);
+        updateGithubPanel.setOrientation(LinearLayout.VERTICAL);
+        updateGithubRepoInput = UiStyle.addLabeledInput(
+                this, updateGithubPanel, "GitHub 仓库 (owner/repo)",
+                AppConfig.DEFAULT_GITHUB_REPO, InputType.TYPE_CLASS_TEXT);
+        updateGithubTokenInput = UiStyle.addLabeledInput(
+                this, updateGithubPanel, "GitHub Token（私有仓库必填，公开可留空）",
+                "github_pat_...", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        updCard.addView(updateGithubPanel);
+
+        // Custom URL panel
+        updateCustomPanel = new LinearLayout(this);
+        updateCustomPanel.setOrientation(LinearLayout.VERTICAL);
+        updateCustomUrlInput = UiStyle.addLabeledInput(
+                this, updateCustomPanel, "更新清单 JSON 地址 (https://.../latest.json)",
+                "https://example.com/riji/latest.json",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        updCard.addView(updateCustomPanel);
+
+        LinearLayout updBtns = new LinearLayout(this);
+        updBtns.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams ublp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ublp.setMargins(0, dp(14), 0, 0);
+
+        Button checkUpdBtn = UiStyle.createTonalButton(this, "立即检查更新");
+        checkUpdBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                saveUpdateFromUiSilent(false);
+                runCheckUpdate(false);
+            }
+        });
+        busyLockButtons.add(checkUpdBtn);
+        LinearLayout.LayoutParams uhl = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        uhl.setMargins(0, 0, dp(5), 0);
+        updBtns.addView(checkUpdBtn, uhl);
+
+        Button saveUpdBtn = UiStyle.createPrimaryButton(this, "保存更新配置");
+        saveUpdBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                saveUpdateFromUiSilent(true);
+            }
+        });
+        LinearLayout.LayoutParams uhr = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        uhr.setMargins(dp(5), 0, 0, 0);
+        updBtns.addView(saveUpdBtn, uhr);
+        updCard.addView(updBtns, ublp);
+
+        root.addView(updCard, UiStyle.cardParams(this));
+
+        // Card 2: Permissions & battery
+        LinearLayout permCard = UiStyle.createCard(this);
+        permCard.addView(UiStyle.createCardTitle(this, "系统权限与后台保活"));
+
+        LinearLayout permRow = new LinearLayout(this);
+        permRow.setOrientation(LinearLayout.HORIZONTAL);
+        permRow.setGravity(Gravity.CENTER_VERTICAL);
+        permRow.setPadding(0, dp(10), 0, dp(6));
+        settingsPermState = new TextView(this);
+        settingsPermState.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        settingsPermState.setTextColor(UiStyle.TEXT_PRIMARY);
+        permRow.addView(settingsPermState, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button openPermBtn = UiStyle.createChipButton(this, "通知使用权 ›");
+        openPermBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+            }
+        });
+        permRow.addView(openPermBtn);
+        permCard.addView(permRow);
+
+        permCard.addView(UiStyle.createHairline(this, 4, 8));
+        TextView tip = UiStyle.createSubtleText(this,
+                "1. 在微信 / QQ / 云上协同 / 荣耀运动健康内开启「通知显示详情 / 消息通知」\n"
+                + "2. 荣耀 MagicOS / 华为手机：应用启动管理关闭“自动管理”，手动开启自启动、关联启动、后台活动；电池策略设为「无限制」\n"
+                + "3. Android 13–15 遇“受限设置”：打开下方应用信息 → 右上角 ⋮ → 允许受限设置；覆盖升级后若提示未连接，先点一键重连或在通知使用权中关闭再重开「日迹」");
+        tip.setLineSpacing(dp(3), 1f);
+        permCard.addView(tip);
+
+        Button reconnectListenerBtn = UiStyle.createTonalButton(this, "一键重连通知监听服务");
+        reconnectListenerBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                attemptForceReconnectListener();
+            }
+        });
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.setMargins(0, dp(10), 0, 0);
+        permCard.addView(reconnectListenerBtn, rlp);
+
+        Button appInfoBtn = UiStyle.createSecondaryButton(this, "打开应用信息（受限设置 / 电池无限制）");
+        appInfoBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.fromParts("package", getPackageName(), null));
+                startActivity(intent);
+            }
+        });
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        alp.setMargins(0, dp(10), 0, 0);
+        permCard.addView(appInfoBtn, alp);
+        root.addView(permCard, UiStyle.cardParams(this));
+
+        // Card 3: Data & packages
+        LinearLayout dataCard = UiStyle.createCard(this);
+        dataCard.addView(UiStyle.createCardTitle(this, "数据与自定义包名"));
+        settingsTotalCacheText = UiStyle.createSubtleText(this, "");
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.setMargins(0, dp(6), 0, dp(10));
+        dataCard.addView(settingsTotalCacheText, tlp);
+
+        LinearLayout pkgBtnRow = new LinearLayout(this);
+        pkgBtnRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button ccPkgBtn = UiStyle.createSecondaryButton(this, "云上协同包名");
+        ccPkgBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showCcworkPackagesDialog();
+            }
+        });
+        LinearLayout.LayoutParams p1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        p1.setMargins(0, 0, dp(5), 0);
+        pkgBtnRow.addView(ccPkgBtn, p1);
+
+        Button healthPkgBtn = UiStyle.createSecondaryButton(this, "健康应用包名");
+        healthPkgBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showHealthPackagesDialog();
+            }
+        });
+        LinearLayout.LayoutParams p2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        p2.setMargins(dp(5), 0, 0, 0);
+        pkgBtnRow.addView(healthPkgBtn, p2);
+        dataCard.addView(pkgBtnRow);
+        root.addView(dataCard, UiStyle.cardParams(this));
+
+        return root;
+    }
+
+    private void applySyncModeSelection(String mode) {
+        selectedSyncMode = mode;
+        styleSegmentButtons(modeSegmentBtns, mode);
+        dailyPanel.setVisibility(SyncScheduler.MODE_DAILY.equals(mode) ? View.VISIBLE : View.GONE);
+        intervalPanel.setVisibility(SyncScheduler.MODE_INTERVAL.equals(mode) ? View.VISIBLE : View.GONE);
+        manualPanel.setVisibility(SyncScheduler.MODE_OFF.equals(mode) ? View.VISIBLE : View.GONE);
+        updateScheduleControls();
+    }
+
+    private void onPushSectionToggleChanged(Switch changedSwitch) {
+        if (updatingPushSwitches) return;
+        DigestFormatter.PushSections sec = new DigestFormatter.PushSections(
+                pushSummarySwitch.isChecked(),
+                pushWeatherStepsSwitch.isChecked(),
+                pushTodosSwitch.isChecked(),
+                pushPhotosSwitch.isChecked(),
+                pushMealsSwitch.isChecked(),
+                pushRawSwitch.isChecked(),
+                pushStatsSwitch.isChecked());
+        if (!sec.anyEnabled()) {
+            updatingPushSwitches = true;
+            changedSwitch.setChecked(true);
+            updatingPushSwitches = false;
+            Toast.makeText(this, "请至少保留一个日报推送内容大类", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        AppConfig.get(this).savePushSections(sec);
+        UploadJob.reschedule(this);
+        refreshTodayDigestSilentLocal();
+    }
+
+    private void refreshTodayDigestSilentLocal() {
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                UploadJob.refreshTodayDigestAfterDataChange(SetupActivity.this, false);
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        refreshStatus();
+                    }
+                });
+            }
+        }, "rj-local-preview").start();
+    }
+
+    private void updateScheduleControls() {
+        dailyClockValue.setText(SyncScheduler.formatClock(pendingDailyHour, pendingDailyMinute));
+        int interval = AppConfig.get(this).getIntervalMinutes();
+        String typed = intervalInput.getText().toString().trim();
+        if (!typed.isEmpty()) {
+            try {
+                interval = Integer.parseInt(typed);
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        String preview = SyncScheduler.formatNextRunDescription(
+                selectedSyncMode, pendingDailyHour, pendingDailyMinute, interval, System.currentTimeMillis());
+        schedulePreviewText.setText("计划预览：" + preview);
+    }
+
+    private void applyLlmFormatSelection(String format) {
+        selectedLlmFormat = LlmClient.normalizeFormat(format);
+        styleSegmentButtons(llmFormatSegmentBtns, selectedLlmFormat);
+    }
+
+    private void updateVisionInputStates() {
+        boolean reuse = visionUseMainSwitch.isChecked();
+        AppConfig cfg = AppConfig.get(this);
+        visionBaseUrlInput.setEnabled(!reuse);
+        visionBaseUrlInput.setAlpha(reuse ? 0.55f : 1.0f);
+        visionApiKeyInput.setEnabled(!reuse);
+        visionApiKeyInput.setAlpha(reuse ? 0.55f : 1.0f);
+        for (TextView tv : visionFormatSegmentBtns.values()) {
+            tv.setAlpha(reuse ? 0.55f : 1.0f);
+        }
+        if (reuse) {
+            styleSegmentButtons(visionFormatSegmentBtns, selectedLlmFormat);
+            visionModelInput.setHint("留空则复用主模型（" + cfg.getLlmModel() + "）");
+        } else {
+            styleSegmentButtons(visionFormatSegmentBtns, selectedVisionFormat);
+            visionModelInput.setHint("例如 gpt-4o-mini / qwen-vl-max / claude-sonnet");
+        }
+    }
+
+    private void applyUpdateChannelSelection(String channel) {
+        selectedUpdateChannel = channel;
+        styleSegmentButtons(updateChannelBtns, channel);
+        updateWebdavPanel.setVisibility(AppConfig.UPDATE_CHANNEL_WEBDAV.equals(channel) ? View.VISIBLE : View.GONE);
+        updateGithubPanel.setVisibility(AppConfig.UPDATE_CHANNEL_GITHUB.equals(channel) ? View.VISIBLE : View.GONE);
+        updateCustomPanel.setVisibility(AppConfig.UPDATE_CHANNEL_CUSTOM.equals(channel) ? View.VISIBLE : View.GONE);
+    }
+
+    private void updateWebdavPathPreview() {
+        String today = SyncScheduler.todayDay(System.currentTimeMillis());
+        String baseRaw = webdavUrlInput.getText().toString().trim();
+        if (baseRaw.isEmpty()) baseRaw = "https://dav.jianguoyun.com/dav/通知日报/";
+        if (!baseRaw.endsWith("/")) baseRaw += "/";
+        String rel = WebDavClient.relativeDayPath(today, organizeByYmSwitch.isChecked());
+        webdavPathPreviewText.setText("今日上传路径：" + baseRaw + rel);
+    }
+
+    private void updateTodoLookbackChips() {
+        int active = AppConfig.get(this).getTodoLookbackDays();
+        for (Map.Entry<Integer, TextView> e : todoLookbackChips.entrySet()) {
+            boolean sel = (e.getKey() == active);
+            TextView tv = e.getValue();
+            if (sel) {
+                tv.setBackground(UiStyle.rounded(this, UiStyle.BG_CARD, UiStyle.HAIRLINE, 1, 10));
+                tv.setTextColor(UiStyle.PRIMARY);
+                tv.setTypeface(Typeface.DEFAULT_BOLD);
+            } else {
+                tv.setBackgroundColor(0x00000000);
+                tv.setTextColor(UiStyle.TEXT_SECONDARY);
+                tv.setTypeface(Typeface.DEFAULT);
+            }
+        }
+        if (generateTodoBtn != null) {
+            generateTodoBtn.setText("根据近 " + active + " 天日报生成当日/当周待办");
+        }
+    }
+
+    private void loadInputsFromConfig() {
+        AppConfig cfg = AppConfig.get(this);
+        pendingDailyHour = cfg.getDailyHour();
+        pendingDailyMinute = cfg.getDailyMinute();
+        intervalInput.setText(String.valueOf(cfg.getIntervalMinutes()));
+        applySyncModeSelection(cfg.getSyncMode());
+        todoAutoOnSyncSwitch.setChecked(cfg.isTodoAutoOnSync());
+
+        updatingPushSwitches = true;
+        DigestFormatter.PushSections sec = cfg.getPushSections();
+        pushSummarySwitch.setChecked(sec.dailySummary);
+        pushWeatherStepsSwitch.setChecked(sec.weatherSteps);
+        pushTodosSwitch.setChecked(sec.todos);
+        pushPhotosSwitch.setChecked(sec.photoNotes);
+        pushMealsSwitch.setChecked(sec.meals);
+        pushRawSwitch.setChecked(sec.rawDetails);
+        pushStatsSwitch.setChecked(sec.stats);
+        updatingPushSwitches = false;
+
+        if (healthNotifSwitch != null) {
+            healthNotifSwitch.setChecked(cfg.isHealthNotifEnabled());
+        }
+
+        weatherAutoLocSwitch.setChecked(cfg.isWeatherAutoLocation());
+        weatherCityInput.setText(cfg.getWeatherCity());
+        stepsAutoSwitch.setChecked(cfg.isStepsAutoEnabled());
+
+        llmEnableSwitch.setChecked(cfg.isLlmEnabled());
+        llmFallbackSwitch.setChecked(cfg.isLlmFallbackLocal());
+        applyLlmFormatSelection(cfg.getLlmApiFormat());
+        llmBaseUrlInput.setText(cfg.getLlmBaseUrl());
+        llmModelInput.setText(cfg.getLlmModel());
+        llmApiKeyInput.setText("");
+        llmApiKeyInput.setHint(cfg.getLlmApiKey().isEmpty()
+                ? "请输入 API Key（例如 sk-or-v1-...）"
+                : "API Key 已保存（" + cfg.maskedApiKey() + "，留空则保持不变）");
+
+        visionUseMainSwitch.setChecked(cfg.isVisionUseMainApi());
+        selectedVisionFormat = cfg.getVisionApiFormat();
+        visionBaseUrlInput.setText(cfg.getVisionBaseUrl());
+        visionModelInput.setText(cfg.getVisionModel());
+        visionApiKeyInput.setText("");
+        visionApiKeyInput.setHint(cfg.getVisionApiKey().isEmpty()
+                ? "请输入独立视觉 API Key"
+                : "API Key 已保存（" + cfg.maskedVisionApiKey() + "，留空则保持不变）");
+        updateVisionInputStates();
+
+        autoUpdateSwitch.setChecked(cfg.isAutoUpdateEnabled());
+        applyUpdateChannelSelection(cfg.getUpdateChannel());
+        updateWebdavUrlInput.setText(cfg.getUpdateWebdavUrl());
+        updateGithubRepoInput.setText(cfg.getUpdateGithubRepo());
+        updateGithubTokenInput.setText("");
+        updateGithubTokenInput.setHint(cfg.getUpdateGithubToken().isEmpty()
+                ? "私有仓库填入 GitHub Token（公开可留空）"
+                : "Token 已保存（" + cfg.maskedGithubToken() + "，留空则保持不变）");
+        updateCustomUrlInput.setText(cfg.getUpdateCustomJsonUrl());
+
+        webdavUrlInput.setText(cfg.getWebdavUrl());
+        webdavUserInput.setText(cfg.getWebdavUser());
+        webdavPassInput.setText("");
+        webdavPassInput.setHint(cfg.getWebdavPass().isEmpty()
+                ? "请输入应用密码"
+                : "密码已保存（留空则保持不变）");
+        organizeByYmSwitch.setChecked(cfg.isOrganizeByYearMonth());
+        updateWebdavPathPreview();
+        updateTodoLookbackChips();
+
+        for (Map.Entry<String, Switch> entry : sourceSwitches.entrySet()) {
+            entry.getValue().setChecked(cfg.isSourceEnabled(entry.getKey()));
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        WeixinListener.addStateListener(listenerStateCallback);
+        if (WeixinListener.enabled(this)) {
+            if (!WeixinListener.isConnected()) {
+                if (!autoReconnectTriggeredInResume) {
+                    autoReconnectTriggeredInResume = true;
+                    WeixinListener.forceReconnectIfDisconnected(this, false);
+                } else {
+                    WeixinListener.requestRebindIfEnabled(this);
+                }
+                if (rootShell != null) {
+                    rootShell.postDelayed(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (!isFinishing() && !isDestroyed()) {
+                                refreshStatus();
+                            }
+                        }
+                    }, 1200L);
+                    rootShell.postDelayed(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (!isFinishing() && !isDestroyed()) {
+                                refreshStatus();
+                            }
+                        }
+                    }, 3000L);
+                }
+            } else {
+                autoReconnectTriggeredInResume = false;
+            }
+            UploadJob.reschedule(this);
+        } else {
+            autoReconnectTriggeredInResume = false;
+        }
+        if (pendingInstallAfterPerm && AppUpdater.canRequestPackageInstalls(this)) {
+            pendingInstallAfterPerm = false;
+            try {
+                startActivity(AppUpdater.createInstallIntent());
+            } catch (Exception ex) {
+                Toast.makeText(this, "启动安装失败：" + ex.getMessage(), Toast.LENGTH_LONG).show();
+            }
+        }
+        refreshStatus();
+        maybeCheckUpdateSilently();
+        StepTracker.sampleThrottledAsync(this);
+        maybeRefreshTodayWeatherSilently();
+    }
+
+    @Override
+    protected void onPause() {
+        WeixinListener.removeStateListener(listenerStateCallback);
+        super.onPause();
+    }
+
+    private void attemptForceReconnectListener() {
+        if (!WeixinListener.enabled(this)) {
+            Toast.makeText(this, "请先开启系统“通知使用权”", Toast.LENGTH_LONG).show();
+            startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+            return;
+        }
+        if (WeixinListener.isConnected()) {
+            Toast.makeText(this, "通知监听服务运行正常", Toast.LENGTH_SHORT).show();
+            refreshStatus();
+            return;
+        }
+        WeixinListener.forceReconnectIfDisconnected(this, true);
+        Toast.makeText(this, "正在重新绑定通知监听服务…", Toast.LENGTH_SHORT).show();
+        if (rootShell != null) {
+            rootShell.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    if (isFinishing() || isDestroyed()) return;
+                    refreshStatus();
+                    if (WeixinListener.isConnected()) {
+                        Toast.makeText(SetupActivity.this, "通知监听服务已恢复连接！", Toast.LENGTH_SHORT).show();
+                    } else {
+                        new AlertDialog.Builder(SetupActivity.this)
+                                .setTitle("仍未连接到系统通知服务")
+                                .setMessage("覆盖升级或系统限制后，系统可能尚未恢复绑定。\n\n请在下一步「通知使用权」中将「日迹」关闭再重新开启即可立即恢复；荣耀手机也请确认「应用启动管理 → 日迹」已关闭自动管理并允许后台活动。")
+                                .setPositiveButton("去通知使用权", new DialogInterface.OnClickListener() {
+                                    @Override
+                                    public void onClick(DialogInterface dialog, int which) {
+                                        startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+                                    }
+                                })
+                                .setNegativeButton("稍后", null)
+                                .show();
+                    }
+                }
+            }, 1800L);
+        }
+    }
+
+    private void maybeRefreshTodayWeatherSilently() {
+        if (weatherAutoInitStarted) return;
+        final AppConfig cfg = AppConfig.get(this);
+        if (!cfg.isPushWeatherSteps()) return;
+        boolean canResolve = cfg.hasWeatherCoords()
+                || (cfg.isWeatherAutoLocation() && WeatherClient.hasLocationPermission(this))
+                || !cfg.getWeatherCity().trim().isEmpty();
+        if (!canResolve) return;
+
+        final String today = SyncScheduler.todayDay(System.currentTimeMillis());
+        EventQueue.DailyContext existing = EventQueue.get(this).getDailyContext(today);
+        if (existing != null && existing.hasWeather()
+                && (System.currentTimeMillis() - existing.weatherUpdatedMs < WeatherClient.CACHE_TTL_MS)) {
+            return;
+        }
+        weatherAutoInitStarted = true;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                WeatherClient.WeatherSnapshot snap = WeatherClient.refreshDayWeather(
+                        SetupActivity.this, today, false);
+                if (snap != null) {
+                    UploadJob.refreshTodayDigestAfterDataChange(SetupActivity.this, false);
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            refreshStatus();
+                        }
+                    });
+                }
+            }
+        }, "rj-weather-init").start();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(
+            int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_PERM_ACTIVITY) {
+            if (StepTracker.hasPermission(this)) {
+                sampleStepsAndUpdateUi();
+            } else {
+                Toast.makeText(this, "未授予健身运动权限，无法读取手机计步器", Toast.LENGTH_LONG).show();
+            }
+        } else if (requestCode == REQ_PERM_LOCATION) {
+            if (WeatherClient.hasLocationPermission(this)) {
+                refreshTodayWeatherInteractive();
+            } else {
+                Toast.makeText(this, "未授予定位权限，可在下方输入默认城市获取天气", Toast.LENGTH_LONG).show();
+            }
+        }
+    }
+
+    private void maybeCheckUpdateSilently() {
+        if (autoUpdateCheckStarted) return;
+        AppConfig cfg = AppConfig.get(this);
+        if (!cfg.isAutoUpdateEnabled()) return;
+        long elapsed = System.currentTimeMillis() - cfg.getLastUpdateCheckMs();
+        if (elapsed >= 0 && elapsed < AUTO_UPDATE_INTERVAL_MS) return;
+
+        // Ensure configured channel actually has a valid endpoint before background check
+        String ch = cfg.getUpdateChannel();
+        if (AppConfig.UPDATE_CHANNEL_WEBDAV.equals(ch) && !cfg.hasWebdav()) return;
+        if (AppConfig.UPDATE_CHANNEL_CUSTOM.equals(ch) && cfg.getUpdateCustomJsonUrl().isEmpty()) return;
+
+        autoUpdateCheckStarted = true;
+        runCheckUpdate(true);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_OPEN_CONFIG) {
+            if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
+            Uri uri = data.getData();
+            try (InputStream in = getContentResolver().openInputStream(uri)) {
+                if (in == null) throw new IllegalArgumentException("无法读取所选文件");
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                byte[] buf = new byte[4096];
+                int total = 0;
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                    total += n;
+                    if (total > MAX_CONFIG_BYTES) throw new IllegalArgumentException("文件过大，不是有效的配置文件");
+                    out.write(buf, 0, n);
+                }
+                String imported = AppConfig.importJson(this, new String(out.toByteArray(), StandardCharsets.UTF_8));
+                UploadJob.reschedule(this);
+                loadInputsFromConfig();
+                refreshStatus();
+                Toast.makeText(this, "已导入：" + imported, Toast.LENGTH_LONG).show();
+            } catch (Exception ex) {
+                Toast.makeText(this, "导入失败：" + WebDavClient.explain(ex), Toast.LENGTH_LONG).show();
+            }
+        } else if (requestCode == REQ_CAPTURE_MEAL_PHOTO) {
+            if (resultCode == RESULT_OK) {
+                processMealImageUris(Collections.singletonList(AppFileProvider.cameraUri()));
+            } else {
+                AppFileProvider.clearCameraFile(this);
+            }
+        } else if (requestCode == REQ_PICK_MEAL_IMAGES) {
+            if (resultCode != RESULT_OK || data == null) return;
+            List<Uri> uris = extractUrisFromPickerIntent(data, MealImageProcessor.MAX_IMAGES_PER_ENTRY);
+            if (!uris.isEmpty()) {
+                processMealImageUris(uris);
+            }
+        } else if (requestCode == REQ_CAPTURE_PHOTO_NOTE) {
+            if (resultCode == RESULT_OK) {
+                switchTab(TAB_RECORD);
+                switchRecordSubTab(SUBTAB_PHOTO);
+                processPhotoNoteImageUris(Collections.singletonList(AppFileProvider.photoNoteCameraUri()));
+            } else {
+                AppFileProvider.clearPhotoNoteCameraFile(this);
+            }
+        } else if (requestCode == REQ_PICK_PHOTO_NOTE_IMAGES) {
+            if (resultCode != RESULT_OK || data == null) return;
+            List<Uri> uris = extractUrisFromPickerIntent(data, PhotoNoteProcessor.MAX_IMAGES_PER_ENTRY);
+            if (!uris.isEmpty()) {
+                switchTab(TAB_RECORD);
+                switchRecordSubTab(SUBTAB_PHOTO);
+                processPhotoNoteImageUris(uris);
+            }
+        } else if (requestCode == REQ_PICK_HEALTH_IMAGES) {
+            if (resultCode != RESULT_OK || data == null) return;
+            List<Uri> uris = extractUrisFromPickerIntent(data, HealthImageProcessor.MAX_IMAGES);
+            if (!uris.isEmpty()) {
+                switchTab(TAB_RECORD);
+                switchRecordSubTab(SUBTAB_HEALTH);
+                processHealthImageUris(uris);
+            }
+        } else if (requestCode == REQ_UNKNOWN_APP_SOURCES) {
+            if (pendingInstallAfterPerm && AppUpdater.canRequestPackageInstalls(this)) {
+                pendingInstallAfterPerm = false;
+                try {
+                    startActivity(AppUpdater.createInstallIntent());
+                } catch (Exception ex) {
+                    Toast.makeText(this, "启动安装失败：" + ex.getMessage(), Toast.LENGTH_LONG).show();
+                }
+            }
+        }
+    }
+
+    private static List<Uri> extractUrisFromPickerIntent(Intent data, int maxImages) {
+        List<Uri> uris = new ArrayList<Uri>();
+        if (data == null) return uris;
+        ClipData clip = data.getClipData();
+        if (clip != null && clip.getItemCount() > 0) {
+            int count = Math.min(maxImages, clip.getItemCount());
+            for (int i = 0; i < count; i++) {
+                Uri u = clip.getItemAt(i).getUri();
+                if (u != null) uris.add(u);
+            }
+        } else if (data.getData() != null) {
+            uris.add(data.getData());
+        }
+        return uris;
+    }
+
+    @SuppressWarnings("deprecation")
+    private static Uri getParcelableUriExtra(Intent intent, String key) {
+        if (Build.VERSION.SDK_INT >= 33) {
+            return intent.getParcelableExtra(key, Uri.class);
+        }
+        Object val = intent.getParcelableExtra(key);
+        return val instanceof Uri ? (Uri) val : null;
+    }
+
+    @SuppressWarnings("deprecation")
+    private static ArrayList<Uri> getParcelableUriListExtra(Intent intent, String key) {
+        if (Build.VERSION.SDK_INT >= 33) {
+            return intent.getParcelableArrayListExtra(key, Uri.class);
+        }
+        return intent.getParcelableArrayListExtra(key);
+    }
+
+    private List<Uri> extractSharedImageUris(Intent intent) {
+        Set<Uri> deduped = new LinkedHashSet<Uri>();
+        String action = intent.getAction();
+        if (Intent.ACTION_SEND.equals(action)) {
+            Uri single = getParcelableUriExtra(intent, Intent.EXTRA_STREAM);
+            if (single != null) deduped.add(single);
+        } else if (Intent.ACTION_SEND_MULTIPLE.equals(action)) {
+            ArrayList<Uri> many = getParcelableUriListExtra(intent, Intent.EXTRA_STREAM);
+            if (many != null) {
+                for (Uri u : many) {
+                    if (u != null) {
+                        deduped.add(u);
+                        if (deduped.size() >= PhotoNoteProcessor.MAX_IMAGES_PER_ENTRY) break;
+                    }
+                }
+            }
+        }
+        ClipData clip = intent.getClipData();
+        if (clip != null) {
+            for (int i = 0; i < clip.getItemCount()
+                    && deduped.size() < PhotoNoteProcessor.MAX_IMAGES_PER_ENTRY; i++) {
+                Uri u = clip.getItemAt(i).getUri();
+                if (u != null) deduped.add(u);
+            }
+        }
+        return new ArrayList<Uri>(deduped);
+    }
+
+    private void handleIncomingShareIntent(Intent intent) {
+        if (intent == null) return;
+        String action = intent.getAction();
+        if (!Intent.ACTION_SEND.equals(action) && !Intent.ACTION_SEND_MULTIPLE.equals(action)) {
+            return;
+        }
+        String type = intent.getType();
+        if (type != null && !type.startsWith("image/") && !"*/*".equals(type)) {
+            return;
+        }
+        final List<Uri> sharedUris = extractSharedImageUris(intent);
+        intent.setAction(null);
+        if (sharedUris.isEmpty()) {
+            Toast.makeText(this, "未在分享内容中检测到可用图片", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("收到分享图片（" + sharedUris.size() + " 张）")
+                .setMessage("请选择识别类型（原图仅用于本次识别，不保存、不同步上传）：")
+                .setItems(new CharSequence[]{
+                        "识别为日常小计",
+                        "识别为饮食记录",
+                        "识别为身体状况（步数+睡眠）"
+                }, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        if (which == 0) {
+                            switchTab(TAB_RECORD);
+                            switchRecordSubTab(SUBTAB_PHOTO);
+                            if (ensureVisionReadyOrJump()) {
+                                processPhotoNoteImageUris(sharedUris);
+                            }
+                        } else if (which == 1) {
+                            switchTab(TAB_RECORD);
+                            switchRecordSubTab(SUBTAB_MEAL);
+                            if (ensureVisionReadyOrJump()) {
+                                processMealImageUris(sharedUris);
+                            }
+                        } else {
+                            switchTab(TAB_RECORD);
+                            switchRecordSubTab(SUBTAB_HEALTH);
+                            if (ensureVisionReadyOrJump()) {
+                                processHealthImageUris(sharedUris);
+                            }
+                        }
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    // ==================== PHOTO NOTE & MEAL ACTIONS ====================
+
+    private boolean ensureVisionReadyOrJump() {
+        AppConfig cfg = AppConfig.get(this);
+        if (cfg.hasVisionConfigured()) return true;
+        Toast.makeText(this, "请先在「设置 → 模型配置」中配置视觉模型与 API Key", Toast.LENGTH_LONG).show();
+        openSettingsSection(SUBSET_AI);
+        return false;
+    }
+
+    private void launchSystemCamera(Uri captureUri, String clipLabel, int requestCode) {
+        if (!ensureVisionReadyOrJump()) return;
+        try {
+            Intent intent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+            intent.putExtra(MediaStore.EXTRA_OUTPUT, captureUri);
+            intent.setClipData(ClipData.newRawUri(clipLabel, captureUri));
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            startActivityForResult(intent, requestCode);
+        } catch (ActivityNotFoundException ex) {
+            Toast.makeText(this, "未找到系统相机应用，请尝试「相册选图」", Toast.LENGTH_LONG).show();
+        } catch (Exception ex) {
+            Toast.makeText(this, "启动相机失败：" + ex.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void launchImageDocumentPicker(int requestCode) {
+        if (!ensureVisionReadyOrJump()) return;
+        try {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("image/*");
+            intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            startActivityForResult(intent, requestCode);
+        } catch (Exception ex) {
+            Toast.makeText(this, "打开相册失败：" + ex.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void launchPhotoNoteCamera() {
+        launchSystemCamera(AppFileProvider.photoNoteCameraUri(), "photo_note_capture", REQ_CAPTURE_PHOTO_NOTE);
+    }
+
+    private void launchPhotoNoteAlbumPicker() {
+        launchImageDocumentPicker(REQ_PICK_PHOTO_NOTE_IMAGES);
+    }
+
+    private void processPhotoNoteImageUris(final List<Uri> uris) {
+        final String catHint = selectedPhotoCategory;
+        final String note = photoNoteInput.getText().toString().trim();
+        final AlertDialog waitDlg = new AlertDialog.Builder(this)
+                .setTitle("正在识别并总结图片信息")
+                .setMessage("正在用视觉大模型提取主题、要点与待办…\n原图仅用于本次识别，完成后会立即清理，不会同步上传。")
+                .setCancelable(false)
+                .show();
+        setBusy(true);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                PhotoNoteProcessor.AnalysisResult result = null;
+                String err = null;
+                try {
+                    result = PhotoNoteProcessor.analyzeImages(SetupActivity.this, catHint, uris, note);
+                } catch (Exception ex) {
+                    err = LlmClient.explain(ex);
+                } finally {
+                    AppFileProvider.clearPhotoNoteCameraFile(SetupActivity.this);
+                }
+                final PhotoNoteProcessor.AnalysisResult finalResult = result;
+                final String finalErr = err;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        setBusy(false);
+                        try {
+                            waitDlg.dismiss();
+                        } catch (Exception ignored) {
+                        }
+                        if (finalErr != null) {
+                            Toast.makeText(SetupActivity.this, "拍照识图失败：" + finalErr, Toast.LENGTH_LONG).show();
+                        } else if (finalResult != null) {
+                            showPhotoNoteEditDialog(
+                                    null,
+                                    finalResult.category,
+                                    finalResult.title,
+                                    finalResult.summary,
+                                    finalResult.joinedKeyPoints(),
+                                    note,
+                                    finalResult.actionItems);
+                        }
+                    }
+                });
+            }
+        }, "zb-photo-vision").start();
+    }
+
+    private int addExtractedActionItemsAsTodayTodos(
+            EventQueue queue, String today, List<String> actionItems) {
+        if (actionItems == null || actionItems.isEmpty()) return 0;
+        String weekKey = SyncScheduler.weekStartDay(today);
+        long thirtyDaysAgo = System.currentTimeMillis() - 30L * 24L * 3600L * 1000L;
+        Set<String> blockedNorms = new LinkedHashSet<String>();
+        for (EventQueue.TodoItem t : queue.openTodosForScopeAndTarget(EventQueue.TodoItem.SCOPE_DAILY, today)) {
+            blockedNorms.add(t.normTitle.isEmpty() ? TodoPlanner.normalizeTitle(t.title) : t.normTitle);
+        }
+        for (EventQueue.TodoItem t : queue.openTodosForScopeAndTarget(EventQueue.TodoItem.SCOPE_WEEKLY, weekKey)) {
+            blockedNorms.add(t.normTitle.isEmpty() ? TodoPlanner.normalizeTitle(t.title) : t.normTitle);
+        }
+        for (EventQueue.TodoItem t : queue.recentTodosByStatus(EventQueue.TodoItem.STATUS_DONE, thirtyDaysAgo)) {
+            blockedNorms.add(t.normTitle.isEmpty() ? TodoPlanner.normalizeTitle(t.title) : t.normTitle);
+        }
+        for (EventQueue.TodoItem t : queue.recentTodosByStatus(EventQueue.TodoItem.STATUS_DISMISSED, thirtyDaysAgo)) {
+            blockedNorms.add(t.normTitle.isEmpty() ? TodoPlanner.normalizeTitle(t.title) : t.normTitle);
+        }
+
+        int added = 0;
+        for (String raw : actionItems) {
+            String clean = PhotoNoteProcessor.cleanBulletPrefix(raw);
+            if (clean.isEmpty()) continue;
+            if (clean.length() > 60) clean = clean.substring(0, 60) + "…";
+            String norm = TodoPlanner.normalizeTitle(clean);
+            if (TodoPlanner.isDuplicateTitle(norm, blockedNorms)) continue;
+            blockedNorms.add(norm);
+            queue.addTodo(
+                    EventQueue.TodoItem.SCOPE_DAILY,
+                    today,
+                    clean,
+                    norm,
+                    "来自日常小计提取",
+                    EventQueue.TodoItem.ORIGIN_AI,
+                    "日常小计");
+            added++;
+        }
+        return added;
+    }
+
+    private void showPhotoNoteEditDialog(
+            final EventQueue.PhotoNoteRecord existing,
+            String initialCategory,
+            String initialTitle,
+            String initialSummary,
+            String initialDetails,
+            String initialNote,
+            final List<String> detectedActionItems) {
+        ScrollView sv = new ScrollView(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int p = dp(16);
+        box.setPadding(p, dp(12), p, dp(8));
+
+        final String[] pickedCat = new String[]{
+                EventQueue.PhotoNoteRecord.normalizeCategory(
+                        existing != null ? existing.category : initialCategory)
+        };
+        final Map<String, TextView> dlgCatBtns = new LinkedHashMap<String, TextView>();
+        LinearLayout segRow = createSegmentedTrack();
+        for (final String cat : EventQueue.PhotoNoteRecord.ALL_CATEGORIES) {
+            TextView tv = new TextView(this);
+            tv.setText(EventQueue.PhotoNoteRecord.categoryShortLabel(cat));
+            tv.setGravity(Gravity.CENTER);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            tv.setPadding(dp(4), dp(7), dp(4), dp(7));
+            tv.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    pickedCat[0] = cat;
+                    styleSegmentButtons(dlgCatBtns, cat);
+                }
+            });
+            dlgCatBtns.put(cat, tv);
+            segRow.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        styleSegmentButtons(dlgCatBtns, pickedCat[0]);
+        box.addView(segRow);
+
+        final EditText titleEt = UiStyle.addLabeledInput(
+                this, box, "主题标题", "例如：海化联调评审会白板结论", InputType.TYPE_CLASS_TEXT);
+        titleEt.setText(existing != null ? existing.title : (initialTitle == null ? "" : initialTitle));
+
+        final EditText summaryEt = UiStyle.addLabeledInput(
+                this, box, "核心总结（将写入日报「日常小计」）", "简明概括图片主要信息、时间、人名或结论",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        summaryEt.setMinLines(2);
+        summaryEt.setText(existing != null ? existing.summary : (initialSummary == null ? "" : initialSummary));
+
+        final EditText detailsEt = UiStyle.addLabeledInput(
+                this, box, "关键要点（每行一条，可选）", "每行一条要点，留空则仅保留上方总结",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        detailsEt.setMinLines(3);
+        detailsEt.setText(existing != null ? existing.details : (initialDetails == null ? "" : initialDetails));
+
+        final EditText noteEt = UiStyle.addLabeledInput(
+                this, box, "补充备注（可选）", "例如：会议室白板、文件页码等上下文",
+                InputType.TYPE_CLASS_TEXT);
+        noteEt.setText(existing != null ? existing.note : (initialNote == null ? "" : initialNote));
+
+        final CheckBox addTodosCb;
+        if (existing == null && detectedActionItems != null && !detectedActionItems.isEmpty()) {
+            addTodosCb = new CheckBox(this);
+            addTodosCb.setChecked(true);
+            addTodosCb.setText("同时将识别出的 " + detectedActionItems.size() + " 条待办加入今日待办");
+            addTodosCb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+            addTodosCb.setTextColor(UiStyle.TEXT_PRIMARY);
+            LinearLayout.LayoutParams cblp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            cblp.setMargins(0, dp(10), 0, dp(2));
+            box.addView(addTodosCb, cblp);
+
+            StringBuilder todoPreview = new StringBuilder();
+            for (String ai : detectedActionItems) {
+                if (todoPreview.length() > 0) todoPreview.append('\n');
+                todoPreview.append("• ").append(ai);
+            }
+            TextView previewTv = UiStyle.createSubtleText(this, todoPreview.toString());
+            previewTv.setPadding(dp(8), 0, 0, dp(2));
+            box.addView(previewTv);
+        } else {
+            addTodosCb = null;
+        }
+
+        sv.addView(box);
+
+        new AlertDialog.Builder(this)
+                .setTitle(existing == null ? "确认保存日常小计" : "编辑日常小计")
+                .setView(sv)
+                .setPositiveButton("保存并更新日报", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        String title = titleEt.getText().toString().trim();
+                        String sum = summaryEt.getText().toString().trim();
+                        if (title.isEmpty() && sum.isEmpty()) {
+                            Toast.makeText(SetupActivity.this, "主题或总结内容至少填写一项", Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        if (title.isEmpty()) {
+                            title = PhotoNoteProcessor.deriveTitleFromText(sum, 24);
+                        }
+                        if (sum.isEmpty()) {
+                            sum = title;
+                        }
+                        String details = PhotoNoteProcessor.joinKeyPoints(
+                                PhotoNoteProcessor.splitKeyPoints(detailsEt.getText().toString()));
+                        String nt = noteEt.getText().toString().trim();
+
+                        EventQueue queue = EventQueue.get(SetupActivity.this);
+                        AppConfig cfg = AppConfig.get(SetupActivity.this);
+                        String today = SyncScheduler.todayDay(System.currentTimeMillis());
+                        boolean affectsToday;
+                        int addedTodos = 0;
+                        if (existing == null) {
+                            queue.addPhotoNote(
+                                    today,
+                                    System.currentTimeMillis(),
+                                    pickedCat[0],
+                                    title,
+                                    sum,
+                                    details,
+                                    nt,
+                                    cfg.hasVisionConfigured() ? cfg.getEffectiveVisionModel() : "手动记录");
+                            if (addTodosCb != null && addTodosCb.isChecked()) {
+                                addedTodos = addExtractedActionItemsAsTodayTodos(
+                                        queue, today, detectedActionItems);
+                            }
+                            photoNoteInput.setText("");
+                            photoViewToday = true;
+                            styleSegmentButtons(photoDayFilterBtns, "today");
+                            affectsToday = true;
+                        } else {
+                            queue.updatePhotoNote(existing.id, pickedCat[0], title, sum, details, nt);
+                            affectsToday = today.equals(existing.day);
+                        }
+                        refreshStatus();
+                        if (affectsToday) {
+                            String toastMsg = addedTodos > 0
+                                    ? ("已保存日常小计并同步今日日报（新增 " + addedTodos + " 条待办）")
+                                    : "已保存日常小计并同步今日日报";
+                            refreshTodayDigestAsync(toastMsg);
+                        } else {
+                            Toast.makeText(SetupActivity.this, "已更新日常小计", Toast.LENGTH_SHORT).show();
+                        }
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void launchMealCamera() {
+        launchSystemCamera(AppFileProvider.cameraUri(), "meal_capture", REQ_CAPTURE_MEAL_PHOTO);
+    }
+
+    private void launchMealAlbumPicker() {
+        launchImageDocumentPicker(REQ_PICK_MEAL_IMAGES);
+    }
+
+    private void processMealImageUris(final List<Uri> uris) {
+        final String mealType = selectedMealType;
+        final String note = mealNoteInput.getText().toString().trim();
+        final AlertDialog waitDlg = new AlertDialog.Builder(this)
+                .setTitle("正在识别饮食内容")
+                .setMessage("正在用视觉大模型提炼吃了什么…\n原图仅用于本次识别，完成后会立即清理，不会同步上传。")
+                .setCancelable(false)
+                .show();
+        setBusy(true);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String extracted = null;
+                String err = null;
+                try {
+                    extracted = MealImageProcessor.analyzeImages(SetupActivity.this, mealType, uris, note);
+                } catch (Exception ex) {
+                    err = LlmClient.explain(ex);
+                } finally {
+                    AppFileProvider.clearCameraFile(SetupActivity.this);
+                }
+                final String finalExtracted = extracted;
+                final String finalErr = err;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        setBusy(false);
+                        try {
+                            waitDlg.dismiss();
+                        } catch (Exception ignored) {
+                        }
+                        if (finalErr != null) {
+                            Toast.makeText(SetupActivity.this, "饮食识图失败：" + finalErr, Toast.LENGTH_LONG).show();
+                        } else {
+                            showMealEditDialog(null, mealType, finalExtracted, note);
+                        }
+                    }
+                });
+            }
+        }, "zb-meal-vision").start();
+    }
+
+    private void showMealEditDialog(
+            final EventQueue.MealRecord existing,
+            String initialMealType,
+            String initialSummary,
+            String initialNote) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int p = dp(16);
+        box.setPadding(p, dp(12), p, dp(8));
+
+        final String[] pickedType = new String[]{
+                EventQueue.MealRecord.normalizeMealType(
+                        existing != null ? existing.mealType : initialMealType)
+        };
+        final Map<String, TextView> dlgTypeBtns = new LinkedHashMap<String, TextView>();
+        LinearLayout segRow = new LinearLayout(this);
+        segRow.setOrientation(LinearLayout.HORIZONTAL);
+        segRow.setBackground(UiStyle.rounded(this, UiStyle.BG_SUBTLE, UiStyle.BORDER, 1, 10));
+        segRow.setPadding(dp(3), dp(3), dp(3), dp(3));
+        for (final String mt : EventQueue.MealRecord.ALL_MEAL_TYPES) {
+            TextView tv = new TextView(this);
+            tv.setText(EventQueue.MealRecord.mealTypeLabel(mt));
+            tv.setGravity(Gravity.CENTER);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            tv.setPadding(dp(4), dp(7), dp(4), dp(7));
+            tv.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    pickedType[0] = mt;
+                    styleSegmentButtons(dlgTypeBtns, mt);
+                }
+            });
+            dlgTypeBtns.put(mt, tv);
+            segRow.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        styleSegmentButtons(dlgTypeBtns, pickedType[0]);
+        box.addView(segRow);
+
+        final EditText summaryEt = UiStyle.addLabeledInput(
+                this, box, "吃了什么（将写入日报「今日饮食」）", "例如：鸡蛋煎饼 1 个、无糖豆浆 1 杯（约 420 kcal）",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        summaryEt.setMinLines(2);
+        summaryEt.setText(existing != null ? existing.summary : (initialSummary == null ? "" : initialSummary));
+
+        final EditText noteEt = UiStyle.addLabeledInput(
+                this, box, "补充备注（可选）", "例如：少油、和朋友聚餐",
+                InputType.TYPE_CLASS_TEXT);
+        noteEt.setText(existing != null ? existing.note : (initialNote == null ? "" : initialNote));
+
+        new AlertDialog.Builder(this)
+                .setTitle(existing == null ? "确认保存饮食记录" : "编辑饮食记录")
+                .setView(box)
+                .setPositiveButton("保存并更新日报", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        String sum = summaryEt.getText().toString().trim();
+                        if (sum.isEmpty()) {
+                            Toast.makeText(SetupActivity.this, "饮食内容不能为空", Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        String nt = noteEt.getText().toString().trim();
+                        EventQueue queue = EventQueue.get(SetupActivity.this);
+                        AppConfig cfg = AppConfig.get(SetupActivity.this);
+                        String today = SyncScheduler.todayDay(System.currentTimeMillis());
+                        boolean affectsToday;
+                        if (existing == null) {
+                            queue.addMeal(
+                                    today,
+                                    System.currentTimeMillis(),
+                                    pickedType[0],
+                                    sum,
+                                    nt,
+                                    cfg.hasVisionConfigured() ? cfg.getEffectiveVisionModel() : "手动记录");
+                            mealNoteInput.setText("");
+                            mealViewToday = true;
+                            styleSegmentButtons(mealDayFilterBtns, "today");
+                            affectsToday = true;
+                        } else {
+                            queue.updateMeal(existing.id, pickedType[0], sum, nt);
+                            affectsToday = today.equals(existing.day);
+                        }
+                        refreshStatus();
+                        if (affectsToday) {
+                            refreshTodayDigestAsync("已记录饮食并同步今日日报");
+                        } else {
+                            Toast.makeText(SetupActivity.this, "已更新饮食记录", Toast.LENGTH_SHORT).show();
+                        }
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    // ==================== TODO ACTIONS ====================
+
+    private void runGenerateTodos() {
+        final int lookback = AppConfig.get(this).getTodoLookbackDays();
+        setBusy(true);
+        Toast.makeText(this, "正在结合近 " + lookback + " 天日报整理待办…", Toast.LENGTH_SHORT).show();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final TodoPlanner.GenerationReport rep = TodoPlanner.generateAndSync(SetupActivity.this, lookback);
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        setBusy(false);
+                        refreshStatus();
+                        Toast.makeText(
+                                SetupActivity.this,
+                                rep.ok ? rep.summary : ("生成失败：" + rep.summary),
+                                Toast.LENGTH_LONG).show();
+                    }
+                });
+            }
+        }, "zb-todo-gen").start();
+    }
+
+    private void showTodoEditDialog(final EventQueue.TodoItem existing, String defaultScope) {
+        showTodoEditDialog(existing, defaultScope, "", "");
+    }
+
+    private void showTodoEditDialog(
+            final EventQueue.TodoItem existing,
+            String defaultScope,
+            String initialTitle,
+            String initialNote) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int p = dp(16);
+        box.setPadding(p, dp(12), p, dp(8));
+
+        final String[] pickedScope = new String[]{
+                existing != null ? existing.scope : defaultScope
+        };
+        if (existing == null) {
+            final Map<String, TextView> dlgScopeBtns = new LinkedHashMap<String, TextView>();
+            LinearLayout segRow = new LinearLayout(this);
+            segRow.setOrientation(LinearLayout.HORIZONTAL);
+            segRow.setBackground(UiStyle.rounded(this, UiStyle.BG_SUBTLE, UiStyle.BORDER, 1, 10));
+            segRow.setPadding(dp(3), dp(3), dp(3), dp(3));
+            String[][] scopes = new String[][]{
+                    {EventQueue.TodoItem.SCOPE_DAILY, "当日待办"},
+                    {EventQueue.TodoItem.SCOPE_WEEKLY, "当周待办"}
+            };
+            for (final String[] sc : scopes) {
+                TextView tv = new TextView(this);
+                tv.setText(sc[1]);
+                tv.setGravity(Gravity.CENTER);
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+                tv.setPadding(dp(4), dp(7), dp(4), dp(7));
+                tv.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        pickedScope[0] = sc[0];
+                        styleSegmentButtons(dlgScopeBtns, sc[0]);
+                    }
+                });
+                dlgScopeBtns.put(sc[0], tv);
+                segRow.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            }
+            styleSegmentButtons(dlgScopeBtns, pickedScope[0]);
+            box.addView(segRow);
+        }
+
+        final EditText titleEt = UiStyle.addLabeledInput(
+                this, box, "待办标题", "例如：确认 247 环境部署接口状态", InputType.TYPE_CLASS_TEXT);
+        titleEt.setText(existing != null ? existing.title : (initialTitle == null ? "" : initialTitle));
+
+        final EditText noteEt = UiStyle.addLabeledInput(
+                this, box, "备注说明（可选）", "例如：干系人、截止时间或上下文",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        noteEt.setText(existing != null ? existing.note : (initialNote == null ? "" : initialNote));
+
+        new AlertDialog.Builder(this)
+                .setTitle(existing == null ? "新增待办事项" : "编辑待办事项")
+                .setView(box)
+                .setPositiveButton("保存并更新日报", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        String title = titleEt.getText().toString().trim();
+                        if (title.isEmpty()) {
+                            Toast.makeText(SetupActivity.this, "待办标题不能为空", Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        String note = noteEt.getText().toString().trim();
+                        String norm = TodoPlanner.normalizeTitle(title);
+                        EventQueue queue = EventQueue.get(SetupActivity.this);
+                        if (existing == null) {
+                            String today = SyncScheduler.todayDay(System.currentTimeMillis());
+                            String targetKey = EventQueue.TodoItem.SCOPE_WEEKLY.equals(pickedScope[0])
+                                    ? SyncScheduler.weekStartDay(today) : today;
+                            queue.addTodo(
+                                    pickedScope[0],
+                                    targetKey,
+                                    title,
+                                    norm,
+                                    note,
+                                    EventQueue.TodoItem.ORIGIN_MANUAL,
+                                    "手动");
+                            selectedTodoFilter = EventQueue.TodoItem.SCOPE_WEEKLY.equals(pickedScope[0])
+                                    ? "weekly" : "daily";
+                            styleSegmentButtons(todoFilterBtns, selectedTodoFilter);
+                        } else {
+                            queue.updateTodo(existing.id, title, norm, note);
+                        }
+                        refreshStatus();
+                        refreshTodayDigestAsync("已保存待办并同步今日日报");
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void refreshTodayDigestAsync(final String successToast) {
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final UploadJob.SyncResult res = UploadJob.refreshTodayDigestAfterDataChange(
+                        SetupActivity.this, true);
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        refreshStatus();
+                        if (res.ok) {
+                            Toast.makeText(SetupActivity.this, successToast, Toast.LENGTH_SHORT).show();
+                        } else {
+                            Toast.makeText(
+                                    SetupActivity.this,
+                                    "已保存本地（上传日报失败：" + res.message + "）",
+                                    Toast.LENGTH_LONG).show();
+                        }
+                    }
+                });
+            }
+        }, "zb-live-refresh").start();
+    }
+
+    // ==================== SETTINGS & SYNC SAVE/TEST ====================
+
+    private void saveScheduleFromUi() {
+        int interval = 60;
+        String rawInterval = intervalInput.getText().toString().trim();
+        if (!rawInterval.isEmpty()) {
+            try {
+                interval = Integer.parseInt(rawInterval);
+            } catch (NumberFormatException ex) {
+                Toast.makeText(this, "间隔分钟数请输入整数", Toast.LENGTH_SHORT).show();
+                return;
+            }
+        }
+        AppConfig cfg = AppConfig.get(this);
+        cfg.saveSchedule(selectedSyncMode, pendingDailyHour, pendingDailyMinute, interval);
+        cfg.setTodoAutoOnSync(todoAutoOnSyncSwitch.isChecked());
+        intervalInput.setText(String.valueOf(cfg.getIntervalMinutes()));
+        UploadJob.reschedule(this);
+        updateScheduleControls();
+        refreshStatus();
+        Toast.makeText(this, "已保存自动同步计划", Toast.LENGTH_SHORT).show();
+    }
+
+    private void saveLlmFromUi() {
+        try {
+            AppConfig cfg = AppConfig.get(this);
+            cfg.saveLlm(
+                    llmEnableSwitch.isChecked(),
+                    llmFallbackSwitch.isChecked(),
+                    cfg.isIncludeRawDetails(),
+                    llmBaseUrlInput.getText().toString(),
+                    llmModelInput.getText().toString(),
+                    llmApiKeyInput.getText().toString(),
+                    selectedLlmFormat);
+            llmApiKeyInput.setText("");
+            loadInputsFromConfig();
+            refreshStatus();
+            Toast.makeText(this, "已保存 AI 配置", Toast.LENGTH_SHORT).show();
+        } catch (Exception ex) {
+            Toast.makeText(this, "保存失败：" + LlmClient.explain(ex), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void saveVisionFromUi() {
+        try {
+            AppConfig.get(this).saveVision(
+                    visionUseMainSwitch.isChecked(),
+                    visionBaseUrlInput.getText().toString(),
+                    visionModelInput.getText().toString(),
+                    visionApiKeyInput.getText().toString(),
+                    selectedVisionFormat);
+            visionApiKeyInput.setText("");
+            loadInputsFromConfig();
+            refreshStatus();
+            Toast.makeText(this, "已保存视觉模型配置", Toast.LENGTH_SHORT).show();
+        } catch (Exception ex) {
+            Toast.makeText(this, "保存失败：" + LlmClient.explain(ex), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private boolean saveUpdateFromUiSilent(boolean showOkToast) {
+        try {
+            AppConfig.get(this).saveUpdateConfig(
+                    autoUpdateSwitch.isChecked(),
+                    selectedUpdateChannel,
+                    updateWebdavUrlInput.getText().toString(),
+                    updateGithubRepoInput.getText().toString(),
+                    updateGithubTokenInput.getText().toString(),
+                    updateCustomUrlInput.getText().toString());
+            updateGithubTokenInput.setText("");
+            loadInputsFromConfig();
+            refreshStatus();
+            if (showOkToast) {
+                Toast.makeText(this, "已保存更新配置", Toast.LENGTH_SHORT).show();
+            }
+            return true;
+        } catch (Exception ex) {
+            Toast.makeText(this, "更新配置有误：" + ex.getMessage(), Toast.LENGTH_LONG).show();
+            return false;
+        }
+    }
+
+    private void saveWebdavFromUi() {
+        try {
+            AppConfig.get(this).saveWebdav(
+                    webdavUrlInput.getText().toString(),
+                    webdavUserInput.getText().toString(),
+                    webdavPassInput.getText().toString(),
+                    organizeByYmSwitch.isChecked());
+            webdavPassInput.setText("");
+            UploadJob.reschedule(this);
+            loadInputsFromConfig();
+            refreshStatus();
+            Toast.makeText(this, "已保存 WebDAV 配置", Toast.LENGTH_SHORT).show();
+        } catch (Exception ex) {
+            Toast.makeText(this, "保存失败：" + WebDavClient.explain(ex), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void runTestLlm() {
+        AppConfig cfg = AppConfig.get(this);
+        final String baseUrl = llmBaseUrlInput.getText().toString().trim();
+        final String model = llmModelInput.getText().toString().trim();
+        final String format = selectedLlmFormat;
+        String typedKey = llmApiKeyInput.getText().toString().trim();
+        final String apiKey = typedKey.isEmpty() ? cfg.getLlmApiKey() : typedKey;
+        runLlmConnectionTest(baseUrl, model, apiKey, format, false);
+    }
+
+    private void runTestVisionLlm() {
+        AppConfig cfg = AppConfig.get(this);
+        boolean reuse = visionUseMainSwitch.isChecked();
+        String typedModel = visionModelInput.getText().toString().trim();
+        final String baseUrl = reuse ? llmBaseUrlInput.getText().toString().trim()
+                : visionBaseUrlInput.getText().toString().trim();
+        final String model = typedModel.isEmpty() && reuse
+                ? llmModelInput.getText().toString().trim() : typedModel;
+        final String format = reuse ? selectedLlmFormat : selectedVisionFormat;
+        String typedKey = reuse ? llmApiKeyInput.getText().toString().trim()
+                : visionApiKeyInput.getText().toString().trim();
+        final String fallbackKey = reuse ? cfg.getLlmApiKey() : cfg.getVisionApiKey();
+        final String apiKey = typedKey.isEmpty() ? fallbackKey : typedKey;
+        runLlmConnectionTest(baseUrl, model, apiKey, format, true);
+    }
+
+    private void runLlmConnectionTest(
+            final String baseUrl,
+            final String model,
+            final String apiKey,
+            final String format,
+            final boolean isVision) {
+        setBusy(true);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String okMsg = null;
+                String errDetail = null;
+                try {
+                    okMsg = isVision
+                            ? LlmClient.testVisionConnection(baseUrl, model, apiKey, format)
+                            : LlmClient.testConnection(baseUrl, model, apiKey, format);
+                } catch (Exception ex) {
+                    boolean anthropic = LlmClient.isAnthropicProtocol(baseUrl, format);
+                    String resolvedUrl;
+                    try {
+                        resolvedUrl = LlmClient.resolveEndpointUrl(baseUrl, format);
+                    } catch (Exception urlEx) {
+                        resolvedUrl = "无法解析（" + urlEx.getMessage() + "）";
+                    }
+                    String protoLabel = anthropic ? "Anthropic (/v1/messages)" : "OpenAI (/chat/completions)";
+                    if (LlmClient.FORMAT_AUTO.equals(format)) {
+                        protoLabel = "自动识别 → " + protoLabel;
+                    }
+                    errDetail = "失败原因：\n" + LlmClient.explain(ex)
+                            + "\n\n当前协议：" + protoLabel
+                            + "\n实际请求地址：\n" + resolvedUrl
+                            + "\n模型名称：" + (model.isEmpty() ? "未填写" : model);
+                }
+                final String finalOk = okMsg;
+                final String finalErr = errDetail;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        setBusy(false);
+                        if (finalOk != null) {
+                            Toast.makeText(SetupActivity.this, finalOk, Toast.LENGTH_LONG).show();
+                        } else {
+                            ScrollView sv = new ScrollView(SetupActivity.this);
+                            TextView tv = new TextView(SetupActivity.this);
+                            tv.setText(finalErr);
+                            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+                            tv.setTextColor(UiStyle.TEXT_PRIMARY);
+                            tv.setTextIsSelectable(true);
+                            tv.setLineSpacing(dp(3), 1f);
+                            int p = dp(16);
+                            tv.setPadding(p, p, p, p);
+                            sv.addView(tv);
+                            new AlertDialog.Builder(SetupActivity.this)
+                                    .setTitle(isVision ? "视觉模型连接测试失败" : "大模型连接测试失败")
+                                    .setView(sv)
+                                    .setPositiveButton("知道了", null)
+                                    .show();
+                        }
+                    }
+                });
+            }
+        }, "zb-test-llm").start();
+    }
+
+    private void runTestWebdav() {
+        AppConfig cfg = AppConfig.get(this);
+        final String url = webdavUrlInput.getText().toString().trim();
+        final String user = webdavUserInput.getText().toString().trim();
+        String typedPass = webdavPassInput.getText().toString();
+        final String pass = typedPass.isEmpty() ? cfg.getWebdavPass() : typedPass;
+
+        setBusy(true);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String msg;
+                try {
+                    WebDavClient.testConnection(url, user, pass);
+                    msg = "WebDAV 连接与写入删除测试成功！";
+                } catch (Exception ex) {
+                    msg = "WebDAV 测试失败：" + WebDavClient.explain(ex);
+                }
+                final String out = msg;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        setBusy(false);
+                        Toast.makeText(SetupActivity.this, out, Toast.LENGTH_LONG).show();
+                    }
+                });
+            }
+        }, "zb-test-dav").start();
+    }
+
+    private void runManualSync(final String day) {
+        setBusy(true);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final UploadJob.SyncResult res = UploadJob.syncDay(SetupActivity.this, day, true);
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        setBusy(false);
+                        refreshStatus();
+                        Toast.makeText(SetupActivity.this,
+                                res.ok ? res.message : ("失败：" + res.message),
+                                Toast.LENGTH_LONG).show();
+                    }
+                });
+            }
+        }, "zb-manual-sync").start();
+    }
+
+    private void runGenerateDailySummary(final String day) {
+        setBusy(true);
+        Toast.makeText(this, "正在生成每日总结…", Toast.LENGTH_SHORT).show();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final UploadJob.SyncResult res = UploadJob.generateDailySummary(SetupActivity.this, day);
+                final EventQueue.DailySummaryRecord draft = res.ok
+                        ? UploadJob.dailyReviewDraft(SetupActivity.this, day) : null;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        setBusy(false);
+                        refreshStatus();
+                        Toast.makeText(SetupActivity.this,
+                                res.ok ? res.message : ("生成失败：" + res.message),
+                                Toast.LENGTH_LONG).show();
+                        if (draft != null && !isFinishing() && !isDestroyed()) showDailyReviewEditor(draft);
+                    }
+                });
+            }
+        }, "rj-gen-summary").start();
+    }
+
+    private void openDailyReviewEditor(final String day) {
+        setBusy(true);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final EventQueue.DailySummaryRecord draft = UploadJob.dailyReviewDraft(SetupActivity.this, day);
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        setBusy(false);
+                        if (!isFinishing() && !isDestroyed()) showDailyReviewEditor(draft);
+                    }
+                });
+            }
+        }, "rj-open-summary").start();
+    }
+
+    private void showDailyReviewEditor(final EventQueue.DailySummaryRecord draft) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(8), dp(16), dp(8));
+        box.setFocusableInTouchMode(true);
+        box.addView(UiStyle.createSubtleText(this,
+                "保存后会保留你的修改。启用「每日总结」时，日报会使用这份内容。"));
+        EditText content = UiStyle.addLabeledInput(this, box, "总结正文",
+                "今天做了什么？还有什么没完成？明天先做什么？",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        content.setGravity(Gravity.TOP | Gravity.START);
+        content.setMinLines(5);
+        content.setMaxLines(10);
+        content.setText(draft.markdown.replaceFirst("^## 每日总结\\s*", ""));
+        box.requestFocus();
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(this)
+                .setTitle("编辑每日总结 · " + draft.day)
+                .setView(box)
+                .setPositiveButton("保存", null)
+                .setNegativeButton("取消", null);
+        if (draft.isManual()) {
+            builder.setNeutralButton("恢复自动", new DialogInterface.OnClickListener() {
+                @Override
+                public void onClick(DialogInterface dialog, int which) {
+                    confirmResetDailyReview(draft.day);
+                }
+            });
+        }
+        AlertDialog editor = builder.show();
+        Button save = editor.getButton(DialogInterface.BUTTON_POSITIVE);
+        save.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                String markdown = DigestFormatter.normalizeDailySummaryMarkdown(content.getText().toString());
+                if (markdown.isEmpty() || "## 每日总结".equals(markdown)) {
+                    content.setError("请填写总结正文");
+                    return;
+                }
+                if (markdown.equals(draft.markdown)) {
+                    editor.dismiss();
+                    return;
+                }
+                save.setEnabled(false);
+                updateDailyReview(draft.day, markdown, editor);
+            }
+        });
+    }
+
+    private void confirmResetDailyReview(final String day) {
+        new AlertDialog.Builder(this)
+                .setMessage("恢复自动总结会清除这天手动保存的修改。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("恢复", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        updateDailyReview(day, null, null);
+                    }
+                })
+                .show();
+    }
+
+    private void updateDailyReview(final String day, final String markdown, final AlertDialog editor) {
+        setBusy(true);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final UploadJob.SyncResult result = UploadJob.saveDailyReview(SetupActivity.this, day, markdown);
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        setBusy(false);
+                        if (isFinishing() || isDestroyed()) return;
+                        if (editor != null && editor.isShowing()) {
+                            if (result.ok) editor.dismiss();
+                            else editor.getButton(DialogInterface.BUTTON_POSITIVE).setEnabled(true);
+                        }
+                        refreshStatus();
+                        Toast.makeText(SetupActivity.this, result.message, Toast.LENGTH_LONG).show();
+                    }
+                });
+            }
+        }, "rj-save-summary").start();
+    }
+
+    private void requestLocationAndRefreshWeather() {
+        if (!WeatherClient.hasLocationPermission(this)) {
+            requestPermissions(
+                    new String[]{Manifest.permission.ACCESS_COARSE_LOCATION},
+                    REQ_PERM_LOCATION);
+            return;
+        }
+        refreshTodayWeatherInteractive();
+    }
+
+    private void refreshTodayWeatherInteractive() {
+        setBusy(true);
+        Toast.makeText(this, "正在获取今日天气…", Toast.LENGTH_SHORT).show();
+        final String today = SyncScheduler.todayDay(System.currentTimeMillis());
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final WeatherClient.WeatherSnapshot snap = WeatherClient.refreshDayWeather(
+                        SetupActivity.this, today, true);
+                if (snap != null) {
+                    UploadJob.refreshTodayDigestAfterDataChange(SetupActivity.this, false);
+                }
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        setBusy(false);
+                        refreshStatus();
+                        if (snap != null) {
+                            weatherCityInput.setText(AppConfig.get(SetupActivity.this).getWeatherCity());
+                            Toast.makeText(
+                                    SetupActivity.this,
+                                    "天气已更新：" + WeatherClient.formatWeatherSummary(snap),
+                                    Toast.LENGTH_LONG).show();
+                        } else {
+                            Toast.makeText(
+                                    SetupActivity.this,
+                                    "未能获取定位或天气，请在下方输入城市名搜索",
+                                    Toast.LENGTH_LONG).show();
+                        }
+                    }
+                });
+            }
+        }, "rj-weather-refresh").start();
+    }
+
+    private void runSearchCityWeather() {
+        final String query = weatherCityInput.getText().toString().trim();
+        if (query.isEmpty()) {
+            Toast.makeText(this, "请先输入城市名称（如 济南）", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        setBusy(true);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                List<WeatherClient.CityResult> cities = null;
+                String err = null;
+                try {
+                    cities = WeatherClient.searchCity(query);
+                } catch (Exception ex) {
+                    err = WebDavClient.explain(ex);
+                }
+                final List<WeatherClient.CityResult> finalCities = cities;
+                final String finalErr = err;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        setBusy(false);
+                        if (finalErr != null) {
+                            Toast.makeText(SetupActivity.this, "搜索城市失败：" + finalErr, Toast.LENGTH_LONG).show();
+                            return;
+                        }
+                        if (finalCities == null || finalCities.isEmpty()) {
+                            Toast.makeText(SetupActivity.this, "未找到匹配城市：" + query, Toast.LENGTH_LONG).show();
+                            return;
+                        }
+                        if (finalCities.size() == 1) {
+                            applySelectedCityAndFetchWeather(finalCities.get(0));
+                            return;
+                        }
+                        String[] labels = new String[finalCities.size()];
+                        for (int i = 0; i < finalCities.size(); i++) {
+                            labels[i] = finalCities.get(i).displayLabel();
+                        }
+                        new AlertDialog.Builder(SetupActivity.this)
+                                .setTitle("选择城市")
+                                .setItems(labels, new DialogInterface.OnClickListener() {
+                                    @Override
+                                    public void onClick(DialogInterface dialog, int which) {
+                                        applySelectedCityAndFetchWeather(finalCities.get(which));
+                                    }
+                                })
+                                .setNegativeButton("取消", null)
+                                .show();
+                    }
+                });
+            }
+        }, "rj-city-search").start();
+    }
+
+    private void applySelectedCityAndFetchWeather(final WeatherClient.CityResult city) {
+        AppConfig cfg = AppConfig.get(this);
+        cfg.saveWeatherLocation(city.name, city.lat, city.lon);
+        weatherCityInput.setText(city.name);
+        setBusy(true);
+        final String today = SyncScheduler.todayDay(System.currentTimeMillis());
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                WeatherClient.WeatherSnapshot snap = null;
+                String err = null;
+                try {
+                    snap = WeatherClient.fetchWeather(city.lat, city.lon, today, city.name);
+                    EventQueue.get(SetupActivity.this).saveDailyWeather(today, snap);
+                    UploadJob.refreshTodayDigestAfterDataChange(SetupActivity.this, false);
+                } catch (Exception ex) {
+                    err = WebDavClient.explain(ex);
+                }
+                final WeatherClient.WeatherSnapshot finalSnap = snap;
+                final String finalErr = err;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        setBusy(false);
+                        refreshStatus();
+                        if (finalErr != null) {
+                            Toast.makeText(SetupActivity.this, "获取天气失败：" + finalErr, Toast.LENGTH_LONG).show();
+                        } else if (finalSnap != null) {
+                            Toast.makeText(
+                                    SetupActivity.this,
+                                    "已获取天气：" + WeatherClient.formatWeatherSummary(finalSnap),
+                                    Toast.LENGTH_LONG).show();
+                        }
+                    }
+                });
+            }
+        }, "rj-city-weather").start();
+    }
+
+    private void requestActivityAndSampleSteps() {
+        if (!StepTracker.hasHardwareSensor(this)) {
+            Toast.makeText(this, "当前设备未检测到硬件计步传感器，可在首页手动录入或修正步数", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (!StepTracker.hasPermission(this)) {
+            if (Build.VERSION.SDK_INT >= 29) {
+                requestPermissions(
+                        new String[]{Manifest.permission.ACTIVITY_RECOGNITION},
+                        REQ_PERM_ACTIVITY);
+                return;
+            }
+        }
+        sampleStepsAndUpdateUi();
+    }
+
+    private void sampleStepsAndUpdateUi() {
+        setBusy(true);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final int steps = StepTracker.sampleSync(SetupActivity.this, 3000L);
+                if (steps >= 0) {
+                    UploadJob.refreshTodayDigestAfterDataChange(SetupActivity.this, false);
+                }
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        setBusy(false);
+                        refreshStatus();
+                        if (steps >= 0) {
+                            Toast.makeText(
+                                    SetupActivity.this,
+                                    "已更新手机今日步数：" + String.format(Locale.US, "%,d", steps) + " 步",
+                                    Toast.LENGTH_SHORT).show();
+                        } else {
+                            Toast.makeText(
+                                    SetupActivity.this,
+                                    "暂未读到新步数（请开启权限或走动几步后重试）",
+                                    Toast.LENGTH_LONG).show();
+                        }
+                    }
+                });
+            }
+        }, "rj-step-now").start();
+    }
+
+    private void processHealthImageUris(final List<Uri> uris) {
+        if (uris == null || uris.isEmpty()) return;
+        final AlertDialog waitDlg = new AlertDialog.Builder(this)
+                .setTitle("正在识别荣耀健康截图")
+                .setMessage("正在提取步数与睡眠数据…\n原图仅用于本次识别，不保存、不同步上传。")
+                .setCancelable(false)
+                .show();
+        setBusy(true);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                HealthImageProcessor.HealthSnapshot snapshot = null;
+                String err = null;
+                try {
+                    snapshot = HealthImageProcessor.analyzeImages(SetupActivity.this, uris);
+                } catch (Exception ex) {
+                    err = LlmClient.explain(ex);
+                }
+                final HealthImageProcessor.HealthSnapshot finalSnapshot = snapshot;
+                final String finalErr = err;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        setBusy(false);
+                        try {
+                            waitDlg.dismiss();
+                        } catch (Exception ignored) {
+                        }
+                        if (finalErr != null) {
+                            Toast.makeText(
+                                    SetupActivity.this,
+                                    "健康截图识别失败：" + finalErr,
+                                    Toast.LENGTH_LONG).show();
+                        } else if (finalSnapshot != null) {
+                            showHealthConfirmDialog(finalSnapshot);
+                        }
+                    }
+                });
+            }
+        }, "rj-health-vision").start();
+    }
+
+    private static String describeSleep(HealthImageProcessor.SleepData sleep) {
+        if (sleep == null) return "";
+        StringBuilder sb = new StringBuilder();
+        if (sleep.score >= 0) sb.append("评分 ").append(sleep.score);
+        appendSleepPart(sb, "深睡", sleep.deepMinutes);
+        appendSleepPart(sb, "浅睡", sleep.lightMinutes);
+        appendSleepPart(sb, "REM", sleep.remMinutes);
+        appendSleepPart(sb, "清醒", sleep.awakeMinutes);
+        return sb.toString();
+    }
+
+    private static void appendSleepPart(StringBuilder sb, String label, int minutes) {
+        if (minutes < 0) return;
+        if (sb.length() > 0) sb.append("｜");
+        sb.append(label).append(' ').append(HealthImageProcessor.formatSleepDuration(minutes));
+    }
+
+    private void showHealthConfirmDialog(final HealthImageProcessor.HealthSnapshot snapshot) {
+        if (snapshot == null) return;
+        final String today = SyncScheduler.todayDay(System.currentTimeMillis());
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int p = dp(16);
+        box.setPadding(p, dp(12), p, dp(8));
+
+        TextView infoTv = UiStyle.createSubtleText(this,
+                "记入日期：今天（" + today + "）\n原图仅用于本次识别，不保存、不同步上传。");
+        infoTv.setLineSpacing(dp(2), 1f);
+        box.addView(infoTv);
+
+        final EditText stepsEt = UiStyle.addLabeledInput(
+                this, box, "今日步数（留空则不修改手表步数）", "例如 8520", InputType.TYPE_CLASS_NUMBER);
+        if (snapshot.hasSteps()) {
+            stepsEt.setText(String.valueOf(snapshot.steps));
+        }
+
+        final EditText hoursEt = UiStyle.addLabeledInput(
+                this, box, "睡眠时长 · 小时", "例如 7", InputType.TYPE_CLASS_NUMBER);
+        final EditText minutesEt = UiStyle.addLabeledInput(
+                this, box, "睡眠时长 · 分钟", "例如 32", InputType.TYPE_CLASS_NUMBER);
+        if (snapshot.hasSleep()) {
+            hoursEt.setText(String.valueOf(snapshot.sleep.totalMinutes / 60));
+            minutesEt.setText(String.valueOf(snapshot.sleep.totalMinutes % 60));
+            String detail = describeSleep(snapshot.sleep);
+            if (!detail.isEmpty()) {
+                TextView detailTv = UiStyle.createSubtleText(this, "截图识别：" + detail);
+                detailTv.setLineSpacing(dp(2), 1f);
+                LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                dlp.setMargins(0, dp(8), 0, 0);
+                box.addView(detailTv, dlp);
+            }
+        } else {
+            hoursEt.setHint("未识别到，可手动填写");
+            minutesEt.setHint("未识别到");
+        }
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(box);
+
+        new AlertDialog.Builder(this)
+                .setTitle("识别结果确认")
+                .setView(scroll)
+                .setPositiveButton("保存并更新日报", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        saveHealthSnapshot(today, snapshot, stepsEt, hoursEt, minutesEt);
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void saveHealthSnapshot(
+            String today,
+            HealthImageProcessor.HealthSnapshot snapshot,
+            EditText stepsEt,
+            EditText hoursEt,
+            EditText minutesEt) {
+        String rawSteps = stepsEt.getText().toString().trim();
+        String rawHours = hoursEt.getText().toString().trim();
+        String rawMinutes = minutesEt.getText().toString().trim();
+        if (rawSteps.isEmpty() && rawHours.isEmpty() && rawMinutes.isEmpty()) {
+            Toast.makeText(this, "没有可保存的数据", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        int stepsToSave = -1;
+        if (!rawSteps.isEmpty()) {
+            try {
+                stepsToSave = Integer.parseInt(rawSteps);
+            } catch (NumberFormatException ex) {
+                Toast.makeText(this, "请输入有效整数步数", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (stepsToSave < 0 || stepsToSave > StepTracker.MAX_REASONABLE_DAILY_STEPS) {
+                Toast.makeText(this, "步数范围应在 0 ~ 500000", Toast.LENGTH_SHORT).show();
+                return;
+            }
+        }
+
+        int sleepTotal = -1;
+        if (!rawHours.isEmpty() || !rawMinutes.isEmpty()) {
+            int hours;
+            int minutes;
+            try {
+                hours = rawHours.isEmpty() ? 0 : Integer.parseInt(rawHours);
+                minutes = rawMinutes.isEmpty() ? 0 : Integer.parseInt(rawMinutes);
+            } catch (NumberFormatException ex) {
+                Toast.makeText(this, "请输入有效的睡眠小时/分钟", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (hours < 0 || hours > 24 || minutes < 0 || minutes > 59) {
+                Toast.makeText(this, "睡眠时长应在 0~24 小时、0~59 分钟", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            sleepTotal = hours * 60 + minutes;
+            if (sleepTotal <= 0) {
+                Toast.makeText(this, "睡眠时长应大于 0 分钟", Toast.LENGTH_SHORT).show();
+                return;
+            }
+        }
+
+        EventQueue queue = EventQueue.get(this);
+        if (stepsToSave >= 0) {
+            queue.saveDailyManualSteps(today, stepsToSave, EventQueue.DailyContext.STEP_SRC_WATCH);
+        }
+        if (sleepTotal > 0) {
+            int score = -1;
+            int deep = -1;
+            int light = -1;
+            int rem = -1;
+            int awake = -1;
+            if (snapshot.hasSleep()) {
+                score = snapshot.sleep.score;
+                deep = snapshot.sleep.deepMinutes;
+                light = snapshot.sleep.lightMinutes;
+                rem = snapshot.sleep.remMinutes;
+                awake = snapshot.sleep.awakeMinutes;
+            }
+            queue.saveDailySleep(
+                    today, sleepTotal, score, deep, light, rem, awake,
+                    EventQueue.DailyContext.SLEEP_SRC_WATCH_SCREENSHOT);
+        }
+        refreshStatus();
+        refreshTodayDigestAsync("已更新今日步数与睡眠并同步日报");
+    }
+
+    private void runScanActiveHealthNotifications() {
+        if (!WeixinListener.enabled(this)) {
+            Toast.makeText(this, "请先开启顶部“通知使用权”，才能读取系统通知栏", Toast.LENGTH_LONG).show();
+            startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+            return;
+        }
+        setBusy(true);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                int count = WeixinListener.scanActiveHealthNotifications(SetupActivity.this);
+                if (count > 0) {
+                    UploadJob.refreshTodayDigestAfterDataChange(SetupActivity.this, true);
+                }
+                final int finalCount = count;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        setBusy(false);
+                        refreshStatus();
+                        if (finalCount < 0) {
+                            Toast.makeText(
+                                    SetupActivity.this,
+                                    "通知监听服务正在重连，请稍候 1~2 秒再点一次「读取通知栏」",
+                                    Toast.LENGTH_LONG).show();
+                        } else if (finalCount == 0) {
+                            Toast.makeText(
+                                    SetupActivity.this,
+                                    "当前通知栏未发现新的荣耀健康通知（开启常驻步数或收到新通知后会自动收集）",
+                                    Toast.LENGTH_LONG).show();
+                        } else {
+                            Toast.makeText(
+                                    SetupActivity.this,
+                                    "已从通知栏采集并更新 " + finalCount + " 条身体状况记录",
+                                    Toast.LENGTH_SHORT).show();
+                        }
+                    }
+                });
+            }
+        }, "rj-health-scan").start();
+    }
+
+    private void showHealthMetricsEditDialog(final String targetDay) {
+        EventQueue queue = EventQueue.get(this);
+        EventQueue.DailyContext ctx = queue.getDailyContext(targetDay);
+        final String today = SyncScheduler.todayDay(System.currentTimeMillis());
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int p = dp(16);
+        box.setPadding(p, dp(12), p, dp(8));
+
+        TextView dateInfo = UiStyle.createSubtleText(this, "记录日期：" + DigestFormatter.dayWithWeekday(targetDay));
+        box.addView(dateInfo);
+
+        final EditText stepsEt = UiStyle.addLabeledInput(
+                this,
+                box,
+                "手表 / 手动步数（留空则使用手机计步）",
+                "例如 8520",
+                InputType.TYPE_CLASS_NUMBER);
+        if (ctx != null && ctx.manualSteps >= 0) {
+            stepsEt.setText(String.valueOf(ctx.manualSteps));
+        }
+
+        final EditText sleepHoursEt = UiStyle.addLabeledInput(
+                this,
+                box,
+                "睡眠时长 · 小时（留空则清除睡眠）",
+                "例如 7",
+                InputType.TYPE_CLASS_NUMBER);
+        final EditText sleepMinutesEt = UiStyle.addLabeledInput(
+                this,
+                box,
+                "睡眠时长 · 分钟",
+                "例如 32",
+                InputType.TYPE_CLASS_NUMBER);
+        final EditText sleepScoreEt = UiStyle.addLabeledInput(
+                this,
+                box,
+                "睡眠评分（可选，1-100）",
+                "例如 85",
+                InputType.TYPE_CLASS_NUMBER);
+        if (ctx != null && ctx.hasSleep()) {
+            sleepHoursEt.setText(String.valueOf(ctx.sleepTotalMin / 60));
+            sleepMinutesEt.setText(String.valueOf(ctx.sleepTotalMin % 60));
+            if (ctx.sleepScore > 0) {
+                sleepScoreEt.setText(String.valueOf(ctx.sleepScore));
+            }
+        }
+
+        final EditText hrEt = UiStyle.addLabeledInput(
+                this,
+                box,
+                "心率（次/分，可选）",
+                "例如 68",
+                InputType.TYPE_CLASS_NUMBER);
+        final EditText spo2Et = UiStyle.addLabeledInput(
+                this,
+                box,
+                "血氧饱和度（%，可选）",
+                "例如 98",
+                InputType.TYPE_CLASS_NUMBER);
+        final EditText calEt = UiStyle.addLabeledInput(
+                this,
+                box,
+                "活动消耗（千卡，可选）",
+                "例如 310",
+                InputType.TYPE_CLASS_NUMBER);
+        if (ctx != null) {
+            if (ctx.heartRateBpm > 0) hrEt.setText(String.valueOf(ctx.heartRateBpm));
+            if (ctx.spo2Percent > 0) spo2Et.setText(String.valueOf(ctx.spo2Percent));
+            if (ctx.caloriesKcal > 0) calEt.setText(String.valueOf(ctx.caloriesKcal));
+        }
+
+        final int existingSleepDeep = ctx != null ? ctx.sleepDeepMin : -1;
+        final int existingSleepLight = ctx != null ? ctx.sleepLightMin : -1;
+        final int existingSleepRem = ctx != null ? ctx.sleepRemMin : -1;
+        final int existingSleepAwake = ctx != null ? ctx.sleepAwakeMin : -1;
+        final double existingDistKm = ctx != null ? ctx.distanceKm : -1.0;
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(box);
+
+        new AlertDialog.Builder(this)
+                .setTitle("记录 / 修改身体状况")
+                .setView(scroll)
+                .setPositiveButton("保存", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        String rawSteps = stepsEt.getText().toString().trim();
+                        String rawHours = sleepHoursEt.getText().toString().trim();
+                        String rawMinutes = sleepMinutesEt.getText().toString().trim();
+                        String rawScore = sleepScoreEt.getText().toString().trim();
+                        String rawHr = hrEt.getText().toString().trim();
+                        String rawSpo2 = spo2Et.getText().toString().trim();
+                        String rawCal = calEt.getText().toString().trim();
+
+                        EventQueue q = EventQueue.get(SetupActivity.this);
+                        if (rawSteps.isEmpty()) {
+                            q.saveDailyManualSteps(targetDay, -1, "");
+                        } else {
+                            int stepsVal = parseBoundedField(rawSteps, 0,
+                                    (int) StepTracker.MAX_REASONABLE_DAILY_STEPS);
+                            if (stepsVal < 0) {
+                                Toast.makeText(SetupActivity.this, "步数范围应在 0 ~ 500000", Toast.LENGTH_SHORT).show();
+                                return;
+                            }
+                            q.saveDailyManualSteps(targetDay, stepsVal, EventQueue.DailyContext.STEP_SRC_MANUAL);
+                        }
+
+                        if (rawHours.isEmpty() && rawMinutes.isEmpty()) {
+                            q.saveDailySleep(targetDay, -1, -1, -1, -1, -1, -1, "");
+                        } else {
+                            int hours = rawHours.isEmpty() ? 0 : parseBoundedField(rawHours, 0, 24);
+                            int minutes = rawMinutes.isEmpty() ? 0 : parseBoundedField(rawMinutes, 0, 59);
+                            if (hours < 0 || minutes < 0) {
+                                Toast.makeText(SetupActivity.this, "睡眠时长应在 0~24 小时、0~59 分钟", Toast.LENGTH_SHORT).show();
+                                return;
+                            }
+                            int total = hours * 60 + minutes;
+                            int score = rawScore.isEmpty() ? -1 : parseBoundedField(rawScore, 1, 100);
+                            if (!rawScore.isEmpty() && score < 0) {
+                                Toast.makeText(SetupActivity.this, "睡眠评分应在 1 ~ 100", Toast.LENGTH_SHORT).show();
+                                return;
+                            }
+                            if (total <= 0) {
+                                q.saveDailySleep(targetDay, -1, -1, -1, -1, -1, -1, "");
+                            } else {
+                                q.saveDailySleep(
+                                        targetDay, total, score,
+                                        existingSleepDeep, existingSleepLight, existingSleepRem, existingSleepAwake,
+                                        EventQueue.DailyContext.SLEEP_SRC_MANUAL);
+                            }
+                        }
+
+                        int hrVal = rawHr.isEmpty() ? -1 : parseBoundedField(rawHr, 30, 240);
+                        if (!rawHr.isEmpty() && hrVal < 0) {
+                            Toast.makeText(SetupActivity.this, "心率范围应在 30 ~ 240", Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        int spo2Val = rawSpo2.isEmpty() ? -1 : parseBoundedField(rawSpo2, 50, 100);
+                        if (!rawSpo2.isEmpty() && spo2Val < 0) {
+                            Toast.makeText(SetupActivity.this, "血氧范围应在 50 ~ 100", Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        int calVal = rawCal.isEmpty() ? -1 : parseBoundedField(rawCal, 1, 10000);
+                        if (!rawCal.isEmpty() && calVal < 0) {
+                            Toast.makeText(SetupActivity.this, "消耗千卡范围应在 1 ~ 10000", Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        q.saveDailyVitals(targetDay, hrVal, spo2Val, calVal, existingDistKm, true);
+
+                        refreshStatus();
+                        if (today.equals(targetDay)) {
+                            refreshTodayDigestAsync("已更新身体状况并同步今日日报");
+                        } else {
+                            Toast.makeText(SetupActivity.this, "已更新 " + targetDay + " 身体状况", Toast.LENGTH_SHORT).show();
+                        }
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private static int parseBoundedField(String raw, int min, int max) {
+        try {
+            int val = Integer.parseInt(raw.trim());
+            return (val >= min && val <= max) ? val : -1;
+        } catch (NumberFormatException ex) {
+            return -1;
+        }
+    }
+
+    private void showHealthRecordNoteDialog(
+            final EventQueue.HealthRecord existing, final String targetDay) {
+        final String today = SyncScheduler.todayDay(System.currentTimeMillis());
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int p = dp(16);
+        box.setPadding(p, dp(12), p, dp(8));
+
+        final String[] pickedCat = new String[]{
+                existing != null ? existing.category : HealthNotificationParser.CAT_GENERAL
+        };
+        final Map<String, TextView> dlgCatBtns = new LinkedHashMap<String, TextView>();
+        LinearLayout segRow = createSegmentedTrack();
+        String[] cats = new String[]{
+                HealthNotificationParser.CAT_GENERAL,
+                HealthNotificationParser.CAT_SLEEP,
+                HealthNotificationParser.CAT_NAP,
+                HealthNotificationParser.CAT_WORKOUT,
+                HealthNotificationParser.CAT_HEART
+        };
+        for (final String cat : cats) {
+            TextView tv = new TextView(this);
+            tv.setText(HealthNotificationParser.categoryLabel(cat));
+            tv.setGravity(Gravity.CENTER);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+            tv.setPadding(dp(3), dp(7), dp(3), dp(7));
+            tv.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    pickedCat[0] = cat;
+                    styleSegmentButtons(dlgCatBtns, cat);
+                }
+            });
+            dlgCatBtns.put(cat, tv);
+            segRow.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        styleSegmentButtons(dlgCatBtns, pickedCat[0]);
+        box.addView(segRow);
+
+        final EditText titleEt = UiStyle.addLabeledInput(
+                this, box, "标题（可选）", "例如：午休小睡 / 晚上跑步 5 公里 / 身体感受",
+                InputType.TYPE_CLASS_TEXT);
+        titleEt.setText(existing != null ? existing.title : "");
+
+        final EditText summaryEt = UiStyle.addLabeledInput(
+                this, box, "内容说明", "例如：精神不错、午休 35 分钟、右肩略酸",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        summaryEt.setMinLines(2);
+        summaryEt.setText(existing != null ? existing.summary : "");
+
+        new AlertDialog.Builder(this)
+                .setTitle(existing == null ? "新增身体状况记录" : "编辑身体状况记录")
+                .setView(box)
+                .setPositiveButton("保存", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        String sum = summaryEt.getText().toString().trim();
+                        String title = titleEt.getText().toString().trim();
+                        if (sum.isEmpty() && title.isEmpty()) {
+                            Toast.makeText(SetupActivity.this, "内容或标题至少填写一项", Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        if (sum.isEmpty()) sum = title;
+                        EventQueue q = EventQueue.get(SetupActivity.this);
+                        String recordDay = existing != null ? existing.day : targetDay;
+                        if (existing == null) {
+                            q.addManualHealthRecord(recordDay, System.currentTimeMillis(), pickedCat[0], title, sum);
+                        } else {
+                            q.updateHealthRecord(existing.id, pickedCat[0], title, sum);
+                        }
+                        refreshStatus();
+                        if (today.equals(recordDay)) {
+                            refreshTodayDigestAsync("已保存身体状况并同步今日日报");
+                        } else {
+                            Toast.makeText(SetupActivity.this, "已更新身体状况记录", Toast.LENGTH_SHORT).show();
+                        }
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    // ==================== AUTO-UPDATE FLOW ====================
+
+    private void runCheckUpdate(final boolean silent) {
+        if (!silent) {
+            setBusy(true);
+        }
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                AppUpdater.CheckOutcome outcome = null;
+                String err = null;
+                try {
+                    outcome = AppUpdater.checkForUpdate(SetupActivity.this);
+                } catch (Exception ex) {
+                    err = AppUpdater.explain(ex);
+                }
+                final AppUpdater.CheckOutcome finalOutcome = outcome;
+                final String finalErr = err;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!silent) {
+                            setBusy(false);
+                        }
+                        if (finalErr != null) {
+                            if (!silent) {
+                                Toast.makeText(SetupActivity.this, "检查更新失败：" + finalErr, Toast.LENGTH_LONG).show();
+                            }
+                            return;
+                        }
+                        if (finalOutcome == null) return;
+                        if (finalOutcome.hasUpdate && finalOutcome.info != null) {
+                            AppConfig cfg = AppConfig.get(SetupActivity.this);
+                            if (silent) {
+                                if (finalOutcome.info.versionCode > 0
+                                        && finalOutcome.info.versionCode == cfg.getIgnoredUpdateVersionCode()) {
+                                    return;
+                                }
+                                pendingBannerUpdate = finalOutcome.info;
+                                updateBannerText.setText("发现日迹新版本 v" + finalOutcome.info.versionName + "，点击立即升级");
+                                updateBanner.setVisibility(View.VISIBLE);
+                            } else {
+                                showUpdateDialog(finalOutcome.info);
+                            }
+                        } else if (!silent) {
+                            Toast.makeText(SetupActivity.this, finalOutcome.summaryMessage, Toast.LENGTH_LONG).show();
+                        }
+                        refreshStatus();
+                    }
+                });
+            }
+        }, "zb-check-update").start();
+    }
+
+    private void showUpdateDialog(final AppUpdater.UpdateInfo info) {
+        StringBuilder msg = new StringBuilder();
+        msg.append("来源：").append(info.sourceLabel).append('\n');
+        msg.append("新版本：v").append(info.versionName);
+        if (info.versionCode > 0) {
+            msg.append(" (Build ").append(info.versionCode).append(")");
+        }
+        if (!info.changelog.isEmpty()) {
+            msg.append("\n\n更新内容：\n").append(info.changelog);
+        }
+        AlertDialog.Builder b = new AlertDialog.Builder(this)
+                .setTitle("发现新版本")
+                .setMessage(msg.toString())
+                .setPositiveButton("立即下载安装", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        startUpdateDownloadAndInstall(info);
+                    }
+                })
+                .setNegativeButton("稍后", null);
+        if (info.versionCode > 0) {
+            b.setNeutralButton("忽略此版本", new DialogInterface.OnClickListener() {
+                @Override
+                public void onClick(DialogInterface dialog, int which) {
+                    AppConfig.get(SetupActivity.this).setIgnoredUpdateVersionCode(info.versionCode);
+                    pendingBannerUpdate = null;
+                    updateBanner.setVisibility(View.GONE);
+                }
+            });
+        }
+        b.show();
+    }
+
+    private void startUpdateDownloadAndInstall(final AppUpdater.UpdateInfo info) {
+        final TextView progTv = new TextView(this);
+        progTv.setText("正在连接更新服务器并下载安装包…");
+        progTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        progTv.setTextColor(UiStyle.TEXT_PRIMARY);
+        int p = dp(18);
+        progTv.setPadding(p, dp(14), p, dp(14));
+
+        final AlertDialog progDlg = new AlertDialog.Builder(this)
+                .setTitle("正在下载日迹 v" + info.versionName)
+                .setView(progTv)
+                .setCancelable(false)
+                .show();
+
+        setBusy(true);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String err = null;
+                try {
+                    AppUpdater.downloadUpdate(
+                            SetupActivity.this,
+                            info,
+                            new WebDavClient.ProgressListener() {
+                                @Override
+                                public void onProgress(final long bytesRead, final long totalBytes) {
+                                    runOnUiThread(new Runnable() {
+                                        @Override
+                                        public void run() {
+                                            double mbRead = bytesRead / (1024.0 * 1024.0);
+                                            if (totalBytes > 0) {
+                                                double mbTotal = totalBytes / (1024.0 * 1024.0);
+                                                int pct = (int) Math.min(100L, (bytesRead * 100L) / totalBytes);
+                                                progTv.setText(String.format(
+                                                        Locale.CHINA,
+                                                        "已下载 %.2f MB / %.2f MB（%d%%）",
+                                                        mbRead, mbTotal, pct));
+                                            } else {
+                                                progTv.setText(String.format(
+                                                        Locale.CHINA, "已下载 %.2f MB…", mbRead));
+                                            }
+                                        }
+                                    });
+                                }
+                            });
+                } catch (Exception ex) {
+                    err = AppUpdater.explain(ex);
+                }
+                final String finalErr = err;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        setBusy(false);
+                        try {
+                            progDlg.dismiss();
+                        } catch (Exception ignored) {
+                        }
+                        if (finalErr != null) {
+                            Toast.makeText(SetupActivity.this, "下载升级包失败：" + finalErr, Toast.LENGTH_LONG).show();
+                            return;
+                        }
+                        if (!AppUpdater.canRequestPackageInstalls(SetupActivity.this)) {
+                            pendingInstallAfterPerm = true;
+                            new AlertDialog.Builder(SetupActivity.this)
+                                    .setTitle("需要允许安装应用")
+                                    .setMessage("安装包已校验完成。请在下一步系统设置中开启「允许来自此来源的应用」，返回后将自动调起安装。")
+                                    .setPositiveButton("去开启", new DialogInterface.OnClickListener() {
+                                        @Override
+                                        public void onClick(DialogInterface dialog, int which) {
+                                            startActivityForResult(
+                                                    AppUpdater.createUnknownSourcesIntent(SetupActivity.this),
+                                                    REQ_UNKNOWN_APP_SOURCES);
+                                        }
+                                    })
+                                    .setNegativeButton("取消", new DialogInterface.OnClickListener() {
+                                        @Override
+                                        public void onClick(DialogInterface dialog, int which) {
+                                            pendingInstallAfterPerm = false;
+                                        }
+                                    })
+                                    .show();
+                            return;
+                        }
+                        try {
+                            startActivity(AppUpdater.createInstallIntent());
+                        } catch (Exception ex) {
+                            Toast.makeText(SetupActivity.this, "调起系统安装器失败：" + ex.getMessage(), Toast.LENGTH_LONG).show();
+                        }
+                    }
+                });
+            }
+        }, "zb-download-apk").start();
+    }
+
+    // ==================== DIALOGS ====================
+
+    private void showLatestPreview() {
+        EventQueue.ExportRecord rec = EventQueue.get(this).latestExport();
+        if (rec == null) {
+            Toast.makeText(this, "暂无已生成的日报记录", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        ScrollView sv = new ScrollView(this);
+        TextView tv = new TextView(this);
+        tv.setText(rec.markdown);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        tv.setTextColor(UiStyle.TEXT_PRIMARY);
+        tv.setTextIsSelectable(true);
+        tv.setLineSpacing(dp(3), 1f);
+        int p = dp(16);
+        tv.setPadding(p, p, p, p);
+        sv.addView(tv);
+        AlertDialog.Builder preview = new AlertDialog.Builder(this)
+                .setTitle("最近日报：" + rec.day + ".md")
+                .setView(sv)
+                .setPositiveButton("关闭", null);
+        if (rec.day.equals(SyncScheduler.todayDay(System.currentTimeMillis()))) {
+            preview.setNeutralButton("编辑总结", new DialogInterface.OnClickListener() {
+                @Override
+                public void onClick(DialogInterface dialog, int which) {
+                    openDailyReviewEditor(rec.day);
+                }
+            });
+        }
+        preview.show();
+    }
+
+    private void showAllTodayEventsDialog() {
+        long now = System.currentTimeMillis();
+        String today = SyncScheduler.todayDay(now);
+        List<DigestFormatter.Item> items = EventQueue.get(this).recentEventsForDay(
+                today, SourceCatalog.ALL_SOURCES, 200);
+        if (items.isEmpty()) {
+            Toast.makeText(this, "今日暂未捕捉到通知消息", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (DigestFormatter.Item it : items) {
+            boolean grp = !"out".equals(it.direction)
+                    && !it.sender.isEmpty() && !it.sender.equals(it.title);
+            String attr = DigestFormatter.formatAttribution(it, grp);
+            String titlePrefix = grp ? ("[" + it.title + "] ") : "";
+            sb.append(DigestFormatter.formatClock(it.ts))
+                    .append(" · [").append(SourceCatalog.labelOf(it.source)).append("] ")
+                    .append(titlePrefix).append(attr).append("：")
+                    .append(DigestFormatter.plain(it.body))
+                    .append("\n\n");
+        }
+        ScrollView sv = new ScrollView(this);
+        TextView tv = new TextView(this);
+        tv.setText(sb.toString().trim());
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        tv.setTextColor(UiStyle.TEXT_PRIMARY);
+        tv.setTextIsSelectable(true);
+        int p = dp(16);
+        tv.setPadding(p, p, p, p);
+        sv.addView(tv);
+        new AlertDialog.Builder(this)
+                .setTitle("今日已捕捉通知（共 " + items.size() + " 条）")
+                .setView(sv)
+                .setPositiveButton("关闭", null)
+                .show();
+    }
+
+    private interface PackageSaveCallback {
+        void onSave(String rawPackages);
+    }
+
+    private void showCcworkPackagesDialog() {
+        final AppConfig cfg = AppConfig.get(this);
+        showPackagePickerDialog(
+                "云上协同包名设置",
+                "已内置匹配 com.inspur.playwork* / com.inspur.ccwork* / com.inspur.cloudwork* / com.inspur.htime*。\n"
+                        + "如企业定制版包名不同，可从下方最近通知中点选追加：",
+                cfg.getCustomCcworkPkgs(),
+                false,
+                new PackageSaveCallback() {
+                    @Override
+                    public void onSave(String rawPackages) {
+                        cfg.setCustomCcworkPkgs(rawPackages);
+                        refreshStatus();
+                        Toast.makeText(SetupActivity.this, "已保存自定义包名", Toast.LENGTH_SHORT).show();
+                    }
+                });
+    }
+
+    private void showHealthPackagesDialog() {
+        final AppConfig cfg = AppConfig.get(this);
+        showPackagePickerDialog(
+                "健康应用包名设置",
+                "已内置匹配荣耀运动健康（com.hihonor.health / com.honor.health）。\n"
+                        + "若手机端包名不同，可从下方最近通知应用中点选追加：",
+                cfg.getCustomHealthPkgs(),
+                true,
+                new PackageSaveCallback() {
+                    @Override
+                    public void onSave(String rawPackages) {
+                        cfg.setCustomHealthPkgs(rawPackages);
+                        refreshStatus();
+                        Toast.makeText(SetupActivity.this, "已保存健康应用包名", Toast.LENGTH_SHORT).show();
+                    }
+                });
+    }
+
+    private void showPackagePickerDialog(
+            String dialogTitle,
+            String introText,
+            String currentCustomPkgs,
+            boolean isHealthPicker,
+            final PackageSaveCallback onSave) {
+        final AppConfig cfg = AppConfig.get(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int p = dp(16);
+        box.setPadding(p, p, p, p);
+
+        box.addView(UiStyle.createSubtleText(this, introText));
+
+        final EditText input = new EditText(this);
+        input.setHint("自定义包名，多个可用逗号分隔");
+        input.setText(currentCustomPkgs);
+        input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        input.setBackground(UiStyle.rounded(this, UiStyle.BG_INPUT, UiStyle.BORDER, 1, 10));
+        input.setPadding(dp(10), dp(8), dp(10), dp(8));
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ilp.setMargins(0, dp(8), 0, dp(8));
+        box.addView(input, ilp);
+
+        List<EventQueue.SeenPkg> recent = EventQueue.get(this).recentSeenPackages();
+        if (!recent.isEmpty()) {
+            box.addView(UiStyle.createSubtleText(this, "最近收到通知的应用（点击追加）："));
+
+            ScrollView listScroll = new ScrollView(this);
+            LinearLayout listBox = new LinearLayout(this);
+            listBox.setOrientation(LinearLayout.VERTICAL);
+            for (final EventQueue.SeenPkg sp : recent) {
+                Button b = UiStyle.createChipButton(this, "");
+                String tag;
+                if (SourceCatalog.isHealthPackage(sp.pkg, cfg.getCustomHealthPkgs())) {
+                    tag = "健康通知";
+                } else {
+                    String matched = SourceCatalog.classifyPackage(sp.pkg, cfg.getCustomCcworkPkgs());
+                    if (matched != null) {
+                        tag = SourceCatalog.labelOf(matched);
+                    } else if (isHealthPicker && SourceCatalog.looksLikeHealthPackage(sp.pkg)) {
+                        tag = "疑似健康";
+                    } else {
+                        tag = "未归类";
+                    }
+                }
+                String sample = DigestFormatter.plain(sp.sampleTitle);
+                if (sample.length() > 14) sample = sample.substring(0, 14) + "…";
+                b.setText("[" + tag + "] " + sp.pkg + (sample.isEmpty() ? "" : " (" + sample + ")"));
+                b.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        String cur = input.getText().toString().trim();
+                        if (!cur.contains(sp.pkg)) {
+                            input.setText(cur.isEmpty() ? sp.pkg : (cur + ", " + sp.pkg));
+                        }
+                    }
+                });
+                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                blp.setMargins(0, dp(4), 0, 0);
+                listBox.addView(b, blp);
+            }
+            listScroll.addView(listBox);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(220));
+            lp.setMargins(0, dp(4), 0, 0);
+            box.addView(listScroll, lp);
+        }
+
+        new AlertDialog.Builder(this)
+                .setTitle(dialogTitle)
+                .setView(box)
+                .setPositiveButton("保存", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        onSave.onSave(input.getText().toString());
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void setBusy(boolean busy) {
+        for (Button b : busyLockButtons) {
+            b.setEnabled(!busy);
+            b.setAlpha(busy ? 0.55f : 1.0f);
+        }
+    }
+
+    // ==================== REFRESH LISTS & STATUS ====================
+
+    private void refreshPhotoNoteList() {
+        AppConfig cfg = AppConfig.get(this);
+        if (cfg.hasVisionConfigured()) {
+            photoVisionBannerText.setText("当前视觉模型：" + cfg.getEffectiveVisionModel() + "（仅提炼文字写入日报）");
+            photoVisionBannerText.setBackground(UiStyle.rounded(this, UiStyle.PRIMARY_SOFT, UiStyle.PRIMARY_BORDER, 1, 10));
+            photoVisionBannerText.setTextColor(UiStyle.PRIMARY_TEXT);
+        } else {
+            photoVisionBannerText.setText("尚未配置多模态视觉大模型，点此去「设置 → 模型配置」配置后再拍照识图 ›");
+            photoVisionBannerText.setBackground(UiStyle.rounded(this, UiStyle.WARN_BG, UiStyle.WARN_BORDER, 1, 10));
+            photoVisionBannerText.setTextColor(UiStyle.WARN_TEXT);
+        }
+
+        photoListContainer.removeAllViews();
+        long now = System.currentTimeMillis();
+        final String targetDay = photoViewToday ? SyncScheduler.todayDay(now) : SyncScheduler.yesterdayDay(now);
+        final String today = SyncScheduler.todayDay(now);
+        List<EventQueue.PhotoNoteRecord> notes = EventQueue.get(this).photoNotesForDay(targetDay);
+        if (notes.isEmpty()) {
+            photoListContainer.addView(UiStyle.createEmptyState(
+                    this,
+                    targetDay + " 暂无日常小计",
+                    "点击上方拍照识图、相册选图或纯文字快速记录"));
+            return;
+        }
+        for (int i = 0; i < notes.size(); i++) {
+            if (i > 0) photoListContainer.addView(UiStyle.createHairline(this, 8, 8));
+            final EventQueue.PhotoNoteRecord p = notes.get(i);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.VERTICAL);
+
+            LinearLayout top = new LinearLayout(this);
+            top.setOrientation(LinearLayout.HORIZONTAL);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            TextView badge = UiStyle.createPillBadge(
+                    this,
+                    EventQueue.PhotoNoteRecord.categoryLabel(p.category),
+                    UiStyle.PRIMARY_SOFT,
+                    UiStyle.PRIMARY_TEXT);
+            badge.setPadding(dp(8), dp(3), dp(8), dp(3));
+            top.addView(badge);
+
+            TextView meta = UiStyle.createSubtleText(
+                    this,
+                    "  " + DigestFormatter.formatClock(p.atMs)
+                            + (p.model.isEmpty() ? "" : (" · " + p.model)));
+            meta.setMaxLines(1);
+            meta.setEllipsize(TextUtils.TruncateAt.END);
+            top.addView(meta, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            row.addView(top);
+
+            String displayTitle = p.title.isEmpty() ? "信息记录" : p.title;
+            TextView titleTv = new TextView(this);
+            titleTv.setText(displayTitle);
+            titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+            titleTv.setTypeface(Typeface.DEFAULT_BOLD);
+            titleTv.setTextColor(UiStyle.TEXT_PRIMARY);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tlp.setMargins(0, dp(6), 0, 0);
+            row.addView(titleTv, tlp);
+
+            if (!p.summary.isEmpty() && !p.summary.equals(displayTitle)) {
+                TextView sumTv = new TextView(this);
+                sumTv.setText(p.summary);
+                sumTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+                sumTv.setTextColor(UiStyle.TEXT_PRIMARY);
+                sumTv.setLineSpacing(dp(2), 1f);
+                LinearLayout.LayoutParams sulp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                sulp.setMargins(0, dp(4), 0, 0);
+                row.addView(sumTv, sulp);
+            }
+
+            List<String> points = PhotoNoteProcessor.splitKeyPoints(p.details);
+            if (!points.isEmpty()) {
+                StringBuilder pts = new StringBuilder();
+                for (String pt : points) {
+                    if (pts.length() > 0) pts.append('\n');
+                    pts.append("• ").append(pt);
+                }
+                TextView ptsTv = UiStyle.createSubtleText(this, pts.toString());
+                ptsTv.setLineSpacing(dp(2), 1f);
+                LinearLayout.LayoutParams ptlp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ptlp.setMargins(0, dp(4), 0, 0);
+                row.addView(ptsTv, ptlp);
+            }
+
+            if (!p.note.isEmpty()) {
+                TextView noteTv = UiStyle.createSubtleText(this, "备注：" + p.note);
+                LinearLayout.LayoutParams nulp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                nulp.setMargins(0, dp(2), 0, 0);
+                row.addView(noteTv, nulp);
+            }
+
+            LinearLayout actRow = new LinearLayout(this);
+            actRow.setOrientation(LinearLayout.HORIZONTAL);
+            actRow.setGravity(Gravity.END);
+            LinearLayout.LayoutParams arlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            arlp.setMargins(0, dp(6), 0, 0);
+
+            Button editBtn = UiStyle.createChipButton(this, "编辑");
+            editBtn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    showPhotoNoteEditDialog(p, p.category, p.title, p.summary, p.details, p.note, null);
+                }
+            });
+            actRow.addView(editBtn);
+
+            Button toTodoBtn = UiStyle.createChipButton(this, "转待办");
+            toTodoBtn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    showTodoEditDialog(null, EventQueue.TodoItem.SCOPE_DAILY, p.title, p.summary);
+                }
+            });
+            LinearLayout.LayoutParams ttlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            ttlp.setMargins(dp(6), 0, 0, 0);
+            actRow.addView(toTodoBtn, ttlp);
+
+            Button delBtn = UiStyle.createChipButton(this, "删除");
+            delBtn.setTextColor(UiStyle.ERR_TEXT);
+            delBtn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    EventQueue.get(SetupActivity.this).deletePhotoNote(p.id);
+                    refreshStatus();
+                    if (today.equals(p.day)) {
+                        refreshTodayDigestAsync("已删除日常小计并同步今日日报");
+                    } else {
+                        Toast.makeText(SetupActivity.this, "已删除日常小计", Toast.LENGTH_SHORT).show();
+                    }
+                }
+            });
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            dlp.setMargins(dp(6), 0, 0, 0);
+            actRow.addView(delBtn, dlp);
+            row.addView(actRow, arlp);
+
+            photoListContainer.addView(row);
+        }
+    }
+
+    private void refreshMealList() {
+        AppConfig cfg = AppConfig.get(this);
+        if (cfg.hasVisionConfigured()) {
+            mealVisionBannerText.setText("当前视觉模型：" + cfg.getEffectiveVisionModel() + "（仅提炼文字写入日报）");
+            mealVisionBannerText.setBackground(UiStyle.rounded(this, UiStyle.PRIMARY_SOFT, UiStyle.PRIMARY_BORDER, 1, 10));
+            mealVisionBannerText.setTextColor(UiStyle.PRIMARY_TEXT);
+        } else {
+            mealVisionBannerText.setText("尚未配置多模态视觉大模型，点此去「设置 → 模型配置」配置后再拍照识图 ›");
+            mealVisionBannerText.setBackground(UiStyle.rounded(this, UiStyle.WARN_BG, UiStyle.WARN_BORDER, 1, 10));
+            mealVisionBannerText.setTextColor(UiStyle.WARN_TEXT);
+        }
+
+        mealListContainer.removeAllViews();
+        long now = System.currentTimeMillis();
+        final String targetDay = mealViewToday ? SyncScheduler.todayDay(now) : SyncScheduler.yesterdayDay(now);
+        final String today = SyncScheduler.todayDay(now);
+        List<EventQueue.MealRecord> meals = EventQueue.get(this).mealsForDay(targetDay);
+        if (meals.isEmpty()) {
+            mealListContainer.addView(UiStyle.createEmptyState(
+                    this,
+                    targetDay + " 暂无饮食记录",
+                    "选择餐次后拍照或相册选图，自动提炼记录饮食"));
+            return;
+        }
+        for (int i = 0; i < meals.size(); i++) {
+            if (i > 0) mealListContainer.addView(UiStyle.createHairline(this, 8, 8));
+            final EventQueue.MealRecord m = meals.get(i);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.VERTICAL);
+
+            LinearLayout top = new LinearLayout(this);
+            top.setOrientation(LinearLayout.HORIZONTAL);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            TextView badge = UiStyle.createPillBadge(
+                    this,
+                    EventQueue.MealRecord.mealTypeLabel(m.mealType),
+                    UiStyle.PRIMARY_SOFT,
+                    UiStyle.PRIMARY_TEXT);
+            badge.setPadding(dp(8), dp(3), dp(8), dp(3));
+            top.addView(badge);
+
+            TextView meta = UiStyle.createSubtleText(
+                    this,
+                    "  " + DigestFormatter.formatClock(m.atMs)
+                            + (m.model.isEmpty() ? "" : (" · " + m.model)));
+            meta.setMaxLines(1);
+            meta.setEllipsize(TextUtils.TruncateAt.END);
+            top.addView(meta, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            row.addView(top);
+
+            TextView sumTv = new TextView(this);
+            sumTv.setText(m.summary);
+            sumTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+            sumTv.setTextColor(UiStyle.TEXT_PRIMARY);
+            sumTv.setLineSpacing(dp(2), 1f);
+            LinearLayout.LayoutParams sulp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            sulp.setMargins(0, dp(6), 0, 0);
+            row.addView(sumTv, sulp);
+
+            if (!m.note.isEmpty()) {
+                TextView noteTv = UiStyle.createSubtleText(this, "备注：" + m.note);
+                LinearLayout.LayoutParams nulp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                nulp.setMargins(0, dp(2), 0, 0);
+                row.addView(noteTv, nulp);
+            }
+
+            LinearLayout actRow = new LinearLayout(this);
+            actRow.setOrientation(LinearLayout.HORIZONTAL);
+            actRow.setGravity(Gravity.END);
+            LinearLayout.LayoutParams arlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            arlp.setMargins(0, dp(6), 0, 0);
+
+            Button editBtn = UiStyle.createChipButton(this, "编辑");
+            editBtn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    showMealEditDialog(m, m.mealType, m.summary, m.note);
+                }
+            });
+            actRow.addView(editBtn);
+
+            Button delBtn = UiStyle.createChipButton(this, "删除");
+            delBtn.setTextColor(UiStyle.ERR_TEXT);
+            delBtn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    EventQueue.get(SetupActivity.this).deleteMeal(m.id);
+                    refreshStatus();
+                    if (today.equals(m.day)) {
+                        refreshTodayDigestAsync("已删除饮食记录并同步今日日报");
+                    } else {
+                        Toast.makeText(SetupActivity.this, "已删除饮食记录", Toast.LENGTH_SHORT).show();
+                    }
+                }
+            });
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            dlp.setMargins(dp(6), 0, 0, 0);
+            actRow.addView(delBtn, dlp);
+            row.addView(actRow, arlp);
+
+            mealListContainer.addView(row);
+        }
+    }
+
+    private void refreshHealthSubPage() {
+        if (healthListContainer == null) return;
+        AppConfig cfg = AppConfig.get(this);
+        EventQueue queue = EventQueue.get(this);
+        long now = System.currentTimeMillis();
+        final String today = SyncScheduler.todayDay(now);
+        final String targetDay = healthViewToday ? today : SyncScheduler.yesterdayDay(now);
+        EventQueue.DailyContext ctx = queue.getDailyContext(targetDay);
+
+        if (healthSleepValTv != null && healthSleepSubTv != null) {
+            if (ctx != null && ctx.hasSleep()) {
+                int h = ctx.sleepTotalMin / 60;
+                int m = ctx.sleepTotalMin % 60;
+                healthSleepValTv.setText(h + "h" + (m < 10 ? "0" : "") + m + "m");
+                String src = ctx.effectiveSleepSourceLabel();
+                String sub = ctx.sleepScore > 0 ? ("睡眠 · 评分 " + ctx.sleepScore) : "睡眠";
+                if (!src.isEmpty()) sub += " · " + src;
+                healthSleepSubTv.setText(sub);
+            } else {
+                healthSleepValTv.setText("--");
+                healthSleepSubTv.setText("睡眠 · 未记录");
+            }
+        }
+
+        if (healthStepsValTv != null && healthStepsSubTv != null) {
+            int effSteps = ctx != null ? ctx.effectiveSteps() : -1;
+            if (effSteps >= 0) {
+                healthStepsValTv.setText(String.format(Locale.US, "%,d", effSteps));
+                String src = ctx.effectiveStepSourceLabel();
+                healthStepsSubTv.setText(src.isEmpty() ? "步数" : ("步数 · " + src));
+            } else {
+                healthStepsValTv.setText("--");
+                healthStepsSubTv.setText("步数 · 未记录");
+            }
+        }
+
+        List<EventQueue.HealthRecord> records = queue.healthRecordsForDay(targetDay);
+        if (healthVitalValTv != null && healthVitalSubTv != null) {
+            if (ctx != null && ctx.heartRateBpm > 0) {
+                healthVitalValTv.setText(ctx.heartRateBpm + " bpm");
+                StringBuilder vs = new StringBuilder("心率");
+                if (ctx.spo2Percent > 0) vs.append(" · 血氧 ").append(ctx.spo2Percent).append('%');
+                else if (ctx.caloriesKcal > 0) vs.append(" · ").append(ctx.caloriesKcal).append(" 千卡");
+                healthVitalSubTv.setText(vs.toString());
+            } else if (ctx != null && ctx.spo2Percent > 0) {
+                healthVitalValTv.setText(ctx.spo2Percent + "%");
+                healthVitalSubTv.setText("血氧");
+            } else if (ctx != null && ctx.caloriesKcal > 0) {
+                healthVitalValTv.setText(ctx.caloriesKcal + " 千卡");
+                healthVitalSubTv.setText("活动消耗");
+            } else {
+                healthVitalValTv.setText(records.isEmpty() ? "--" : (records.size() + " 条"));
+                healthVitalSubTv.setText(records.isEmpty() ? "体征 · 未记录" : "健康记录");
+            }
+        }
+
+        if (healthSleepStageText != null) {
+            if (ctx != null && ctx.hasSleep() && (ctx.sleepDeepMin > 0 || ctx.sleepLightMin > 0
+                    || ctx.sleepRemMin > 0 || ctx.sleepAwakeMin > 0)) {
+                StringBuilder stage = new StringBuilder("睡眠分期：");
+                if (ctx.sleepDeepMin > 0) {
+                    stage.append("深睡 ").append(HealthImageProcessor.formatSleepDuration(ctx.sleepDeepMin));
+                }
+                if (ctx.sleepLightMin > 0) {
+                    if (stage.length() > 5) stage.append("｜");
+                    stage.append("浅睡 ").append(HealthImageProcessor.formatSleepDuration(ctx.sleepLightMin));
+                }
+                if (ctx.sleepRemMin > 0) {
+                    if (stage.length() > 5) stage.append("｜");
+                    stage.append("REM ").append(HealthImageProcessor.formatSleepDuration(ctx.sleepRemMin));
+                }
+                if (ctx.sleepAwakeMin > 0) {
+                    if (stage.length() > 5) stage.append("｜");
+                    stage.append("清醒 ").append(HealthImageProcessor.formatSleepDuration(ctx.sleepAwakeMin));
+                }
+                healthSleepStageText.setText(stage.toString());
+                healthSleepStageText.setVisibility(View.VISIBLE);
+            } else {
+                healthSleepStageText.setVisibility(View.GONE);
+            }
+        }
+
+        if (healthNotifSwitch != null && healthNotifSwitch.isChecked() != cfg.isHealthNotifEnabled()) {
+            healthNotifSwitch.setChecked(cfg.isHealthNotifEnabled());
+        }
+
+        healthListContainer.removeAllViews();
+        if (records.isEmpty()) {
+            healthListContainer.addView(UiStyle.createEmptyState(
+                    this,
+                    targetDay + " 暂无健康通知或身体记录",
+                    "荣耀运动健康推送步数/睡眠/运动通知时会自动记录，或点上方「读取通知栏」「手动记录」补充"));
+            return;
+        }
+        for (int i = 0; i < records.size(); i++) {
+            if (i > 0) healthListContainer.addView(UiStyle.createHairline(this, 8, 8));
+            final EventQueue.HealthRecord rec = records.get(i);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.VERTICAL);
+
+            LinearLayout top = new LinearLayout(this);
+            top.setOrientation(LinearLayout.HORIZONTAL);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+
+            int badgeBg = UiStyle.PRIMARY_SOFT;
+            int badgeFg = UiStyle.PRIMARY_TEXT;
+            if (HealthNotificationParser.CAT_SLEEP.equals(rec.category)
+                    || HealthNotificationParser.CAT_NAP.equals(rec.category)) {
+                badgeBg = UiStyle.ACCENT_HEALTH_BG;
+                badgeFg = UiStyle.ACCENT_HEALTH;
+            } else if (HealthNotificationParser.CAT_WORKOUT.equals(rec.category)) {
+                badgeBg = UiStyle.ACCENT_MEAL_BG;
+                badgeFg = UiStyle.ACCENT_MEAL;
+            } else if (HealthNotificationParser.CAT_HEART.equals(rec.category)) {
+                badgeBg = UiStyle.ACCENT_VITAL_BG;
+                badgeFg = UiStyle.ACCENT_VITAL;
+            }
+            TextView catBadge = UiStyle.createPillBadge(
+                    this, HealthNotificationParser.categoryLabel(rec.category), badgeBg, badgeFg);
+            catBadge.setPadding(dp(8), dp(3), dp(8), dp(3));
+            top.addView(catBadge);
+
+            TextView meta = UiStyle.createSubtleText(
+                    this,
+                    "  " + DigestFormatter.formatClock(rec.atMs)
+                            + " · " + EventQueue.HealthRecord.sourceLabel(rec.source));
+            meta.setMaxLines(1);
+            meta.setEllipsize(TextUtils.TruncateAt.END);
+            top.addView(meta, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            row.addView(top);
+
+            String displaySummary = rec.summary.isEmpty() ? rec.title : rec.summary;
+            if (!rec.title.isEmpty() && !displaySummary.contains(rec.title)) {
+                TextView tTv = new TextView(this);
+                tTv.setText(rec.title);
+                tTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+                tTv.setTypeface(Typeface.DEFAULT_BOLD);
+                tTv.setTextColor(UiStyle.TEXT_PRIMARY);
+                LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                tlp.setMargins(0, dp(6), 0, 0);
+                row.addView(tTv, tlp);
+            }
+
+            if (!displaySummary.isEmpty()) {
+                TextView sTv = new TextView(this);
+                sTv.setText(displaySummary);
+                sTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+                sTv.setTextColor(UiStyle.TEXT_PRIMARY);
+                sTv.setLineSpacing(dp(2), 1f);
+                LinearLayout.LayoutParams sulp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                sulp.setMargins(0, dp(4), 0, 0);
+                row.addView(sTv, sulp);
+            }
+
+            if (!rec.rawText.isEmpty() && !rec.rawText.equals(displaySummary)) {
+                TextView rawTv = UiStyle.createSubtleText(this, "原通知：" + rec.rawText);
+                rawTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+                rawTv.setTextColor(UiStyle.TEXT_MUTED);
+                rawTv.setMaxLines(2);
+                rawTv.setEllipsize(TextUtils.TruncateAt.END);
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                rlp.setMargins(0, dp(3), 0, 0);
+                row.addView(rawTv, rlp);
+            }
+
+            LinearLayout actRow = new LinearLayout(this);
+            actRow.setOrientation(LinearLayout.HORIZONTAL);
+            actRow.setGravity(Gravity.END);
+            LinearLayout.LayoutParams arlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            arlp.setMargins(0, dp(6), 0, 0);
+
+            Button editBtn = UiStyle.createChipButton(this, "编辑");
+            editBtn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    showHealthRecordNoteDialog(rec, rec.day);
+                }
+            });
+            actRow.addView(editBtn);
+
+            Button delBtn = UiStyle.createChipButton(this, "删除");
+            delBtn.setTextColor(UiStyle.ERR_TEXT);
+            delBtn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    EventQueue.get(SetupActivity.this).deleteHealthRecord(rec.id);
+                    refreshStatus();
+                    if (today.equals(rec.day)) {
+                        refreshTodayDigestAsync("已删除身体记录并同步今日日报");
+                    } else {
+                        Toast.makeText(SetupActivity.this, "已删除身体记录", Toast.LENGTH_SHORT).show();
+                    }
+                }
+            });
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            dlp.setMargins(dp(6), 0, 0, 0);
+            actRow.addView(delBtn, dlp);
+            row.addView(actRow, arlp);
+
+            healthListContainer.addView(row);
+        }
+    }
+
+    private void refreshTodoList() {
+        AppConfig cfg = AppConfig.get(this);
+        EventQueue queue = EventQueue.get(this);
+        long now = System.currentTimeMillis();
+        String today = SyncScheduler.todayDay(now);
+        String weekKey = SyncScheduler.weekStartDay(today);
+
+        int dAll = queue.countTodosForDay(today, null);
+        int dDone = queue.countTodosForDay(today, EventQueue.TodoItem.STATUS_DONE);
+        int wOpen = queue.openTodosForScopeAndTarget(EventQueue.TodoItem.SCOPE_WEEKLY, weekKey).size();
+        String lastGen = cfg.getLastTodoGenSummary();
+        String meta = "今日待办：" + dDone + "/" + dAll + " 已完成 · 本周待办：" + wOpen + " 条进行中";
+        if (!lastGen.isEmpty()) {
+            meta += "\n最近梳理：" + lastGen;
+        }
+        todoGenMetaText.setText(meta);
+        updateTodoLookbackChips();
+
+        todoListContainer.removeAllViews();
+        final List<EventQueue.TodoItem> list;
+        if ("history".equals(selectedTodoFilter)) {
+            todoScopeHeaderText.setText("最近 30 天已完成或已删减的事项（不会重复生成为新待办）");
+            long cutoff = now - 30L * 24L * 3600L * 1000L;
+            list = new ArrayList<EventQueue.TodoItem>();
+            list.addAll(queue.recentTodosByStatus(EventQueue.TodoItem.STATUS_DONE, cutoff));
+            list.addAll(queue.recentTodosByStatus(EventQueue.TodoItem.STATUS_DISMISSED, cutoff));
+        } else if ("weekly".equals(selectedTodoFilter)) {
+            todoScopeHeaderText.setText("本周范围：" + SyncScheduler.weekRangeLabel(weekKey));
+            list = queue.todosForScopeAndTarget(EventQueue.TodoItem.SCOPE_WEEKLY, weekKey);
+        } else {
+            todoScopeHeaderText.setText("今日日期：" + DigestFormatter.dayWithWeekday(today) + "（自动写入今日日报）");
+            list = queue.todosForScopeAndTarget(EventQueue.TodoItem.SCOPE_DAILY, today);
+        }
+
+        if (list.isEmpty()) {
+            String emptyTitle = "history".equals(selectedTodoFilter)
+                    ? "暂无已完成或已删减事项"
+                    : "暂无待办事项";
+            String emptyHint = "history".equals(selectedTodoFilter)
+                    ? "近 30 天内已完成或删减的待办会保留在这里，避免重复生成"
+                    : "点上方「根据日报生成」提炼待办，或手动新增一条";
+            todoListContainer.addView(UiStyle.createEmptyState(this, emptyTitle, emptyHint));
+            return;
+        }
+
+        for (int i = 0; i < list.size(); i++) {
+            if (i > 0) todoListContainer.addView(UiStyle.createHairline(this, 6, 6));
+            final EventQueue.TodoItem item = list.get(i);
+            final boolean isHistory = "history".equals(selectedTodoFilter);
+            final boolean isDone = EventQueue.TodoItem.STATUS_DONE.equals(item.status);
+            final boolean isDismissed = EventQueue.TodoItem.STATUS_DISMISSED.equals(item.status);
+
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.VERTICAL);
+
+            LinearLayout top = new LinearLayout(this);
+            top.setOrientation(LinearLayout.HORIZONTAL);
+            top.setGravity(Gravity.TOP);
+
+            if (!isHistory) {
+                CheckBox cb = new CheckBox(this);
+                cb.setOnCheckedChangeListener(null);
+                cb.setChecked(isDone);
+                cb.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+                    @Override
+                    public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                        EventQueue.get(SetupActivity.this).setTodoStatus(
+                                item.id,
+                                isChecked ? EventQueue.TodoItem.STATUS_DONE : EventQueue.TodoItem.STATUS_OPEN);
+                        refreshStatus();
+                        refreshTodayDigestAsync(isChecked ? "已勾选完成并更新日报" : "已恢复待办并更新日报");
+                    }
+                });
+                top.addView(cb);
+            } else {
+                TextView statusTag = UiStyle.createPillBadge(
+                        this,
+                        isDone ? "已完成" : "已删减",
+                        isDone ? UiStyle.OK_BG : UiStyle.BG_SUBTLE,
+                        isDone ? UiStyle.OK_TEXT : UiStyle.TEXT_SECONDARY);
+                statusTag.setPadding(dp(7), dp(3), dp(7), dp(3));
+                LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                slp.setMargins(0, dp(2), dp(8), 0);
+                top.addView(statusTag, slp);
+            }
+
+            LinearLayout col = new LinearLayout(this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            TextView titleTv = new TextView(this);
+            titleTv.setText(item.title);
+            titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+            titleTv.setTypeface(Typeface.DEFAULT_BOLD);
+            titleTv.setTextColor((isDone || isDismissed) ? UiStyle.TEXT_MUTED : UiStyle.TEXT_PRIMARY);
+            if (isDone || isDismissed) {
+                titleTv.setPaintFlags(titleTv.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
+            }
+            col.addView(titleTv);
+
+            if (!item.note.isEmpty()) {
+                TextView noteTv = UiStyle.createSubtleText(this, item.note);
+                LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                nlp.setMargins(0, dp(2), 0, 0);
+                col.addView(noteTv, nlp);
+            }
+
+            String originText = EventQueue.TodoItem.ORIGIN_MANUAL.equals(item.origin) ? "手动" : "日报提炼";
+            String scopeText = EventQueue.TodoItem.SCOPE_WEEKLY.equals(item.scope) ? "当周" : "当日";
+            String srcMeta = originText + " · " + scopeText + " (" + item.targetKey + ")"
+                    + (item.sourceDays.isEmpty() ? "" : (" · 参考 " + item.sourceDays));
+            TextView srcTv = UiStyle.createSubtleText(this, srcMeta);
+            srcTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            srcTv.setTextColor(UiStyle.TEXT_MUTED);
+            LinearLayout.LayoutParams srlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            srlp.setMargins(0, dp(2), 0, 0);
+            col.addView(srcTv, srlp);
+
+            top.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            row.addView(top);
+
+            LinearLayout actRow = new LinearLayout(this);
+            actRow.setOrientation(LinearLayout.HORIZONTAL);
+            actRow.setGravity(Gravity.END);
+            LinearLayout.LayoutParams arlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            arlp.setMargins(0, dp(4), 0, 0);
+
+            if (!isHistory) {
+                Button editBtn = UiStyle.createChipButton(this, "编辑");
+                editBtn.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        showTodoEditDialog(item, item.scope);
+                    }
+                });
+                actRow.addView(editBtn);
+
+                Button delBtn = UiStyle.createChipButton(this, "删除");
+                delBtn.setTextColor(UiStyle.ERR_TEXT);
+                delBtn.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        EventQueue.get(SetupActivity.this).setTodoStatus(
+                                item.id, EventQueue.TodoItem.STATUS_DISMISSED);
+                        refreshStatus();
+                        refreshTodayDigestAsync("已删减待办并同步今日日报");
+                    }
+                });
+                LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                dlp.setMargins(dp(6), 0, 0, 0);
+                actRow.addView(delBtn, dlp);
+            } else {
+                Button restoreBtn = UiStyle.createChipButton(this, "恢复待办");
+                restoreBtn.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        EventQueue.get(SetupActivity.this).setTodoStatus(
+                                item.id, EventQueue.TodoItem.STATUS_OPEN);
+                        refreshStatus();
+                        refreshTodayDigestAsync("已恢复待办并同步今日日报");
+                    }
+                });
+                actRow.addView(restoreBtn);
+
+                Button purgeBtn = UiStyle.createChipButton(this, "彻底清除");
+                purgeBtn.setTextColor(UiStyle.ERR_TEXT);
+                purgeBtn.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        EventQueue.get(SetupActivity.this).deleteTodoPermanent(item.id);
+                        refreshStatus();
+                        refreshTodayDigestAsync("已彻底清除历史待办");
+                    }
+                });
+                LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                dlp.setMargins(dp(6), 0, 0, 0);
+                actRow.addView(purgeBtn, dlp);
+            }
+            row.addView(actRow, arlp);
+            todoListContainer.addView(row);
+        }
+    }
+
+    private void refreshStatus() {
+        AppConfig cfg = AppConfig.get(this);
+        EventQueue queue = EventQueue.get(this);
+        long now = System.currentTimeMillis();
+        String today = SyncScheduler.todayDay(now);
+        String yesterday = SyncScheduler.yesterdayDay(now);
+        boolean perm = WeixinListener.enabled(this);
+        boolean connected = perm && WeixinListener.isConnected();
+        long lastNotifTs = Math.max(WeixinListener.getLastNotificationAtMs(), queue.latestSeenPackageTs());
+        String lastSeenNote = lastNotifTs > 0L
+                ? ("\n最近捕捉系统通知：" + new SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(new Date(lastNotifTs)))
+                : "\n最近尚未捕捉到系统通知";
+
+        // Header badge & banners
+        if (connected) {
+            headerPermBadge.setText("● 监听运行中");
+            headerPermBadge.setBackground(UiStyle.rounded(this, UiStyle.OK_BG, 0, 0, 20));
+            headerPermBadge.setTextColor(UiStyle.OK_TEXT);
+            permBanner.setVisibility(View.GONE);
+            if (reconnectBanner != null) reconnectBanner.setVisibility(View.GONE);
+            settingsPermState.setText("通知使用权：已授权 · 监听已连接" + lastSeenNote);
+            settingsPermState.setTextColor(UiStyle.OK_TEXT);
+        } else if (perm) {
+            headerPermBadge.setText("● 监听未连接");
+            headerPermBadge.setBackground(UiStyle.rounded(this, UiStyle.ERR_BG, 0, 0, 20));
+            headerPermBadge.setTextColor(UiStyle.ERR_TEXT);
+            permBanner.setVisibility(View.GONE);
+            if (reconnectBanner != null) reconnectBanner.setVisibility(View.VISIBLE);
+            settingsPermState.setText("通知使用权：已授权，但监听服务未连接" + lastSeenNote);
+            settingsPermState.setTextColor(UiStyle.ERR_TEXT);
+        } else {
+            headerPermBadge.setText("● 未授权通知");
+            headerPermBadge.setBackground(UiStyle.rounded(this, UiStyle.WARN_BG, 0, 0, 20));
+            headerPermBadge.setTextColor(UiStyle.WARN_TEXT);
+            permBanner.setVisibility(View.VISIBLE);
+            if (reconnectBanner != null) reconnectBanner.setVisibility(View.GONE);
+            settingsPermState.setText("通知使用权：未开启");
+            settingsPermState.setTextColor(UiStyle.WARN_TEXT);
+        }
+        v1MigrationBanner.setVisibility(cfg.isV1MigratedNotice() ? View.VISIBLE : View.GONE);
+
+        String err = cfg.getLastError();
+        if (err.isEmpty()) {
+            errorBanner.setVisibility(View.GONE);
+        } else {
+            errorBanner.setVisibility(View.VISIBLE);
+            errorBannerText.setText("最近失败：" + err);
+        }
+
+        // Metrics & source switches
+        overviewSubtitle.setText(DigestFormatter.dayWithWeekday(today));
+        List<String> enabledSrcs = cfg.getEnabledSources();
+        int todayTotalEvents = 0;
+        for (String src : SourceCatalog.ALL_SOURCES) {
+            int cToday = queue.countBySourceForDay(today, src);
+            int cYest = queue.countBySourceForDay(yesterday, src);
+            if (enabledSrcs.contains(src)) {
+                todayTotalEvents += cToday;
+            }
+            TextView sc = sourceCounts.get(src);
+            if (sc != null) sc.setText("今日 " + cToday + " 条 · 昨日 " + cYest + " 条");
+        }
+        if (healthSourceCountTv != null) {
+            int hToday = queue.countHealthNotifRecordsForDay(today);
+            int hYest = queue.countHealthNotifRecordsForDay(yesterday);
+            healthSourceCountTv.setText("今日 " + hToday + " 条 · 昨日 " + hYest + " 条");
+        }
+        if (healthSourceSwitch != null && healthSourceSwitch.isChecked() != cfg.isHealthNotifEnabled()) {
+            healthSourceSwitch.setChecked(cfg.isHealthNotifEnabled());
+        }
+
+        int todayPhotos = queue.countPhotoNotesForDay(today);
+        int todayMeals = queue.countMealsForDay(today);
+        int todayTodoAll = queue.countTodosForDay(today, null);
+        int todayTodoDone = queue.countTodosForDay(today, EventQueue.TodoItem.STATUS_DONE);
+
+        todayMsgMetricVal.setText(String.valueOf(todayTotalEvents));
+        todayPhotoMetricVal.setText(String.valueOf(todayPhotos));
+        todayMealMetricVal.setText(String.valueOf(todayMeals));
+        todayTodoMetricVal.setText(todayTodoDone + "/" + todayTodoAll);
+
+        String shortEngine = (cfg.isLlmEnabled() && cfg.hasLlmCredentials()) ? "AI 总结" : "本地规则";
+        String syncMode = cfg.getSyncMode();
+        String shortSched;
+        if (SyncScheduler.MODE_OFF.equals(syncMode)) {
+            shortSched = "仅手动";
+        } else if (SyncScheduler.MODE_INTERVAL.equals(syncMode)) {
+            shortSched = "每 " + cfg.getIntervalMinutes() + " 分";
+        } else {
+            shortSched = "每日 " + SyncScheduler.formatClock(cfg.getDailyHour(), cfg.getDailyMinute());
+        }
+        EventQueue.DailyContext todayCtx = queue.getDailyContext(today);
+        if (weatherCachePreviewText != null) {
+            if (todayCtx != null && todayCtx.hasWeather()) {
+                weatherCachePreviewText.setText("今日实况：" + todayCtx.weatherSummary);
+                weatherCachePreviewText.setTextColor(UiStyle.OK_TEXT);
+            } else {
+                weatherCachePreviewText.setText("今日暂未获取天气（可授权粗定位或搜索城市）");
+                weatherCachePreviewText.setTextColor(UiStyle.TEXT_SECONDARY);
+            }
+        }
+        if (stepsPermAndValPreviewText != null) {
+            String permStr = StepTracker.hasPermission(this) ? "已授权" : "未授权";
+            String hwStr = StepTracker.hasHardwareSensor(this) ? "传感器可用" : "无计步传感器";
+            String valStr = (todayCtx != null && todayCtx.effectiveSteps() >= 0)
+                    ? (String.format(Locale.US, "%,d", todayCtx.effectiveSteps()) + " 步（" + todayCtx.effectiveStepSourceLabel() + "）")
+                    : "暂无步数";
+            stepsPermAndValPreviewText.setText("计步权限：" + permStr + "（" + hwStr + "） · 今日：" + valStr);
+        }
+
+        long lastSync = cfg.getLastSyncMs();
+        String sumNotice = cfg.getLastSummaryNotice();
+        String noticeSuffix = sumNotice.isEmpty() ? "" : (" · " + sumNotice);
+        if (!cfg.hasWebdav()) {
+            overviewMetaText.setText("尚未配置坚果云同步 · 点此前往设置 ›");
+        } else if (lastSync > 0L) {
+            String lastTime = new SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(new Date(lastSync));
+            overviewMetaText.setText("上次同步 " + lastTime + " · " + shortEngine + " · " + shortSched + noticeSuffix);
+        } else {
+            overviewMetaText.setText("今日尚未上传 · " + shortEngine + " · " + shortSched + noticeSuffix);
+        }
+
+        updateWebdavPathPreview();
+
+        long lastUpd = cfg.getLastUpdateCheckMs();
+        String lastUpdStr = lastUpd > 0L
+                ? new SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(new Date(lastUpd))
+                : "尚未检查";
+        updateCurrentVerText.setText("当前版本：v" + AppUpdater.currentVersionName(this)
+                + " (Build " + AppUpdater.currentVersionCode(this) + ") · 上次检查：" + lastUpdStr);
+
+        settingsTotalCacheText.setText("本地缓存：消息 " + queue.totalCount()
+                + " 条 · 小计 " + queue.totalPhotoNoteCount()
+                + " 条 · 饮食 " + queue.totalMealCount()
+                + " 条 · 身体 " + queue.totalHealthRecordCount()
+                + " 条 · 待办 " + queue.totalTodoCount() + " 条");
+
+        // Home feed (latest 5 captured items today)
+        feedContainer.removeAllViews();
+        List<DigestFormatter.Item> recent = queue.recentEventsForDay(today, SourceCatalog.ALL_SOURCES, 5);
+        if (recent.isEmpty()) {
+            feedContainer.addView(UiStyle.createEmptyState(
+                    this,
+                    "今日暂未捕捉到消息",
+                    "开启“通知使用权”并保持后台运行，收到微信 / QQ / 云上协同通知后将实时展示"));
+        } else {
+            for (int i = 0; i < recent.size(); i++) {
+                if (i > 0) feedContainer.addView(UiStyle.createHairline(this, 6, 6));
+                DigestFormatter.Item it = recent.get(i);
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.VERTICAL);
+
+                LinearLayout top = new LinearLayout(this);
+                top.setOrientation(LinearLayout.HORIZONTAL);
+                top.setGravity(Gravity.CENTER_VERTICAL);
+
+                TextView tag = UiStyle.createPillBadge(
+                        this, SourceCatalog.labelOf(it.source),
+                        UiStyle.BG_SUBTLE, SourceCatalog.colorOf(it.source));
+                tag.setPadding(dp(7), dp(2), dp(7), dp(2));
+                top.addView(tag);
+
+                boolean grp = !"out".equals(it.direction)
+                        && !it.sender.isEmpty() && !it.sender.equals(it.title);
+                String headerWho = (grp ? (it.title + " · ") : "")
+                        + DigestFormatter.formatAttribution(it, grp);
+                TextView whoTv = new TextView(this);
+                whoTv.setText(headerWho);
+                whoTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+                whoTv.setTypeface(Typeface.DEFAULT_BOLD);
+                whoTv.setTextColor(UiStyle.TEXT_PRIMARY);
+                whoTv.setMaxLines(1);
+                whoTv.setEllipsize(TextUtils.TruncateAt.END);
+                LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                wlp.setMargins(dp(8), 0, dp(8), 0);
+                top.addView(whoTv, wlp);
+
+                TextView timeTv = UiStyle.createSubtleText(this, DigestFormatter.formatClock(it.ts));
+                top.addView(timeTv);
+                row.addView(top);
+
+                TextView bodyTv = UiStyle.createSubtleText(this, DigestFormatter.plain(it.body));
+                bodyTv.setMaxLines(2);
+                bodyTv.setEllipsize(TextUtils.TruncateAt.END);
+                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                blp.setMargins(0, dp(4), 0, 0);
+                row.addView(bodyTv, blp);
+
+                feedContainer.addView(row);
+            }
+        }
+
+        refreshPhotoNoteList();
+        refreshMealList();
+        refreshHealthSubPage();
+        refreshTodoList();
+    }
+
+    private void showArkMindPairingDialog() {
+        final EditText input = new EditText(this);
+        input.setHint("粘贴 arkmind://sync?v=1&... 配对串");
+        input.setMinLines(3);
+        input.setMaxLines(6);
+        int pad = dp(14);
+        input.setPadding(pad, pad, pad, pad);
+        new AlertDialog.Builder(this)
+                .setTitle("绑定 ArkMind 桌面端同账号")
+                .setMessage("在电脑端 ArkMind「设置 → ArkMind 云同步」点击「生成手机配对串」，粘贴到此处即可自动同步同一坚果云/WebDAV 账号与目录。")
+                .setView(input)
+                .setPositiveButton("一键绑定", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        try {
+                            ArkMindSyncBridge.PairingConfig cfg =
+                                    ArkMindSyncBridge.applyPairingUri(SetupActivity.this, input.getText().toString());
+                            if (webdavUrlInput != null) {
+                                webdavUrlInput.setText(cfg.fullDailyDirUrl());
+                            }
+                            Toast.makeText(SetupActivity.this, "已绑定 ArkMind 同账号：" + cfg.username, Toast.LENGTH_LONG).show();
+                            UploadJob.reschedule(SetupActivity.this);
+                        } catch (Exception ex) {
+                            Toast.makeText(SetupActivity.this, "配对失败：" + ex.getMessage(), Toast.LENGTH_LONG).show();
+                        }
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void showArkMindKnowledgeFeedDialog() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(14);
+        root.setPadding(pad, dp(8), pad, pad);
+
+        final EditText searchInput = new EditText(this);
+        searchInput.setHint("离线检索桌面端 Wiki 词条（输入关键词）");
+        root.addView(searchInput);
+
+        final TextView resultView = new TextView(this);
+        resultView.setTextSize(13f);
+        resultView.setPadding(0, dp(10), 0, 0);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(resultView);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(300));
+        root.addView(scroll, slp);
+
+        final Runnable renderFeed = new Runnable() {
+            @Override
+            public void run() {
+                String q = searchInput.getText().toString().trim();
+                java.util.List<ArkMindSyncBridge.WikiFeedHit> hits =
+                        ArkMindSyncBridge.searchCachedWikiFeed(SetupActivity.this, q);
+                StringBuilder sb = new StringBuilder();
+                if (!q.isEmpty()) {
+                    sb.append("【离线检索命中 ").append(hits.size()).append(" 条】\n\n");
+                    for (ArkMindSyncBridge.WikiFeedHit h : hits) {
+                        sb.append("• ").append(h.title).append(" (").append(h.relPath).append(")\n");
+                        if (!h.excerpt.isEmpty()) {
+                            sb.append("  ").append(h.excerpt).append("\n");
+                        }
+                        sb.append("\n");
+                    }
+                    if (hits.isEmpty()) {
+                        sb.append("未命中缓存词条，可点击「刷新云端简报」拉取最新桌面知识库索引。");
+                    }
+                } else {
+                    String digest = ArkMindSyncBridge.loadCachedDigest(SetupActivity.this);
+                    if (!digest.isEmpty()) {
+                        sb.append("【桌面端动态治理简报】\n").append(digest);
+                    } else if (!hits.isEmpty()) {
+                        sb.append("【最近同步的桌面 Wiki 词条（共 ").append(hits.size()).append(" 条）】\n\n");
+                        for (ArkMindSyncBridge.WikiFeedHit h : hits) {
+                            sb.append("• ").append(h.title).append("\n  ").append(h.excerpt).append("\n\n");
+                        }
+                    } else {
+                        sb.append("本地暂无桌面端知识简报，请点击下方「刷新云端简报」从坚果云/WebDAV 拉取。");
+                    }
+                }
+                resultView.setText(sb.toString());
+            }
+        };
+        renderFeed.run();
+
+        searchInput.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(android.text.Editable s) { renderFeed.run(); }
+        });
+
+        new AlertDialog.Builder(this)
+                .setTitle("ArkMind 桌面知识简报与检索")
+                .setView(root)
+                .setPositiveButton("刷新云端简报", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        Toast.makeText(SetupActivity.this, "正在从云端拉取桌面知识简报...", Toast.LENGTH_SHORT).show();
+                        new Thread(new Runnable() {
+                            @Override
+                            public void run() {
+                                final ArkMindSyncBridge.FeedSyncResult res =
+                                        ArkMindSyncBridge.fetchDesktopKnowledgeFeed(SetupActivity.this);
+                                runOnUiThread(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        Toast.makeText(SetupActivity.this, res.message, Toast.LENGTH_LONG).show();
+                                        if (res.ok) {
+                                            showArkMindKnowledgeFeedDialog();
+                                        }
+                                    }
+                                });
+                            }
+                        }).start();
+                    }
+                })
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+}

@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ArkMindSyncState",
+  "type": "object",
+  "required": ["version", "files"],
+  "properties": {
+    "version": { "type": "integer", "const": 1 },
+    "lastSyncAt": { "type": ["string", "null"] },
+    "lastError": { "type": ["string", "null"] },
+    "files": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["remotePath", "localRelPath", "lastSyncedHash", "syncedAt"],
+        "properties": {
+          "remotePath": { "type": "string" },
+          "localRelPath": { "type": "string" },
+          "lastSyncedHash": { "type": "string" },
+          "remoteEtag": { "type": ["string", "null"] },
+          "syncedAt": { "type": "string" }
+        }
+      }
+    }
+  }
+}

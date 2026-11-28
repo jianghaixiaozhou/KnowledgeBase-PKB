@@ -136,6 +136,38 @@ pub fn parse_propfind_xml(xml: &str) -> Vec<WebDavEntry> {
     entries
 }
 
+pub async fn check_auth(
+    client: &Client,
+    base_url: &str,
+    username: &str,
+    password: &str,
+) -> Result<(), String> {
+    let method = Method::from_bytes(b"PROPFIND").map_err(|e| e.to_string())?;
+    let resp = client
+        .request(method, base_url)
+        .basic_auth(username, Some(password))
+        .header("Depth", "0")
+        .header("Content-Type", "application/xml; charset=utf-8")
+        .body(PROPFIND_BODY)
+        .send()
+        .await
+        .map_err(|e| format!("无法连接 WebDAV 服务器：{e}"))?;
+    let status = resp.status();
+    if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
+        return Err(format!(
+            "WebDAV 认证失败（{status}），请检查坚果云邮箱与第三方应用密码是否正确"
+        ));
+    }
+    if !(status.is_success() || status.as_u16() == 207) {
+        let body = resp.text().await.unwrap_or_default();
+        return Err(format!(
+            "WebDAV 根目录校验失败（{status}）：{}",
+            body.chars().take(200).collect::<String>()
+        ));
+    }
+    Ok(())
+}
+
 pub async fn propfind_list(
     client: &Client,
     dir_url: &str,
@@ -164,6 +196,9 @@ pub async fn propfind_list(
     }
     if !(status.is_success() || status.as_u16() == 207) {
         let body = resp.text().await.unwrap_or_default();
+        if status == StatusCode::CONFLICT && body.contains("AncestorsNotFound") {
+            return Ok(Vec::new());
+        }
         return Err(format!(
             "WebDAV PROPFIND failed ({status}): {}",
             body.chars().take(200).collect::<String>()
@@ -202,7 +237,11 @@ pub async fn ensure_dir_recursive(
         let code = resp.status().as_u16();
         // 201 Created, 405 Method Not Allowed (already exists), 301/302/200/204
         if !matches!(code, 200 | 201 | 204 | 301 | 302 | 405) {
-            return Err(format!("WebDAV MKCOL {dir_url} returned HTTP {code}"));
+            let body = resp.text().await.unwrap_or_default();
+            return Err(format!(
+                "创建云端目录失败（MKCOL {dir_url} 返回 HTTP {code}）：{}",
+                body.chars().take(180).collect::<String>()
+            ));
         }
     }
     Ok(())

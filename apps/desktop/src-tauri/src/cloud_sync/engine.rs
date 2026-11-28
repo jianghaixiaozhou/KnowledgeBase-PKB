@@ -179,11 +179,37 @@ pub async fn test_connection(cfg: &CloudSyncConfig) -> CloudSyncTestResult {
             }
         }
     };
+    if let Err(err) = webdav::check_auth(&client, &norm.webdav_url, &norm.username, &norm.password).await {
+        return CloudSyncTestResult {
+            ok: false,
+            message: err,
+            daily_files_found: 0,
+        };
+    }
+    if let Err(err) = webdav::ensure_dir_recursive(
+        &client,
+        &norm.webdav_url,
+        &norm.remote_daily_dir,
+        &norm.username,
+        &norm.password,
+    )
+    .await
+    {
+        return CloudSyncTestResult {
+            ok: false,
+            message: err,
+            daily_files_found: 0,
+        };
+    }
     let daily_url = webdav::join_webdav_url(&norm.webdav_url, &norm.remote_daily_dir, true);
     match webdav::list_markdown_recursive(&client, &daily_url, &norm.username, &norm.password, 3).await {
         Ok(files) => CloudSyncTestResult {
             ok: true,
-            message: format!("连接成功，云端日报目录共发现 {} 篇 Markdown 日报", files.len()),
+            message: format!(
+                "连接成功（云端目录 {} 已就绪），共发现 {} 篇 Markdown 日报",
+                norm.remote_daily_dir,
+                files.len()
+            ),
             daily_files_found: files.len(),
         },
         Err(err) => CloudSyncTestResult {
@@ -351,15 +377,25 @@ async fn run_sync_inner(project_path: &Path) -> Result<CloudSyncRunReport, Strin
     let client = webdav::build_client()?;
     let now = Utc::now().to_rfc3339();
 
-    // Ensure remote daily directory exists (so fresh accounts initialize cleanly)
-    let _ = webdav::ensure_dir_recursive(
+    // Verify credentials and auto-create remote daily directory (fixes Jianguoyun 409 AncestorsNotFound)
+    if let Err(err) = webdav::check_auth(&client, &cfg.webdav_url, &cfg.username, &cfg.password).await {
+        state.last_error = Some(err.clone());
+        let _ = save_state(project_path, &state);
+        return Err(err);
+    }
+    if let Err(err) = webdav::ensure_dir_recursive(
         &client,
         &cfg.webdav_url,
         &cfg.remote_daily_dir,
         &cfg.username,
         &cfg.password,
     )
-    .await;
+    .await
+    {
+        state.last_error = Some(err.clone());
+        let _ = save_state(project_path, &state);
+        return Err(err);
+    }
 
     let daily_url = webdav::join_webdav_url(&cfg.webdav_url, &cfg.remote_daily_dir, true);
     let remote_files = match webdav::list_markdown_recursive(

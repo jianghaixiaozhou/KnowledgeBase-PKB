@@ -289,6 +289,34 @@ final class WebDavClient {
         }
     }
 
+    static void ensureBaseDirectoryPath(URL dirUrl, String username, String password) throws Exception {
+        String full = dirUrl.toString();
+        int davIdx = full.indexOf("/dav/");
+        String rootStr;
+        String rel;
+        if (davIdx > 0) {
+            rootStr = full.substring(0, davIdx + 5);
+            rel = full.substring(davIdx + 5);
+        } else {
+            rootStr = dirUrl.getProtocol() + "://" + dirUrl.getAuthority() + "/";
+            rel = dirUrl.getPath();
+        }
+        String[] rawSegs = rel.split("/");
+        java.util.List<String> segs = new java.util.ArrayList<String>();
+        for (String s : rawSegs) {
+            if (s != null && !s.trim().isEmpty()) {
+                segs.add(java.net.URLDecoder.decode(s.trim(), "UTF-8"));
+            }
+        }
+        if (!segs.isEmpty()) {
+            ensureSubdirectories(
+                    normalizeDirUrl(rootStr),
+                    segs.toArray(new String[0]),
+                    username,
+                    password);
+        }
+    }
+
     static void ensureSubdirectories(URL baseDir, String[] segments, String username, String password)
             throws Exception {
         ensureSubdirectories(
@@ -374,10 +402,13 @@ final class WebDavClient {
         try {
             request("PUT", target, username, password, bytes, contentType);
         } catch (WebDavHttpException ex) {
-            if (!organizeByYearMonth || (ex.status != 404 && ex.status != 409)) throw ex;
-            String year = SyncScheduler.yearOf(day);
-            String monthFolder = SyncScheduler.monthFolderOf(day);
-            ensureSubdirectories(base, new String[]{year, monthFolder}, username, password);
+            if (ex.status != 404 && ex.status != 409) throw ex;
+            ensureBaseDirectoryPath(base, username, password);
+            if (organizeByYearMonth) {
+                String year = SyncScheduler.yearOf(day);
+                String monthFolder = SyncScheduler.monthFolderOf(day);
+                ensureSubdirectories(base, new String[]{year, monthFolder}, username, password);
+            }
             request("PUT", target, username, password, bytes, contentType);
         }
         return relativeDayPath(day, organizeByYearMonth);
@@ -558,7 +589,13 @@ final class WebDavClient {
         name.append(".txt");
         URL target = base.toURI().resolve(name.toString()).toURL();
         byte[] probe = ("probe " + System.currentTimeMillis() + "\n").getBytes(StandardCharsets.UTF_8);
-        request("PUT", target, username, password, probe, "text/plain; charset=utf-8");
+        try {
+            request("PUT", target, username, password, probe, "text/plain; charset=utf-8");
+        } catch (WebDavHttpException ex) {
+            if (ex.status != 404 && ex.status != 409) throw ex;
+            ensureBaseDirectoryPath(base, username, password);
+            request("PUT", target, username, password, probe, "text/plain; charset=utf-8");
+        }
         request("DELETE", target, username, password, null, null);
     }
 

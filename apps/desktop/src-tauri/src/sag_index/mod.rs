@@ -1,4 +1,3 @@
-pub mod autopilot;
 //! SAG2 Fast Indexing & Multi-Hop Retrieval Subsystem for LLM Wiki.
 //!
 //! Combines Zleap-AI/SAG-Wiki's embedded SQLite WAL + Contentless FTS5 + native `sag_bm25`
@@ -6,6 +5,7 @@ pub mod autopilot;
 //! and 4-signal Knowledge Graph expansion.
 
 pub mod attention;
+pub mod autopilot;
 pub mod extractor;
 pub mod governance;
 pub mod jev;

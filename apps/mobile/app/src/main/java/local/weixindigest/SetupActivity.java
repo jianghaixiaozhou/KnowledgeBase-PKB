@@ -1048,9 +1048,6 @@ public final class SetupActivity extends Activity {
         monitoredAppsContainer.setOrientation(LinearLayout.VERTICAL);
         sourceCard.addView(monitoredAppsContainer, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        for (String pkg : cfg.getMonitoredAppsMap().keySet()) {
-            todayTotalEvents += queue.countBySourceForDay(today, SourceCatalog.appSourceId(pkg));
-        }
         renderMonitoredAppsOnHome();
 
                 Button manageAllAppsBtn = UiStyle.createTonalButton(this, "管理全部手机应用通知监控（自动扫描本机应用）");
@@ -5952,6 +5949,9 @@ public final class SetupActivity extends Activity {
             }
             TextView sc = sourceCounts.get(src);
             if (sc != null) sc.setText("今日 " + cToday + " 条 · 昨日 " + cYest + " 条");
+        }
+        for (String pkg : cfg.getMonitoredAppsMap().keySet()) {
+            todayTotalEvents += queue.countBySourceForDay(today, SourceCatalog.appSourceId(pkg));
         }
         renderMonitoredAppsOnHome();
                 if (healthSourceCountTv != null) {

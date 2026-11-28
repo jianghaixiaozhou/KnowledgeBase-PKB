@@ -277,4 +277,58 @@ final class UiStyle {
         lp.setMargins(0, 0, 0, dp(ctx, 12));
         return lp;
     }
+
+    static EditText createStyledInput(Context ctx, String hint) {
+        EditText et = new EditText(ctx);
+        et.setHint(hint);
+        et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        et.setTextColor(TEXT_PRIMARY);
+        et.setHintTextColor(TEXT_MUTED);
+        et.setBackground(rounded(ctx, BG_INPUT, BORDER, 1, 12));
+        et.setPadding(dp(ctx, 14), dp(ctx, 11), dp(ctx, 14), dp(ctx, 11));
+        return et;
+    }
+
+    static LinearLayout createDialogCard(Context ctx, String titleText, String badgeText) {
+        LinearLayout card = new LinearLayout(ctx);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(rounded(ctx, BG_CARD, BORDER, 1, 20));
+        card.setPadding(dp(ctx, 20), dp(ctx, 18), dp(ctx, 20), dp(ctx, 18));
+
+        LinearLayout header = new LinearLayout(ctx);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = new TextView(ctx);
+        title.setText(titleText);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17.5f);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setTextColor(TEXT_PRIMARY);
+        header.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        if (badgeText != null && !badgeText.isEmpty()) {
+            TextView badge = new TextView(ctx);
+            badge.setText(badgeText);
+            badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+            badge.setTextColor(PRIMARY_TEXT);
+            badge.setBackground(rounded(ctx, PRIMARY_SOFT, PRIMARY_BORDER, 1, 10));
+            badge.setPadding(dp(ctx, 8), dp(ctx, 3), dp(ctx, 8), dp(ctx, 3));
+            header.addView(badge);
+        }
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hlp.setMargins(0, 0, 0, dp(ctx, 14));
+        card.addView(header, hlp);
+        return card;
+    }
+
+    static android.app.AlertDialog showCardDialog(Context ctx, View cardView) {
+        android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(ctx)
+                .setView(cardView)
+                .create();
+        if (dlg.getWindow() != null) {
+            dlg.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
+        }
+        dlg.show();
+        return dlg;
+    }
 }

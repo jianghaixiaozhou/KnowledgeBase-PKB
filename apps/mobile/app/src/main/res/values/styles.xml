@@ -8,5 +8,14 @@
         <item name="android:navigationBarColor">#FFFFFF</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowBackground">#FAF8F4</item>
+        <item name="android:alertDialogTheme">@style/ArkMindDialogTheme</item>
+    </style>
+
+    <style name="ArkMindDialogTheme" parent="android:Theme.Material.Light.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/bg_dialog_warm</item>
+        <item name="android:colorPrimary">#3B4FE4</item>
+        <item name="android:colorAccent">#3B4FE4</item>
+        <item name="android:textColorPrimary">#1E2028</item>
+        <item name="android:textColorSecondary">#5C5F6E</item>
     </style>
 </resources>

@@ -2974,7 +2974,7 @@ public final class SetupActivity extends Activity {
                     } else {
                         new AlertDialog.Builder(SetupActivity.this)
                                 .setTitle("仍未连接到系统通知服务")
-                                .setMessage("覆盖升级或系统限制后，系统可能尚未恢复绑定。\n\n请在下一步「通知使用权」中将「日迹」关闭再重新开启即可立即恢复；荣耀手机也请确认「应用启动管理 → 日迹」已关闭自动管理并允许后台活动。")
+                                .setMessage("覆盖升级或系统限制后，系统可能尚未恢复绑定。\n\n请在下一步「通知使用权」中将「ArkMind」关闭再重新开启即可立即恢复；荣耀手机也请确认「应用启动管理 → ArkMind」已关闭自动管理并允许后台活动。")
                                 .setPositiveButton("去通知使用权", new DialogInterface.OnClickListener() {
                                     @Override
                                     public void onClick(DialogInterface dialog, int which) {
@@ -4949,7 +4949,7 @@ public final class SetupActivity extends Activity {
         progTv.setPadding(p, dp(14), p, dp(14));
 
         final AlertDialog progDlg = new AlertDialog.Builder(this)
-                .setTitle("正在下载日迹 v" + info.versionName)
+                .setTitle("正在下载 ArkMind v" + info.versionName)
                 .setView(progTv)
                 .setCancelable(false)
                 .show();
@@ -6093,88 +6093,192 @@ public final class SetupActivity extends Activity {
     }
 
     private void showArkMindPairingDialog() {
-        final EditText input = new EditText(this);
-        input.setHint("粘贴 arkmind://sync?v=1&... 配对串");
+        LinearLayout card = UiStyle.createDialogCard(this, "绑定 ArkMind 桌面端", "同账号同步");
+
+        TextView desc = UiStyle.createSubtleText(this,
+                "在电脑端 ArkMind「设置 → ArkMind 云同步」点击「生成手机配对串」，粘贴到下方即可一键绑定同一云账号。");
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dlp.setMargins(0, 0, 0, dp(12));
+        card.addView(desc, dlp);
+
+        final EditText input = UiStyle.createStyledInput(this, "粘贴 arkmind://sync?v=1&... 配对串");
         input.setMinLines(3);
         input.setMaxLines(6);
-        int pad = dp(14);
-        input.setPadding(pad, pad, pad, pad);
-        new AlertDialog.Builder(this)
-                .setTitle("绑定 ArkMind 桌面端同账号")
-                .setMessage("在电脑端 ArkMind「设置 → ArkMind 云同步」点击「生成手机配对串」，粘贴到此处即可自动同步同一坚果云/WebDAV 账号与目录。")
-                .setView(input)
-                .setPositiveButton("一键绑定", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        try {
-                            ArkMindSyncBridge.PairingConfig cfg =
-                                    ArkMindSyncBridge.applyPairingUri(SetupActivity.this, input.getText().toString());
-                            if (webdavUrlInput != null) {
-                                webdavUrlInput.setText(cfg.fullDailyDirUrl());
-                            }
-                            Toast.makeText(SetupActivity.this, "已绑定 ArkMind 同账号：" + cfg.username, Toast.LENGTH_LONG).show();
-                            UploadJob.reschedule(SetupActivity.this);
-                        } catch (Exception ex) {
-                            Toast.makeText(SetupActivity.this, "配对失败：" + ex.getMessage(), Toast.LENGTH_LONG).show();
-                        }
+        input.setGravity(Gravity.TOP | Gravity.START);
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ilp.setMargins(0, 0, 0, dp(16));
+        card.addView(input, ilp);
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button cancelBtn = UiStyle.createSecondaryButton(this, "取消");
+        Button okBtn = UiStyle.createPrimaryButton(this, "一键绑定");
+        LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        bl.setMargins(0, 0, dp(6), 0);
+        LinearLayout.LayoutParams br = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        br.setMargins(dp(6), 0, 0, 0);
+        btnRow.addView(cancelBtn, bl);
+        btnRow.addView(okBtn, br);
+        card.addView(btnRow);
+
+        final AlertDialog dlg = UiStyle.showCardDialog(this, card);
+        cancelBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { dlg.dismiss(); }
+        });
+        okBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                try {
+                    ArkMindSyncBridge.PairingConfig cfg =
+                            ArkMindSyncBridge.applyPairingUri(SetupActivity.this, input.getText().toString());
+                    if (webdavUrlInput != null) {
+                        webdavUrlInput.setText(cfg.fullDailyDirUrl());
                     }
-                })
-                .setNegativeButton("取消", null)
-                .show();
+                    Toast.makeText(SetupActivity.this, "已绑定 ArkMind 同账号：" + cfg.username, Toast.LENGTH_LONG).show();
+                    UploadJob.reschedule(SetupActivity.this);
+                    dlg.dismiss();
+                } catch (Exception ex) {
+                    Toast.makeText(SetupActivity.this, "配对失败：" + ex.getMessage(), Toast.LENGTH_LONG).show();
+                }
+            }
+        });
     }
 
     private void showArkMindKnowledgeFeedDialog() {
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        int pad = dp(14);
-        root.setPadding(pad, dp(8), pad, pad);
+        LinearLayout card = UiStyle.createDialogCard(this, "ArkMind 知识简报与检索", "离线检索");
 
-        final EditText searchInput = new EditText(this);
-        searchInput.setHint("离线检索桌面端 Wiki 词条（输入关键词）");
-        root.addView(searchInput);
+        final EditText searchInput = UiStyle.createStyledInput(this, "搜索桌面端 Wiki 词条关键词…");
+        searchInput.setSingleLine(true);
+        LinearLayout.LayoutParams silp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        silp.setMargins(0, 0, 0, dp(12));
+        card.addView(searchInput, silp);
 
-        final TextView resultView = new TextView(this);
-        resultView.setTextSize(13f);
-        resultView.setPadding(0, dp(10), 0, 0);
+        final LinearLayout contentBox = new LinearLayout(this);
+        contentBox.setOrientation(LinearLayout.VERTICAL);
         ScrollView scroll = new ScrollView(this);
-        scroll.addView(resultView);
+        scroll.addView(contentBox);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(300));
-        root.addView(scroll, slp);
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(320));
+        slp.setMargins(0, 0, 0, dp(14));
+        card.addView(scroll, slp);
 
         final Runnable renderFeed = new Runnable() {
             @Override
             public void run() {
+                contentBox.removeAllViews();
                 String q = searchInput.getText().toString().trim();
                 java.util.List<ArkMindSyncBridge.WikiFeedHit> hits =
                         ArkMindSyncBridge.searchCachedWikiFeed(SetupActivity.this, q);
-                StringBuilder sb = new StringBuilder();
                 if (!q.isEmpty()) {
-                    sb.append("【离线检索命中 ").append(hits.size()).append(" 条】\n\n");
-                    for (ArkMindSyncBridge.WikiFeedHit h : hits) {
-                        sb.append("• ").append(h.title).append(" (").append(h.relPath).append(")\n");
-                        if (!h.excerpt.isEmpty()) {
-                            sb.append("  ").append(h.excerpt).append("\n");
-                        }
-                        sb.append("\n");
-                    }
+                    TextView headerTv = UiStyle.createSubtleText(SetupActivity.this, "离线检索命中 " + hits.size() + " 条");
+                    headerTv.setPadding(dp(2), 0, 0, dp(8));
+                    contentBox.addView(headerTv);
                     if (hits.isEmpty()) {
-                        sb.append("未命中缓存词条，可点击「刷新云端简报」拉取最新桌面知识库索引。");
+                        LinearLayout empty = new LinearLayout(SetupActivity.this);
+                        empty.setBackground(UiStyle.rounded(SetupActivity.this, UiStyle.BG_PAGE, UiStyle.BORDER, 1, 14));
+                        empty.setPadding(dp(14), dp(16), dp(14), dp(16));
+                        empty.addView(UiStyle.createSubtleText(SetupActivity.this,
+                                "未命中本地缓存词条，可点击下方「刷新云端简报」拉取最新桌面知识库索引。"));
+                        contentBox.addView(empty);
+                    } else {
+                        for (ArkMindSyncBridge.WikiFeedHit h : hits) {
+                            LinearLayout itemCard = new LinearLayout(SetupActivity.this);
+                            itemCard.setOrientation(LinearLayout.VERTICAL);
+                            itemCard.setBackground(UiStyle.rounded(SetupActivity.this, UiStyle.BG_PAGE, UiStyle.BORDER, 1, 12));
+                            itemCard.setPadding(dp(12), dp(10), dp(12), dp(10));
+                            TextView tTv = new TextView(SetupActivity.this);
+                            tTv.setText(h.title);
+                            tTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+                            tTv.setTypeface(Typeface.DEFAULT_BOLD);
+                            tTv.setTextColor(UiStyle.TEXT_PRIMARY);
+                            itemCard.addView(tTv);
+                            TextView pTv = UiStyle.createSubtleText(SetupActivity.this, h.relPath);
+                            pTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+                            itemCard.addView(pTv);
+                            if (!h.excerpt.isEmpty()) {
+                                TextView eTv = new TextView(SetupActivity.this);
+                                eTv.setText(h.excerpt);
+                                eTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+                                eTv.setTextColor(UiStyle.TEXT_SECONDARY);
+                                eTv.setPadding(0, dp(4), 0, 0);
+                                itemCard.addView(eTv);
+                            }
+                            LinearLayout.LayoutParams iclp = new LinearLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                            iclp.setMargins(0, 0, 0, dp(8));
+                            contentBox.addView(itemCard, iclp);
+                        }
                     }
                 } else {
                     String digest = ArkMindSyncBridge.loadCachedDigest(SetupActivity.this);
                     if (!digest.isEmpty()) {
-                        sb.append("【桌面端动态治理简报】\n").append(digest);
+                        LinearLayout digestCard = new LinearLayout(SetupActivity.this);
+                        digestCard.setOrientation(LinearLayout.VERTICAL);
+                        digestCard.setBackground(UiStyle.rounded(SetupActivity.this, UiStyle.BG_PAGE, UiStyle.BORDER, 1, 14));
+                        digestCard.setPadding(dp(14), dp(12), dp(14), dp(12));
+                        TextView dTitle = new TextView(SetupActivity.this);
+                        dTitle.setText("桌面端动态治理简报");
+                        dTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+                        dTitle.setTypeface(Typeface.DEFAULT_BOLD);
+                        dTitle.setTextColor(UiStyle.PRIMARY_TEXT);
+                        digestCard.addView(dTitle);
+                        TextView dBody = new TextView(SetupActivity.this);
+                        dBody.setText(digest);
+                        dBody.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+                        dBody.setTextColor(UiStyle.TEXT_PRIMARY);
+                        dBody.setPadding(0, dp(8), 0, 0);
+                        digestCard.addView(dBody);
+                        contentBox.addView(digestCard);
                     } else if (!hits.isEmpty()) {
-                        sb.append("【最近同步的桌面 Wiki 词条（共 ").append(hits.size()).append(" 条）】\n\n");
+                        TextView headerTv = UiStyle.createSubtleText(SetupActivity.this,
+                                "最近同步的桌面 Wiki 词条（共 " + hits.size() + " 条）");
+                        headerTv.setPadding(dp(2), 0, 0, dp(8));
+                        contentBox.addView(headerTv);
                         for (ArkMindSyncBridge.WikiFeedHit h : hits) {
-                            sb.append("• ").append(h.title).append("\n  ").append(h.excerpt).append("\n\n");
+                            LinearLayout itemCard = new LinearLayout(SetupActivity.this);
+                            itemCard.setOrientation(LinearLayout.VERTICAL);
+                            itemCard.setBackground(UiStyle.rounded(SetupActivity.this, UiStyle.BG_PAGE, UiStyle.BORDER, 1, 12));
+                            itemCard.setPadding(dp(12), dp(10), dp(12), dp(10));
+                            TextView tTv = new TextView(SetupActivity.this);
+                            tTv.setText(h.title);
+                            tTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+                            tTv.setTypeface(Typeface.DEFAULT_BOLD);
+                            tTv.setTextColor(UiStyle.TEXT_PRIMARY);
+                            itemCard.addView(tTv);
+                            if (!h.excerpt.isEmpty()) {
+                                TextView eTv = new TextView(SetupActivity.this);
+                                eTv.setText(h.excerpt);
+                                eTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+                                eTv.setTextColor(UiStyle.TEXT_SECONDARY);
+                                eTv.setPadding(0, dp(4), 0, 0);
+                                itemCard.addView(eTv);
+                            }
+                            LinearLayout.LayoutParams iclp = new LinearLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                            iclp.setMargins(0, 0, 0, dp(8));
+                            contentBox.addView(itemCard, iclp);
                         }
                     } else {
-                        sb.append("本地暂无桌面端知识简报，请点击下方「刷新云端简报」从坚果云/WebDAV 拉取。");
+                        LinearLayout empty = new LinearLayout(SetupActivity.this);
+                        empty.setOrientation(LinearLayout.VERTICAL);
+                        empty.setBackground(UiStyle.rounded(SetupActivity.this, UiStyle.BG_PAGE, UiStyle.BORDER, 1, 14));
+                        empty.setPadding(dp(16), dp(18), dp(16), dp(18));
+                        TextView et1 = new TextView(SetupActivity.this);
+                        et1.setText("暂无本地知识简报缓存");
+                        et1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+                        et1.setTypeface(Typeface.DEFAULT_BOLD);
+                        et1.setTextColor(UiStyle.TEXT_PRIMARY);
+                        empty.addView(et1);
+                        TextView et2 = UiStyle.createSubtleText(SetupActivity.this,
+                                "在电脑端 ArkMind 执行一次云同步后，点击下方「刷新云端简报」即可把动态治理简报与 Wiki 索引拉取到手机离线浏览。");
+                        et2.setPadding(0, dp(6), 0, 0);
+                        empty.addView(et2);
+                        contentBox.addView(empty);
                     }
                 }
-                resultView.setText(sb.toString());
             }
         };
         renderFeed.run();
@@ -6185,33 +6289,47 @@ public final class SetupActivity extends Activity {
             @Override public void afterTextChanged(android.text.Editable s) { renderFeed.run(); }
         });
 
-        new AlertDialog.Builder(this)
-                .setTitle("ArkMind 桌面知识简报与检索")
-                .setView(root)
-                .setPositiveButton("刷新云端简报", new DialogInterface.OnClickListener() {
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button closeBtn = UiStyle.createSecondaryButton(this, "关闭");
+        final Button refreshBtn = UiStyle.createPrimaryButton(this, "刷新云端简报");
+        LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        bl.setMargins(0, 0, dp(6), 0);
+        LinearLayout.LayoutParams br = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f);
+        br.setMargins(dp(6), 0, 0, 0);
+        btnRow.addView(closeBtn, bl);
+        btnRow.addView(refreshBtn, br);
+        card.addView(btnRow);
+
+        final AlertDialog dlg = UiStyle.showCardDialog(this, card);
+        closeBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { dlg.dismiss(); }
+        });
+        refreshBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                refreshBtn.setEnabled(false);
+                refreshBtn.setText("正在拉取…");
+                new Thread(new Runnable() {
                     @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        Toast.makeText(SetupActivity.this, "正在从云端拉取桌面知识简报...", Toast.LENGTH_SHORT).show();
-                        new Thread(new Runnable() {
+                    public void run() {
+                        final ArkMindSyncBridge.FeedSyncResult res =
+                                ArkMindSyncBridge.fetchDesktopKnowledgeFeed(SetupActivity.this);
+                        runOnUiThread(new Runnable() {
                             @Override
                             public void run() {
-                                final ArkMindSyncBridge.FeedSyncResult res =
-                                        ArkMindSyncBridge.fetchDesktopKnowledgeFeed(SetupActivity.this);
-                                runOnUiThread(new Runnable() {
-                                    @Override
-                                    public void run() {
-                                        Toast.makeText(SetupActivity.this, res.message, Toast.LENGTH_LONG).show();
-                                        if (res.ok) {
-                                            showArkMindKnowledgeFeedDialog();
-                                        }
-                                    }
-                                });
+                                refreshBtn.setEnabled(true);
+                                refreshBtn.setText("刷新云端简报");
+                                Toast.makeText(SetupActivity.this, res.message, Toast.LENGTH_LONG).show();
+                                if (res.ok) {
+                                    renderFeed.run();
+                                }
                             }
-                        }).start();
+                        });
                     }
-                })
-                .setNegativeButton("关闭", null)
-                .show();
+                }).start();
+            }
+        });
     }
 
     private void renderMonitoredAppsOnHome() {
@@ -6283,31 +6401,38 @@ public final class SetupActivity extends Activity {
     }
 
     private void showInstalledAppsMonitorDialog() {
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        int pad = dp(14);
-        root.setPadding(pad, dp(8), pad, dp(8));
+        LinearLayout card = UiStyle.createDialogCard(this, "通知监控应用管理", "自动扫描");
 
-        final EditText searchInput = new EditText(this);
-        searchInput.setHint("搜索手机已安装应用（如 钉钉、飞书、企微、短信…）");
-        root.addView(searchInput);
+        final EditText searchInput = UiStyle.createStyledInput(this, "搜索手机已安装应用（如 钉钉、飞书、企微…）");
+        searchInput.setSingleLine(true);
+        LinearLayout.LayoutParams silp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        silp.setMargins(0, 0, 0, dp(8));
+        card.addView(searchInput, silp);
 
+        LinearLayout filterRow = new LinearLayout(this);
+        filterRow.setOrientation(LinearLayout.HORIZONTAL);
+        filterRow.setGravity(Gravity.CENTER_VERTICAL);
+        final TextView countHint = UiStyle.createSubtleText(this, "正在扫描手机已安装应用…");
+        filterRow.addView(countHint, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         final CheckBox showSysCb = new CheckBox(this);
-        showSysCb.setText("显示系统应用");
-        showSysCb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        showSysCb.setText("系统应用");
+        showSysCb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         showSysCb.setTextColor(UiStyle.TEXT_SECONDARY);
-        root.addView(showSysCb);
-
-        final TextView countHint = UiStyle.createSubtleText(this, "正在扫描手机已安装应用...");
-        countHint.setPadding(0, dp(4), 0, dp(6));
-        root.addView(countHint);
+        filterRow.addView(showSysCb);
+        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        flp.setMargins(0, 0, 0, dp(8));
+        card.addView(filterRow, flp);
 
         final LinearLayout listContainer = new LinearLayout(this);
         listContainer.setOrientation(LinearLayout.VERTICAL);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(listContainer);
-        root.addView(scroll, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(360)));
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(360));
+        slp.setMargins(0, 0, 0, dp(14));
+        card.addView(scroll, slp);
 
         final java.util.List<InstalledAppScanner.AppEntry> allApps = new java.util.ArrayList<InstalledAppScanner.AppEntry>();
 
@@ -6331,29 +6456,35 @@ public final class SetupActivity extends Activity {
                     LinearLayout row = new LinearLayout(SetupActivity.this);
                     row.setOrientation(LinearLayout.HORIZONTAL);
                     row.setGravity(Gravity.CENTER_VERTICAL);
-                    row.setPadding(0, dp(6), 0, dp(6));
+                    row.setBackground(UiStyle.rounded(
+                            SetupActivity.this,
+                            enabled ? UiStyle.PRIMARY_SOFT : UiStyle.BG_PAGE,
+                            enabled ? UiStyle.PRIMARY_BORDER : UiStyle.BORDER,
+                            1,
+                            12));
+                    row.setPadding(dp(10), dp(8), dp(10), dp(8));
 
                     android.widget.ImageView appIconView = new android.widget.ImageView(SetupActivity.this);
                     if (entry.icon != null) {
                         appIconView.setImageDrawable(entry.icon);
                     } else {
-                        appIconView.setBackground(UiStyle.rounded(SetupActivity.this, UiStyle.PRIMARY_SOFT, UiStyle.PRIMARY_BORDER, 1, 10));
+                        appIconView.setBackground(UiStyle.rounded(SetupActivity.this, UiStyle.BG_SUBTLE, UiStyle.BORDER, 1, 10));
                     }
-                    LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(36), dp(36));
+                    LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(34), dp(34));
                     ilp.setMargins(0, 0, dp(10), 0);
                     row.addView(appIconView, ilp);
 
                     LinearLayout col = new LinearLayout(SetupActivity.this);
                     col.setOrientation(LinearLayout.VERTICAL);
                     TextView nameTv = new TextView(SetupActivity.this);
-                    nameTv.setText(entry.label + (entry.builtInSource != null ? "（内置）" : ""));
+                    nameTv.setText(entry.label + (entry.builtInSource != null ? " · 内置" : ""));
                     nameTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
                     nameTv.setTypeface(Typeface.DEFAULT_BOLD);
                     nameTv.setTextColor(UiStyle.TEXT_PRIMARY);
                     col.addView(nameTv);
 
                     TextView pkgTv = UiStyle.createSubtleText(SetupActivity.this, entry.packageName);
-                    pkgTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+                    pkgTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
                     col.addView(pkgTv);
 
                     row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -6372,11 +6503,14 @@ public final class SetupActivity extends Activity {
                         }
                     });
                     row.addView(sw);
-                    listContainer.addView(row);
-                    listContainer.addView(UiStyle.createHairline(SetupActivity.this, 2, 2));
+
+                    LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    rlp.setMargins(0, 0, 0, dp(7));
+                    listContainer.addView(row, rlp);
                 }
-                countHint.setText("共扫描到 " + allApps.size() + " 个应用 · 已开启监控 " + enabledCount + " 个"
-                        + (q.isEmpty() ? "" : (" · 当前匹配 " + shown + " 个")));
+                countHint.setText("已扫描 " + allApps.size() + " 个 · 已开启 " + enabledCount + " 个"
+                        + (q.isEmpty() ? "" : (" · 匹配 " + shown)));
             }
         };
 
@@ -6384,7 +6518,7 @@ public final class SetupActivity extends Activity {
             @Override
             public void run() {
                 final boolean includeSys = showSysCb.isChecked();
-                countHint.setText("正在扫描手机已安装应用...");
+                countHint.setText("正在扫描手机已安装应用…");
                 new Thread(new Runnable() {
                     @Override
                     public void run() {
@@ -6417,15 +6551,17 @@ public final class SetupActivity extends Activity {
 
         triggerScan.run();
 
-        new AlertDialog.Builder(this)
-                .setTitle("通知监控应用管理")
-                .setView(root)
-                .setPositiveButton("完成", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        refreshStatus();
-                    }
-                })
-                .show();
+        Button doneBtn = UiStyle.createPrimaryButton(this, "完成");
+        card.addView(doneBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        final AlertDialog dlg = UiStyle.showCardDialog(this, card);
+        doneBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                refreshStatus();
+                dlg.dismiss();
+            }
+        });
     }
 }

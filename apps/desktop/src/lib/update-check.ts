@@ -98,37 +98,95 @@ export function isNewer(remote: string, local: string): boolean {
  * webview's CORS policy for api.github.com (which is permissive today
  * but might not always be).
  */
+export const GITHUB_UPDATE_TOKEN_KEY = "arkmind_github_update_token"
+
+export function getSavedGithubUpdateToken(): string {
+  try {
+    return (typeof localStorage !== "undefined" ? localStorage.getItem(GITHUB_UPDATE_TOKEN_KEY) : "")?.trim() ?? ""
+  } catch {
+    return ""
+  }
+}
+
+export function saveGithubUpdateToken(token: string): void {
+  try {
+    if (typeof localStorage === "undefined") return
+    const trimmed = token.trim()
+    if (trimmed) {
+      localStorage.setItem(GITHUB_UPDATE_TOKEN_KEY, trimmed)
+    } else {
+      localStorage.removeItem(GITHUB_UPDATE_TOKEN_KEY)
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function toGithubRelease(data: any): GithubRelease | null {
+  if (typeof data?.tag_name === "string" && typeof data?.html_url === "string") {
+    return {
+      tag_name: data.tag_name,
+      name: typeof data.name === "string" ? data.name : data.tag_name,
+      body: typeof data.body === "string" ? data.body : "",
+      html_url: data.html_url,
+      published_at: typeof data.published_at === "string" ? data.published_at : "",
+    }
+  }
+  return null
+}
+
+function isDesktopRelease(item: any): boolean {
+  if (!item || item.draft || item.prerelease) return false
+  const tag = String(item.tag_name ?? "").toLowerCase()
+  if (tag.startsWith("mobile-")) return false
+  if (Array.isArray(item.assets) && item.assets.length > 0) {
+    const hasDesktopAsset = item.assets.some((a: any) => {
+      const n = String(a?.name ?? "").toLowerCase()
+      return n.endsWith(".msi") || n.endsWith(".exe") || n.endsWith(".zip") || n.endsWith(".dmg") || n.endsWith(".appimage")
+    })
+    if (hasDesktopAsset) return true
+    const onlyApk = item.assets.every((a: any) => {
+      const n = String(a?.name ?? "").toLowerCase()
+      return n.endsWith(".apk") || n === "latest.json"
+    })
+    if (onlyApk) return false
+  }
+  return true
+}
+
 export async function fetchLatestRelease(
   repo: string,
+  token?: string,
 ): Promise<GithubRelease | null> {
-  const url = `https://api.github.com/repos/${repo}/releases/latest`
+  const effectiveToken = (token ?? getSavedGithubUpdateToken()).trim()
+  const headers: Record<string, string> = {
+    Accept: "application/vnd.github+json",
+    "X-GitHub-Api-Version": "2022-11-28",
+  }
+  if (effectiveToken) {
+    headers.Authorization = `Bearer ${effectiveToken}`
+  }
   try {
     const httpFetch = await getHttpFetch()
-    const resp = await httpFetch(url, {
-      method: "GET",
-      headers: {
-        Accept: "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-      },
-    })
-    if (!resp.ok) return null
-    const data = await resp.json()
-    // Duck-type the response shape — GitHub occasionally adds fields
-    // but the ones below have been stable since the API's v3 days.
-    if (
-      typeof data?.tag_name === "string" &&
-      typeof data?.html_url === "string"
-    ) {
-      return {
-        tag_name: data.tag_name,
-        name: typeof data.name === "string" ? data.name : data.tag_name,
-        body: typeof data.body === "string" ? data.body : "",
-        html_url: data.html_url,
-        published_at:
-          typeof data.published_at === "string" ? data.published_at : "",
+    // Query recent releases first so mobile-only releases do not mask desktop releases
+    const listResp = await httpFetch(
+      `https://api.github.com/repos/${repo}/releases?per_page=10`,
+      { method: "GET", headers },
+    )
+    if (listResp.ok) {
+      const list = await listResp.json()
+      if (Array.isArray(list)) {
+        const match = list.find(isDesktopRelease)
+        if (match) return toGithubRelease(match)
       }
     }
-    return null
+    const resp = await httpFetch(
+      `https://api.github.com/repos/${repo}/releases/latest`,
+      { method: "GET", headers },
+    )
+    if (!resp.ok) return null
+    const data = await resp.json()
+    return toGithubRelease(data)
   } catch (err) {
     if (isFetchNetworkError(err)) return null
     return null

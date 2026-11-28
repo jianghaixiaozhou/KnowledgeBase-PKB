@@ -2,6 +2,15 @@ name: Build ArkMind Mobile (Android APK)
 
 on:
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Publish GitHub Release for in-app auto-update"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
 
 jobs:
   build-android:
@@ -23,7 +32,22 @@ jobs:
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> $GITHUB_ENV
           yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
 
+      - name: Compute auto-incrementing version
+        id: ver
+        run: |
+          VERSION_CODE=$((17 + GITHUB_RUN_NUMBER))
+          VERSION_NAME="4.0.${GITHUB_RUN_NUMBER}"
+          echo "code=$VERSION_CODE" >> $GITHUB_OUTPUT
+          echo "name=$VERSION_NAME" >> $GITHUB_OUTPUT
+          sed -i -E "s/android:versionCode=\"[0-9]+\"/android:versionCode=\"${VERSION_CODE}\"/" apps/mobile/app/src/main/AndroidManifest.xml
+          sed -i -E "s/android:versionName=\"[^\"]+\"/android:versionName=\"${VERSION_NAME}\"/" apps/mobile/app/src/main/AndroidManifest.xml
+          echo "Building ArkMind Mobile v${VERSION_NAME} (versionCode=${VERSION_CODE})"
+
       - name: Compile, package and sign ArkMind.apk
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
           set -euo pipefail
           SDK_ROOT="$ANDROID_SDK_ROOT"
@@ -50,13 +74,22 @@ jobs:
           (cd "$WORK_DIR/dex" && zip -q "$WORK_DIR/unsigned.apk" *.dex)
           "$BUILD_TOOLS/zipalign" -f 4 "$WORK_DIR/unsigned.apk" "$WORK_DIR/aligned.apk"
 
-          KEYSTORE="$WORK_DIR/arkmind-ci.p12"
-          KEY_PASS="arkmind-ci-release-key"
-          keytool -genkeypair -alias arkmind -keystore "$KEYSTORE" -storetype PKCS12 \
-            -storepass "$KEY_PASS" -keyalg RSA -keysize 3072 -sigalg SHA256withRSA \
-            -validity 10000 -dname "CN=ArkMind Mobile, O=ArkMind"
+          KEYSTORE="$WORK_DIR/arkmind-release.p12"
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] && [ -n "${ANDROID_KEYSTORE_PASS:-}" ]; then
+            echo "Using persistent signing keystore from repository Secrets"
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE"
+            KEY_PASS="$ANDROID_KEYSTORE_PASS"
+            KEY_ALIAS="${ANDROID_KEY_ALIAS:-arkmind}"
+          else
+            echo "No ANDROID_KEYSTORE_BASE64 secret configured; generating ephemeral CI keystore"
+            KEY_PASS="arkmind-ci-release-key"
+            KEY_ALIAS="arkmind"
+            keytool -genkeypair -alias "$KEY_ALIAS" -keystore "$KEYSTORE" -storetype PKCS12 \
+              -storepass "$KEY_PASS" -keyalg RSA -keysize 3072 -sigalg SHA256withRSA \
+              -validity 10000 -dname "CN=ArkMind Mobile, O=ArkMind"
+          fi
 
-          "$BUILD_TOOLS/apksigner" sign --ks "$KEYSTORE" --ks-key-alias arkmind \
+          "$BUILD_TOOLS/apksigner" sign --ks "$KEYSTORE" --ks-key-alias "$KEY_ALIAS" \
             --ks-pass "pass:$KEY_PASS" --v4-signing-enabled false \
             --out "$OUT_DIR/ArkMind.apk" "$WORK_DIR/aligned.apk"
           "$BUILD_TOOLS/apksigner" verify --verbose "$OUT_DIR/ArkMind.apk"
@@ -65,16 +98,16 @@ jobs:
           SHA256="$(sha256sum "$OUT_DIR/ArkMind.apk" | awk '{print $1}')"
           cat > "$OUT_DIR/latest.json" <<EOF
           {
-            "versionCode": 17,
-            "versionName": "4.0.0",
+            "versionCode": ${{ steps.ver.outputs.code }},
+            "versionName": "${{ steps.ver.outputs.name }}",
             "apkFile": "ArkMind.apk",
             "sha256": "$SHA256",
-            "changelog": "ArkMind Mobile v4.0.0: 统一品牌升级、标准 YAML Frontmatter 日报格式、桌面端配对串一键绑定与桌面知识简报离线检索。"
+            "changelog": "ArkMind Mobile v${{ steps.ver.outputs.name }} (Build ${{ steps.ver.outputs.code }})"
           }
           EOF
           ls -lh "$OUT_DIR"
 
-      - name: Upload ArkMind Android APK
+      - name: Upload ArkMind Android APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: ArkMind-Mobile-Android
@@ -82,3 +115,27 @@ jobs:
           path: |
             apps/mobile/output/ArkMind.apk
             apps/mobile/output/latest.json
+
+      - name: Publish GitHub Release for in-app update
+        if: ${{ inputs.publish_release != false }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="mobile-v${{ steps.ver.outputs.name }}"
+          TITLE="ArkMind Mobile v${{ steps.ver.outputs.name }}"
+          NOTES=$(cat <<EOF
+          ArkMind Mobile 自动构建发布版本。
+
+          versionCode: ${{ steps.ver.outputs.code }}
+          versionName: ${{ steps.ver.outputs.name }}
+          EOF
+          )
+          gh release create "$TAG" \
+            apps/mobile/output/ArkMind.apk \
+            apps/mobile/output/latest.json \
+            --title "$TITLE" \
+            --notes "$NOTES" || \
+          gh release upload "$TAG" \
+            apps/mobile/output/ArkMind.apk \
+            apps/mobile/output/latest.json \
+            --clobber

@@ -6,7 +6,7 @@ import { apiServerStatus, clipServerStatus } from "@/commands/fs"
 import { Button } from "@/components/ui/button"
 import { API_SERVER_HEALTH_URL, API_SERVER_PORT } from "@/lib/api-server-constants"
 import { useUpdateStore, hasAvailableUpdate } from "@/stores/update-store"
-import { checkForUpdates, toLatestReleaseUrl } from "@/lib/update-check"
+import { checkForUpdates, getSavedGithubUpdateToken, saveGithubUpdateToken, toLatestReleaseUrl } from "@/lib/update-check"
 import { saveUpdateCheckState } from "@/lib/project-store"
 import { useAppDialog } from "@/stores/app-dialog-store"
 
@@ -22,6 +22,8 @@ export function AboutSection() {
   const [apiStatus, setApiStatus] = useState<string>("...")
   const [apiHealth, setApiHealth] = useState<ApiHealth | null>(null)
   const updateStore = useUpdateStore()
+  const [ghToken, setGhToken] = useState<string>(() => getSavedGithubUpdateToken())
+  const [ghTokenSaved, setGhTokenSaved] = useState(false)
 
   useEffect(() => {
     let alive = true
@@ -56,7 +58,7 @@ export function AboutSection() {
     useUpdateStore.getState().setChecking(true)
     const result = await checkForUpdates({
       currentVersion: __APP_VERSION__,
-      repo: "nashsu/llm_wiki",
+      repo: "jianghaixiaozhou/KnowledgeBase-PKB",
     })
     const now = Date.now()
     useUpdateStore.getState().setResult(result, now)
@@ -203,10 +205,38 @@ export function AboutSection() {
           />
           {t("settings.sections.about.autoCheck")}
         </label>
+
+        <div className="pt-2 border-t space-y-1.5">
+          <div className="text-xs text-muted-foreground">
+            GitHub 私有仓库只读 Token（可选，仅私有仓库检查更新时需要）
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              type="password"
+              value={ghToken}
+              onChange={(e) => {
+                setGhToken(e.target.value)
+                setGhTokenSaved(false)
+              }}
+              placeholder="github_pat_...（公开仓库留空即可）"
+              className="flex-1 rounded-md border bg-background px-2.5 py-1.5 text-xs"
+            />
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                saveGithubUpdateToken(ghToken)
+                setGhTokenSaved(true)
+              }}
+            >
+              {ghTokenSaved ? "已保存" : "保存"}
+            </Button>
+          </div>
+        </div>
       </div>
 
       <div className="rounded-md border p-4 text-sm">
-        <div className="font-medium">LLM Wiki</div>
+        <div className="font-medium">ArkMind</div>
         <p className="mt-1 text-xs text-muted-foreground">
           {t("settings.sections.about.appDescription")}
           {" "}
@@ -220,15 +250,15 @@ export function AboutSection() {
            */}
           <a
             className="cursor-pointer underline underline-offset-2 hover:text-primary"
-            href="https://github.com/nashsu/llm_wiki"
+            href="https://github.com/jianghaixiaozhou/KnowledgeBase-PKB"
             onClick={(e) => {
               e.preventDefault()
-              void openUrl("https://github.com/nashsu/llm_wiki").catch((err) => {
+              void openUrl("https://github.com/jianghaixiaozhou/KnowledgeBase-PKB").catch((err) => {
                 console.error("[about] openUrl failed:", err)
               })
             }}
           >
-            github.com/nashsu/llm_wiki
+            github.com/jianghaixiaozhou/KnowledgeBase-PKB
           </a>
         </p>
       </div>

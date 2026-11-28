@@ -8,6 +8,14 @@ on:
         required: false
         default: true
         type: boolean
+      publish_release:
+        description: "Publish GitHub Release for in-app update check"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
 
 jobs:
   build-windows:
@@ -23,6 +31,23 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Compute auto-incrementing Desktop version
+        id: ver
+        shell: pwsh
+        run: |
+          $patch = 13 + [int]$env:GITHUB_RUN_NUMBER
+          $ver = "0.6.$patch"
+          echo "version=$ver" >> $env:GITHUB_OUTPUT
+          $pkgPath = "package.json"
+          $pkg = Get-Content $pkgPath -Raw | ConvertFrom-Json
+          $pkg.version = $ver
+          $pkg | ConvertTo-Json -Depth 10 | Set-Content $pkgPath -Encoding UTF8
+          $tauriPath = "src-tauri/tauri.conf.json"
+          $tauri = Get-Content $tauriPath -Raw | ConvertFrom-Json
+          $tauri.version = $ver
+          $tauri | ConvertTo-Json -Depth 10 | Set-Content $tauriPath -Encoding UTF8
+          Write-Output "Building ArkMind Desktop v$ver"
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -83,3 +108,19 @@ jobs:
             apps/desktop/src-tauri/target/release/bundle/msi/*.msi
             apps/desktop/src-tauri/target/release/bundle/nsis/*-setup.exe
             apps/desktop/dist-windows/ArkMind-Desktop-windows-x64-portable.zip
+
+      - name: Publish GitHub Release for Desktop update check
+        if: ${{ inputs.publish_release != false }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "v${{ steps.ver.outputs.version }}"
+          $files = @()
+          $files += Get-ChildItem "src-tauri/target/release/bundle/msi/*.msi" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }
+          $files += Get-ChildItem "src-tauri/target/release/bundle/nsis/*-setup.exe" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }
+          $files += (Resolve-Path "dist-windows/ArkMind-Desktop-windows-x64-portable.zip").Path
+          gh release create $tag $files --title "ArkMind Desktop $tag" --notes "ArkMind Desktop Windows 自动构建发布版本 ($tag)。"
+          if ($LASTEXITCODE -ne 0) {
+            gh release upload $tag $files --clobber
+          }

@@ -96,7 +96,7 @@ final class AppConfig {
     static final String UPDATE_CHANNEL_WEBDAV = "webdav";
     static final String UPDATE_CHANNEL_GITHUB = "github";
     static final String UPDATE_CHANNEL_CUSTOM = "custom_url";
-    static final String DEFAULT_GITHUB_REPO = "jianghaixiaozhou/PhoneDailyReport";
+    static final String DEFAULT_GITHUB_REPO = "jianghaixiaozhou/KnowledgeBase-PKB";
 
     private final SharedPreferences prefs;
 
@@ -556,7 +556,7 @@ final class AppConfig {
     }
 
     String getUpdateChannel() {
-        String ch = prefs.getString(KEY_UPDATE_CHANNEL, UPDATE_CHANNEL_WEBDAV);
+        String ch = prefs.getString(KEY_UPDATE_CHANNEL, UPDATE_CHANNEL_GITHUB);
         if (UPDATE_CHANNEL_GITHUB.equals(ch) || UPDATE_CHANNEL_CUSTOM.equals(ch)) {
             return ch;
         }

@@ -219,7 +219,7 @@ final class AppUpdater {
             if (a == null) continue;
             String name = a.optString("name", "").toLowerCase(Locale.ROOT);
             if (!name.endsWith(".apk")) continue;
-            if (chosen == null || name.contains("日迹") || name.contains("riji")
+            if (chosen == null || name.contains("arkmind") || name.contains("日迹") || name.contains("riji")
                     || name.contains("舟报") || name.contains("zhoubao")) {
                 chosen = a;
             }
@@ -291,14 +291,34 @@ final class AppUpdater {
             if (!repo.contains("/")) {
                 throw new IllegalArgumentException("GitHub 仓库格式应为 owner/repo");
             }
-            URL apiUrl = new URL("https://api.github.com/repos/" + repo + "/releases/latest");
             String token = cfg.getUpdateGithubToken().trim();
             String auth = token.isEmpty() ? null : ("Bearer " + token);
-            String json = WebDavClient.downloadText(apiUrl, auth);
-            if (json == null) {
-                throw new IOException("GitHub 仓库暂无已发布的 Release（或私有仓库需要填写 Token）");
+            URL listUrl = new URL("https://api.github.com/repos/" + repo + "/releases?per_page=10");
+            String listJson = WebDavClient.downloadText(listUrl, auth);
+            UpdateInfo found = null;
+            if (listJson != null && listJson.trim().startsWith("[")) {
+                JSONArray arr = new JSONArray(listJson.trim());
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject rel = arr.optJSONObject(i);
+                    if (rel == null || rel.optBoolean("draft", false)) continue;
+                    try {
+                        found = parseGithubReleaseJson(rel.toString(), token);
+                        break;
+                    } catch (Exception ignored) {
+                        // Skip desktop-only releases without .apk assets
+                    }
+                }
             }
-            remote = parseGithubReleaseJson(json, token);
+            if (found != null) {
+                remote = found;
+            } else {
+                URL apiUrl = new URL("https://api.github.com/repos/" + repo + "/releases/latest");
+                String json = WebDavClient.downloadText(apiUrl, auth);
+                if (json == null) {
+                    throw new IOException("GitHub 仓库暂无已发布的 APK Release（私有仓库请在下方填写只读 Token）");
+                }
+                remote = parseGithubReleaseJson(json, token);
+            }
         } else if (AppConfig.UPDATE_CHANNEL_CUSTOM.equals(channel)) {
             String customUrl = cfg.getUpdateCustomJsonUrl();
             if (customUrl.isEmpty()) {

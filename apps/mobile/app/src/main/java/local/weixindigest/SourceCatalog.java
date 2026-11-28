@@ -17,7 +17,7 @@ final class SourceCatalog {
     private static final int[] CUSTOM_COLORS = new int[]{0xFF0EA5E9, 0xFF8B5CF6, 0xFFEC4899, 0xFFF59E0B, 0xFF10B981, 0xFF6366F1, 0xFF14B8A6};
 
     static final List<String> ALL_SOURCES = Collections.unmodifiableList(
-            Arrays.asList(SRC_WECHAT, SRC_QQ, SRC_CCWORK));
+            Arrays.asList(SRC_WECHAT, SRC_QQ));
 
     private static final Set<String> QQ_PACKAGES = new HashSet<String>(Arrays.asList(
             "com.tencent.mobileqq",

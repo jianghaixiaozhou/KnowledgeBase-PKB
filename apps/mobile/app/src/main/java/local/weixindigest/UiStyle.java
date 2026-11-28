@@ -17,22 +17,22 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 final class UiStyle {
-    static final int BG_PAGE = 0xFFF6F5F2;
+    static final int BG_PAGE = 0xFFFAF8F4;
     static final int BG_CARD = 0xFFFFFFFF;
-    static final int BG_SUBTLE = 0xFFEFEDE7;
-    static final int BG_INPUT = 0xFFF8F7F4;
-    static final int BORDER = 0xFFE8E5DC;
-    static final int HAIRLINE = 0xFFF0EDE5;
+    static final int BG_SUBTLE = 0xFFF3F0E8;
+    static final int BG_INPUT = 0xFFFAF8F4;
+    static final int BORDER = 0xFFE5E0D5;
+    static final int HAIRLINE = 0xFFEDE8DF;
 
-    static final int PRIMARY = 0xFF2F54EB;
-    static final int PRIMARY_SOFT = 0xFFEEF2FF;
-    static final int PRIMARY_BORDER = 0xFFD0DCFF;
-    static final int PRIMARY_TEXT = 0xFF1D39C4;
-    static final int PRIMARY_RIPPLE = 0x1A2F54EB;
+    static final int PRIMARY = 0xFF3B4FE4;
+    static final int PRIMARY_SOFT = 0xFFEEF0FD;
+    static final int PRIMARY_BORDER = 0xFFD2D8FA;
+    static final int PRIMARY_TEXT = 0xFF2B3CC7;
+    static final int PRIMARY_RIPPLE = 0x1A3B4FE4;
 
-    static final int TEXT_PRIMARY = 0xFF1C1B18;
-    static final int TEXT_SECONDARY = 0xFF5E5B53;
-    static final int TEXT_MUTED = 0xFF928D83;
+    static final int TEXT_PRIMARY = 0xFF1E2028;
+    static final int TEXT_SECONDARY = 0xFF5C5F6E;
+    static final int TEXT_MUTED = 0xFF8B8E9B;
 
     static final int OK_BG = 0xFFECF8F1;
     static final int OK_BORDER = 0xFFC5EAD4;
@@ -44,8 +44,8 @@ final class UiStyle {
     static final int ERR_BORDER = 0xFFF5C7CB;
     static final int ERR_TEXT = 0xFFB4232C;
 
-    static final int ACCENT_MSG = 0xFF2F54EB;
-    static final int ACCENT_MSG_BG = 0xFFEEF2FF;
+    static final int ACCENT_MSG = 0xFF3B4FE4;
+    static final int ACCENT_MSG_BG = 0xFFEEF0FD;
     static final int ACCENT_PHOTO = 0xFFB86318;
     static final int ACCENT_PHOTO_BG = 0xFFFEF4E8;
     static final int ACCENT_MEAL = 0xFF1A7F54;

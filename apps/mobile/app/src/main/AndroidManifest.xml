@@ -21,7 +21,7 @@
         <package android:name="com.honor.health" />
         <package android:name="com.hihonor.sporthealth" />
     </queries>
-    <application android:label="ArkMind" android:icon="@drawable/ic_launcher"
+    <application android:label="ArkMind" android:icon="@mipmap/ic_launcher"
         android:allowBackup="false" android:usesCleartextTraffic="false"
         android:theme="@style/AppTheme">
         <activity android:name=".SetupActivity" android:exported="true"

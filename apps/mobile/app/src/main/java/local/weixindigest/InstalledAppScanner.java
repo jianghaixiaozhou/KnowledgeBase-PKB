@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.graphics.drawable.Drawable;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -15,31 +16,49 @@ import java.util.Map;
 
 /**
  * Automatically discovers installed apps on the user's Android device
- * so each user can toggle notification monitoring per app.
+ * (including real app icons) so each user can toggle notification monitoring per app.
  */
 final class InstalledAppScanner {
     static final class AppEntry {
         final String packageName;
         final String label;
         final boolean isSystem;
-        final String builtInSource; // non-null if mapped to wechat/qq/ccwork
+        final String builtInSource; // non-null only for built-in wechat/qq
+        final Drawable icon;
 
-        AppEntry(String packageName, String label, boolean isSystem, String builtInSource) {
+        AppEntry(String packageName, String label, boolean isSystem, String builtInSource, Drawable icon) {
             this.packageName = packageName;
             this.label = label;
             this.isSystem = isSystem;
             this.builtInSource = builtInSource;
+            this.icon = icon;
         }
     }
 
     private InstalledAppScanner() {}
+
+    static Drawable loadAppIcon(Context context, String packageName) {
+        if (context == null || packageName == null || packageName.trim().isEmpty()) return null;
+        try {
+            return context.getApplicationContext().getPackageManager().getApplicationIcon(packageName.trim());
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static String builtInOnlyWechatOrQq(String pkg) {
+        String s = SourceCatalog.classifyPackage(pkg, "");
+        if (SourceCatalog.SRC_WECHAT.equals(s) || SourceCatalog.SRC_QQ.equals(s)) {
+            return s;
+        }
+        return null;
+    }
 
     static List<AppEntry> scanApps(Context context, boolean includeSystem) {
         Context appCtx = context.getApplicationContext();
         PackageManager pm = appCtx.getPackageManager();
         AppConfig cfg = AppConfig.get(appCtx);
         String selfPkg = appCtx.getPackageName();
-        String customCcwork = cfg.getCustomCcworkPkgs();
 
         Map<String, AppEntry> byPkg = new LinkedHashMap<String, AppEntry>();
 
@@ -60,8 +79,13 @@ final class InstalledAppScanner {
                             && ((ai.flags & ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0);
                     CharSequence labelCs = ri.loadLabel(pm);
                     String label = (labelCs != null && labelCs.length() > 0) ? labelCs.toString().trim() : pkg;
-                    String builtIn = SourceCatalog.classifyPackage(pkg, customCcwork);
-                    byPkg.put(pkg, new AppEntry(pkg, label, sys, builtIn));
+                    Drawable icon = null;
+                    try {
+                        icon = ri.loadIcon(pm);
+                    } catch (Exception ignored) {
+                        icon = loadAppIcon(appCtx, pkg);
+                    }
+                    byPkg.put(pkg, new AppEntry(pkg, label, sys, builtInOnlyWechatOrQq(pkg), icon));
                 }
             }
         } catch (Exception ignored) {
@@ -80,8 +104,12 @@ final class InstalledAppScanner {
                     if (sys && !includeSystem && !cfg.isAppMonitored(pkg)) continue;
                     CharSequence labelCs = pm.getApplicationLabel(ai);
                     String label = (labelCs != null && labelCs.length() > 0) ? labelCs.toString().trim() : pkg;
-                    String builtIn = SourceCatalog.classifyPackage(pkg, customCcwork);
-                    byPkg.put(pkg, new AppEntry(pkg, label, sys, builtIn));
+                    Drawable icon = null;
+                    try {
+                        icon = pm.getApplicationIcon(ai);
+                    } catch (Exception ignored) {
+                    }
+                    byPkg.put(pkg, new AppEntry(pkg, label, sys, builtInOnlyWechatOrQq(pkg), icon));
                 }
             }
         } catch (Exception ignored) {
@@ -92,8 +120,7 @@ final class InstalledAppScanner {
         for (Map.Entry<String, String> e : savedMonitored.entrySet()) {
             String pkg = e.getKey();
             if (!byPkg.containsKey(pkg)) {
-                String builtIn = SourceCatalog.classifyPackage(pkg, customCcwork);
-                byPkg.put(pkg, new AppEntry(pkg, e.getValue(), false, builtIn));
+                byPkg.put(pkg, new AppEntry(pkg, e.getValue(), false, builtInOnlyWechatOrQq(pkg), loadAppIcon(appCtx, pkg)));
             }
         }
 

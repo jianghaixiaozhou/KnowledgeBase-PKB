@@ -108,6 +108,7 @@ public final class SetupActivity extends Activity {
     private final Map<String, TextView> sourceCounts = new LinkedHashMap<String, TextView>();
     private Switch healthSourceSwitch;
     private TextView healthSourceCountTv;
+    private LinearLayout monitoredAppsContainer;
     private LinearLayout feedContainer;
 
     // Record tab views (日常小计 + 三餐饮食 + 身体状况)
@@ -372,8 +373,17 @@ public final class SetupActivity extends Activity {
         left.setOrientation(LinearLayout.HORIZONTAL);
         left.setGravity(Gravity.CENTER_VERTICAL);
 
+        android.widget.ImageView brandIcon = new android.widget.ImageView(this);
+        int iconResId = getResources().getIdentifier("ic_arkmind_logo", "drawable", getPackageName());
+        if (iconResId != 0) {
+            brandIcon.setImageResource(iconResId);
+        }
+        LinearLayout.LayoutParams bilp = new LinearLayout.LayoutParams(dp(28), dp(28));
+        bilp.setMargins(0, 0, dp(9), 0);
+        left.addView(brandIcon, bilp);
+
         TextView title = new TextView(this);
-        title.setText("日迹");
+        title.setText("ArkMind");
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setTextColor(UiStyle.TEXT_PRIMARY);
@@ -906,6 +916,39 @@ public final class SetupActivity extends Activity {
 
         root.addView(overviewCard, UiStyle.cardParams(this));
 
+        // Card 1.5: ArkMind Desktop Knowledge Consumption & Offline Retrieval
+        LinearLayout kbCard = UiStyle.createCard(this);
+        LinearLayout kbHeader = new LinearLayout(this);
+        kbHeader.setOrientation(LinearLayout.HORIZONTAL);
+        kbHeader.setGravity(Gravity.CENTER_VERTICAL);
+        kbHeader.addView(UiStyle.createCardTitle(this, "ArkMind 知识简报与检索"),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView kbTag = new TextView(this);
+        kbTag.setText("双端联动");
+        kbTag.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        kbTag.setTextColor(UiStyle.PRIMARY_TEXT);
+        kbTag.setBackground(UiStyle.rounded(this, UiStyle.PRIMARY_SOFT, UiStyle.PRIMARY_BORDER, 1, 10));
+        kbTag.setPadding(dp(8), dp(3), dp(8), dp(3));
+        kbHeader.addView(kbTag);
+        kbCard.addView(kbHeader);
+
+        TextView kbDesc = UiStyle.createSubtleText(this, "随时消费电脑端动态治理简报，并离线极速检索已同步的个人 Wiki 词条。");
+        LinearLayout.LayoutParams kdlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        kdlp.setMargins(0, dp(6), 0, dp(10));
+        kbCard.addView(kbDesc, kdlp);
+
+        Button openKbBtn = UiStyle.createTonalButton(this, "打开桌面知识简报与离线检索");
+        openKbBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showArkMindKnowledgeFeedDialog();
+            }
+        });
+        kbCard.addView(openKbBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(kbCard, UiStyle.cardParams(this));
+
         // Card 2: Source switches
         LinearLayout sourceCard = UiStyle.createCard(this);
         LinearLayout srcHeader = new LinearLayout(this);
@@ -1001,7 +1044,16 @@ public final class SetupActivity extends Activity {
         sourceCard.addView(healthSrcRow);
 
         sourceCard.addView(UiStyle.createHairline(this, 6, 8));
-        Button manageAllAppsBtn = UiStyle.createTonalButton(this, "管理全部手机应用通知监控（自动扫描本机应用）");
+        monitoredAppsContainer = new LinearLayout(this);
+        monitoredAppsContainer.setOrientation(LinearLayout.VERTICAL);
+        sourceCard.addView(monitoredAppsContainer, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        for (String pkg : cfg.getMonitoredAppsMap().keySet()) {
+            todayTotalEvents += queue.countBySourceForDay(today, SourceCatalog.appSourceId(pkg));
+        }
+        renderMonitoredAppsOnHome();
+
+                Button manageAllAppsBtn = UiStyle.createTonalButton(this, "管理全部手机应用通知监控（自动扫描本机应用）");
         manageAllAppsBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -5901,7 +5953,8 @@ public final class SetupActivity extends Activity {
             TextView sc = sourceCounts.get(src);
             if (sc != null) sc.setText("今日 " + cToday + " 条 · 昨日 " + cYest + " 条");
         }
-        if (healthSourceCountTv != null) {
+        renderMonitoredAppsOnHome();
+                if (healthSourceCountTv != null) {
             int hToday = queue.countHealthNotifRecordsForDay(today);
             int hYest = queue.countHealthNotifRecordsForDay(yesterday);
             healthSourceCountTv.setText("今日 " + hToday + " 条 · 昨日 " + hYest + " 条");
@@ -6161,6 +6214,74 @@ public final class SetupActivity extends Activity {
                 .show();
     }
 
+    private void renderMonitoredAppsOnHome() {
+        if (monitoredAppsContainer == null) return;
+        monitoredAppsContainer.removeAllViews();
+        AppConfig cfg = AppConfig.get(this);
+        java.util.Map<String, String> monitored = cfg.getMonitoredAppsMap();
+        if (monitored.isEmpty()) return;
+
+        EventQueue q = EventQueue.get(this);
+        long now = System.currentTimeMillis();
+        String today = SyncScheduler.todayDay(now);
+        String yesterday = SyncScheduler.yesterdayDay(now);
+
+        for (java.util.Map.Entry<String, String> e : monitored.entrySet()) {
+            final String pkg = e.getKey();
+            final String label = e.getValue();
+            final String srcId = SourceCatalog.appSourceId(pkg);
+
+            monitoredAppsContainer.addView(UiStyle.createHairline(this, 6, 6));
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, dp(4), 0, dp(4));
+
+            android.graphics.drawable.Drawable icon = InstalledAppScanner.loadAppIcon(this, pkg);
+            if (icon != null) {
+                android.widget.ImageView iv = new android.widget.ImageView(this);
+                iv.setImageDrawable(icon);
+                LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(26), dp(26));
+                ilp.setMargins(0, 0, dp(10), 0);
+                row.addView(iv, ilp);
+            } else {
+                View dot = new View(this);
+                dot.setBackground(UiStyle.rounded(this, SourceCatalog.colorOf(srcId), 0, 0, 5));
+                LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(10), dp(10));
+                dlp.setMargins(0, 0, dp(10), 0);
+                row.addView(dot, dlp);
+            }
+
+            LinearLayout textCol = new LinearLayout(this);
+            textCol.setOrientation(LinearLayout.VERTICAL);
+            TextView nameTv = new TextView(this);
+            nameTv.setText(label);
+            nameTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+            nameTv.setTypeface(Typeface.DEFAULT_BOLD);
+            nameTv.setTextColor(UiStyle.TEXT_PRIMARY);
+            textCol.addView(nameTv);
+
+            int todayCnt = q.countBySourceForDay(today, srcId);
+            int yestCnt = q.countBySourceForDay(yesterday, srcId);
+            TextView cntTv = UiStyle.createSubtleText(this, "今日 " + todayCnt + " 条 · 昨日 " + yestCnt + " 条");
+            textCol.addView(cntTv);
+
+            row.addView(textCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            Switch sw = new Switch(this);
+            sw.setChecked(true);
+            sw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+                @Override
+                public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                    AppConfig.get(SetupActivity.this).setAppMonitored(pkg, label, isChecked);
+                    refreshStatus();
+                }
+            });
+            row.addView(sw);
+            monitoredAppsContainer.addView(row);
+        }
+    }
+
     private void showInstalledAppsMonitorDialog() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -6212,10 +6333,20 @@ public final class SetupActivity extends Activity {
                     row.setGravity(Gravity.CENTER_VERTICAL);
                     row.setPadding(0, dp(6), 0, dp(6));
 
+                    android.widget.ImageView appIconView = new android.widget.ImageView(SetupActivity.this);
+                    if (entry.icon != null) {
+                        appIconView.setImageDrawable(entry.icon);
+                    } else {
+                        appIconView.setBackground(UiStyle.rounded(SetupActivity.this, UiStyle.PRIMARY_SOFT, UiStyle.PRIMARY_BORDER, 1, 10));
+                    }
+                    LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(36), dp(36));
+                    ilp.setMargins(0, 0, dp(10), 0);
+                    row.addView(appIconView, ilp);
+
                     LinearLayout col = new LinearLayout(SetupActivity.this);
                     col.setOrientation(LinearLayout.VERTICAL);
                     TextView nameTv = new TextView(SetupActivity.this);
-                    nameTv.setText(entry.label + (entry.builtInSource != null ? "（内置优化）" : ""));
+                    nameTv.setText(entry.label + (entry.builtInSource != null ? "（内置）" : ""));
                     nameTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
                     nameTv.setTypeface(Typeface.DEFAULT_BOLD);
                     nameTv.setTextColor(UiStyle.TEXT_PRIMARY);

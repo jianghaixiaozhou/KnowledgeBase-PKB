@@ -87,6 +87,12 @@ pub struct SagSearchConfig {
     /// volume-based scoped extraction rule synthesis (default: 5).
     #[serde(default = "default_volume_threshold")]
     pub auto_rule_volume_threshold: usize,
+    /// Master switch for hands-free autonomous governance & review resolution (Auto-Pilot).
+    #[serde(default)]
+    pub auto_pilot_enabled: bool,
+    /// Background Auto-Pilot interval in minutes (default: 30).
+    #[serde(default = "default_autopilot_interval_mins")]
+    pub auto_pilot_interval_mins: u64,
 }
 
 fn default_true() -> bool {
@@ -122,6 +128,9 @@ fn default_min_cooccurrence() -> usize {
 fn default_volume_threshold() -> usize {
     5
 }
+fn default_autopilot_interval_mins() -> u64 {
+    30
+}
 
 impl Default for SagSearchConfig {
     fn default() -> Self {
@@ -149,6 +158,8 @@ impl Default for SagSearchConfig {
             auto_extract_on_upload: true,
             auto_evolve_extraction_rules: true,
             auto_rule_volume_threshold: default_volume_threshold(),
+            auto_pilot_enabled: false,
+            auto_pilot_interval_mins: default_autopilot_interval_mins(),
         }
     }
 }

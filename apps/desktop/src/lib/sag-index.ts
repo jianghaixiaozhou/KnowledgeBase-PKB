@@ -27,6 +27,8 @@ export interface SagSearchConfig {
   autoExtractOnUpload: boolean
   autoEvolveExtractionRules: boolean
   autoRuleVolumeThreshold: number
+  autoPilotEnabled?: boolean
+  autoPilotIntervalMins?: number
 }
 
 export interface SagIndexStatus {
@@ -268,4 +270,34 @@ export async function extractAllSources(
     projectPath: normalizePath(projectPath),
     ruleId: ruleId ?? null,
   })
+}
+
+
+export interface AutoPilotStatus {
+  enabled: boolean
+  intervalMins: number
+  lastRunAt: string | null
+  lastMessage: string | null
+  totalRuns: number
+  totalReviewsResolved: number
+  totalDraftsCreated: number
+  totalLinksApplied: number
+}
+
+export interface AutoPilotRunReport {
+  ok: boolean
+  extractedFiles: number
+  linksApplied: number
+  reviewsResolved: number
+  draftsCreated: number
+  message: string
+  ranAt: string
+}
+
+export async function getAutoPilotStatus(projectPath: string): Promise<AutoPilotStatus> {
+  return invoke<AutoPilotStatus>("sag_get_autopilot_status", { projectPath })
+}
+
+export async function runAutoPilotNow(projectPath: string): Promise<AutoPilotRunReport> {
+  return invoke<AutoPilotRunReport>("sag_run_autopilot_now", { projectPath })
 }

@@ -14,6 +14,7 @@ import {
   Play,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { ToggleSwitch } from "@/components/ui/toggle-switch"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { useWikiStore } from "@/stores/wiki-store"
@@ -21,6 +22,8 @@ import {
   deleteExtractionRule,
   extractAllSources,
   getAttentionReport,
+  getAutoPilotStatus,
+  runAutoPilotNow,
   getSagConfig,
   getSagIndexStatus,
   listExtractionRules,
@@ -28,6 +31,7 @@ import {
   runKnowledgeGovernance,
   saveExtractionRule,
   saveSagConfig,
+  type AutoPilotStatus,
   type ExtractionRule,
   type SagAttentionReport,
   type SagIndexStatus,
@@ -58,6 +62,8 @@ const DEFAULT_CONFIG: SagSearchConfig = {
   autoExtractOnUpload: true,
   autoEvolveExtractionRules: true,
   autoRuleVolumeThreshold: 5,
+  autoPilotEnabled: false,
+  autoPilotIntervalMins: 30,
 }
 
 const JEV_PRESETS = [
@@ -92,6 +98,8 @@ export function Sag2Section() {
   const [status, setStatus] = useState<SagIndexStatus | null>(null)
   const [rules, setRules] = useState<ExtractionRule[]>([])
   const [report, setReport] = useState<SagAttentionReport | null>(null)
+  const [autoPilot, setAutoPilot] = useState<AutoPilotStatus | null>(null)
+  const [runningAutoPilot, setRunningAutoPilot] = useState(false)
 
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -111,16 +119,18 @@ export function Sag2Section() {
     if (!projectPath) return
     setLoading(true)
     try {
-      const [cfg, st, rl, rpt] = await Promise.all([
+      const [cfg, st, rl, rpt, ap] = await Promise.all([
         getSagConfig(projectPath),
         getSagIndexStatus(projectPath).catch(() => null),
         listExtractionRules(projectPath).catch(() => []),
         getAttentionReport(projectPath).catch(() => null),
+        getAutoPilotStatus(projectPath).catch(() => null),
       ])
       setConfig(cfg)
       setStatus(st)
       setRules(rl)
       setReport(rpt)
+      setAutoPilot(ap)
     } catch (err) {
       setFeedback({ kind: "err", text: `加载 SAG2 配置失败：${String(err)}` })
     } finally {
@@ -149,7 +159,37 @@ export function Sag2Section() {
     }
   }
 
-  const handleRebuildIndex = async () => {
+  const handleToggleAutoPilot = async (enabled: boolean) => {
+    if (!projectPath) return
+    const nextConfig: SagSearchConfig = {
+      ...config,
+      autoPilotEnabled: enabled,
+      autoGovernanceEnabled: enabled ? true : config.autoGovernanceEnabled,
+      governanceAutoApplyLinks: enabled ? true : config.governanceAutoApplyLinks,
+      governanceWriteDigest: enabled ? true : config.governanceWriteDigest,
+      autoExtractOnUpload: enabled ? true : config.autoExtractOnUpload,
+    }
+    await handleSaveConfig(nextConfig)
+    const ap = await getAutoPilotStatus(projectPath).catch(() => null)
+    if (ap) setAutoPilot(ap)
+  }
+
+  const handleRunAutoPilotNow = async () => {
+    if (!projectPath) return
+    setRunningAutoPilot(true)
+    setFeedback(null)
+    try {
+      const res = await runAutoPilotNow(projectPath)
+      setFeedback({ kind: "ok", text: res.message })
+      await loadAll()
+    } catch (err) {
+      setFeedback({ kind: "err", text: `全自动托管执行失败：${String(err)}` })
+    } finally {
+      setRunningAutoPilot(false)
+    }
+  }
+
+    const handleRebuildIndex = async () => {
     if (!projectPath) return
     setRebuilding(true)
     setFeedback(null)
@@ -308,7 +348,70 @@ export function Sag2Section() {
         </Button>
       </div>
 
-      {feedback && (
+      {/* Auto-Pilot Master Switch Card */}
+      <div className="rounded-xl border border-primary/30 bg-card p-4 shadow-xs space-y-3">
+        <div className="flex items-start justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+              <Sparkles className="h-4 w-4 text-primary" />
+              <span>全自动治理与审核托管（Auto-Pilot）</span>
+            </div>
+            <p className="text-xs text-muted-foreground leading-relaxed">
+              打开总开关后无需人工干预：系统将按周期（及每次手机日报同步落盘后）自动提取新资料、自动写入高共现 [[wikilink]]、自动消化待审核队列并为高频知识盲区生成草稿页。
+            </p>
+          </div>
+          <ToggleSwitch
+            checked={Boolean(config.autoPilotEnabled)}
+            onCheckedChange={(checked) => void handleToggleAutoPilot(checked)}
+            ariaLabel="全自动治理与审核托管总开关"
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/70 pt-3">
+          <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+            <span>巡检周期：</span>
+            <select
+              className="rounded-md border bg-background px-2 py-1 text-xs text-foreground"
+              value={config.autoPilotIntervalMins ?? 30}
+              onChange={(e) => {
+                const mins = Number(e.target.value) || 30
+                const next = { ...config, autoPilotIntervalMins: mins }
+                setConfig(next)
+                void handleSaveConfig(next)
+              }}
+            >
+              <option value={15}>每 15 分钟</option>
+              <option value={30}>每 30 分钟（推荐）</option>
+              <option value={60}>每 1 小时</option>
+              <option value={360}>每 6 小时</option>
+            </select>
+            <span>
+              累计托管 <strong className="text-foreground">{autoPilot?.totalRuns ?? 0}</strong> 次
+              {" · "}自动消化审核 <strong className="text-foreground">{autoPilot?.totalReviewsResolved ?? 0}</strong> 项
+              {" · "}自动连边 <strong className="text-foreground">{autoPilot?.totalLinksApplied ?? 0}</strong> 处
+              {" · "}盲区草稿 <strong className="text-foreground">{autoPilot?.totalDraftsCreated ?? 0}</strong> 篇
+            </span>
+          </div>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => void handleRunAutoPilotNow()}
+            disabled={runningAutoPilot}
+            className="gap-1.5"
+          >
+            <Play className="h-3.5 w-3.5" />
+            {runningAutoPilot ? "正在自动托管..." : "立即托管一次"}
+          </Button>
+        </div>
+        {autoPilot?.lastRunAt && (
+          <div className="text-[11px] text-muted-foreground">
+            上次自动托管：{new Date(autoPilot.lastRunAt).toLocaleString()}
+            {autoPilot.lastMessage ? ` · ${autoPilot.lastMessage}` : ""}
+          </div>
+        )}
+      </div>
+
+            {feedback && (
         <div
           className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-xs ${
             feedback.kind === "ok"

@@ -607,6 +607,7 @@ pub fn run() {
             clip_server::start_clip_server(app.handle().clone());
             api_server::start_api_server(app.handle().clone());
             cloud_sync::engine::start_background_sync_loop(app.handle().clone());
+            sag_index::autopilot::start_autopilot_loop(app.handle().clone());
             let tray_available = match tray::create_tray(app.handle()) {
                 Ok(()) => true,
                 Err(err) => {
@@ -676,6 +677,8 @@ pub fn run() {
             commands::sag_index_cmd::sag_delete_extraction_rule,
             commands::sag_index_cmd::sag_extract_source,
             commands::sag_index_cmd::sag_extract_all_sources,
+            commands::sag_index_cmd::sag_get_autopilot_status,
+            commands::sag_index_cmd::sag_run_autopilot_now,
             commands::search::embedding_fetch,
             commands::search::embedding_fetch_batch,
             commands::search::get_page_links,

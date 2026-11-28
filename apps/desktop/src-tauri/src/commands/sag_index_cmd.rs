@@ -164,3 +164,21 @@ pub async fn sag_extract_all_sources(
     })
     .await
 }
+
+
+#[tauri::command]
+pub fn sag_get_autopilot_status(
+    project_path: String,
+) -> Result<crate::sag_index::autopilot::AutoPilotStatus, String> {
+    Ok(crate::sag_index::autopilot::load_status(std::path::Path::new(&project_path)))
+}
+
+#[tauri::command]
+pub async fn sag_run_autopilot_now(
+    project_path: String,
+) -> Result<crate::sag_index::autopilot::AutoPilotRunReport, String> {
+    let path = std::path::PathBuf::from(project_path);
+    tokio::task::spawn_blocking(move || crate::sag_index::autopilot::run_autopilot_once(&path))
+        .await
+        .map_err(|e| format!("Auto-Pilot task failed: {e}"))?
+}

@@ -510,6 +510,15 @@ async fn run_sync_inner(project_path: &Path) -> Result<CloudSyncRunReport, Strin
         .await;
     }
 
+    // If Auto-Pilot is enabled and new/updated mobile daily reports arrived, run autonomous governance & review
+    if !newly_written_paths.is_empty() && crate::sag_index::load_config(project_path).auto_pilot_enabled {
+        let p_ap = project_path.to_path_buf();
+        let _ = tokio::task::spawn_blocking(move || {
+            let _ = crate::sag_index::autopilot::run_autopilot_once(&p_ap);
+        })
+        .await;
+    }
+
     // Push governance digest & lightweight wiki feed snapshot back to mobile
     let mut feed_pushed = false;
     if cfg.push_digest_to_mobile {

@@ -28,6 +28,68 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.6.19",
+    date: "2026-11-28",
+    highlights: {
+      en: [
+        "Added Auto-Pilot master switch for hands-free autonomous governance and review resolution (periodic background sweeps + automatic run after mobile daily report sync).",
+        "Auto-Pilot automatically extracts new sources, applies Hebbian [[wikilink]] connections, resolves pending reviews, and creates auto-draft pages for high-frequency knowledge gaps.",
+        "Updated built-in changelog to reflect all ArkMind cross-platform releases.",
+      ],
+      zh: [
+        "新增「全自动治理与审核托管（Auto-Pilot）」一键总开关：开启后无需人工干预，支持按周期后台巡检及手机日报同步落盘后自动触发。",
+        "自动托管可全自动完成新资料规则提取、赫布高共现 [[wikilink]] 自动连边、待审核队列自动消化以及高频知识盲区自动建草稿页。",
+        "同步更新内置更新日志，完整记录 ArkMind 系列版本演进。",
+      ],
+    },
+  },
+  {
+    version: "0.6.18",
+    date: "2026-11-28",
+    highlights: {
+      en: [
+        "Added true in-app 1-click update download with real-time progress bar and automatic Windows installer launch.",
+        "Upgraded both the top update banner and Settings -> About to download and launch setup.exe/.msi directly inside ArkMind.",
+      ],
+      zh: [
+        "新增桌面端「应用内一键下载并安装更新」：带实时进度条流式下载 Windows 安装包，下完自动拉起安装程序并完成升级。",
+        "顶部更新横幅与「设置 → 关于」均已升级为应用内一键更新，无需再跳转浏览器手动寻找安装包。",
+      ],
+    },
+  },
+  {
+    version: "0.6.17",
+    date: "2026-11-28",
+    highlights: {
+      en: [
+        "Redesigned ArkMind Desktop with the Warm Paper Minimalist theme and brand-new ArkMind icon set.",
+        "Fixed Windows title bar branding (ArkMind) and redesigned the left navigation rail into 4 clear core pillars with labels.",
+        "Reorganized Settings into 5 clean groups with instant top search and modern ToggleSwitch controls.",
+      ],
+      zh: [
+        "全新升级「暖纸极简风」界面视觉体系与专属 ArkMind 方舟星图全套图标。",
+        "修复 Windows 窗口标题栏显示，左侧主导航重构为带中文短标签的四大核心分组栏，并用柔和提示点替换压迫感 99+ 徽标。",
+        "设置中心 17 项收拢为 5 大清晰分组并新增顶部实时搜索框，同步替换现代 ToggleSwitch 开关组件。",
+      ],
+    },
+  },
+  {
+    version: "0.6.16",
+    date: "2026-11-28",
+    highlights: {
+      en: [
+        "Launched ArkMind unified cross-platform personal knowledge base with built-in Rust WebDAV/Jianguoyun sync engine (no third-party PC sync client required).",
+        "Added one-click mobile pairing URI export, automatic nested WebDAV folder creation (fixing Jianguoyun 409 AncestorsNotFound), and desktop-to-mobile governance digest push.",
+        "Connected GitHub Releases auto-update check for ArkMind Desktop and Android.",
+      ],
+      zh: [
+        "正式推出 ArkMind（知舟）双端一体化个人知识库，内置原生 Rust 坚果云 / WebDAV 后台同步引擎，彻底摆脱坚果云 PC 客户端。",
+        "支持手机日报自动落盘至挂载知识库目录并触发 SAG2 索引、一键生成手机配对串、自动逐级创建云端目录（修复坚果云 409 报错）以及治理简报回传手机端。",
+        "接入双端 GitHub Releases 自动版本检测与发版流水线。",
+      ],
+    },
+  },
+  {
     version: "0.6.13",
     date: "2026-10-21",
     highlights: {

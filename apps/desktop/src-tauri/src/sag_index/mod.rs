@@ -1,3 +1,4 @@
+pub mod autopilot;
 //! SAG2 Fast Indexing & Multi-Hop Retrieval Subsystem for LLM Wiki.
 //!
 //! Combines Zleap-AI/SAG-Wiki's embedded SQLite WAL + Contentless FTS5 + native `sag_bm25`

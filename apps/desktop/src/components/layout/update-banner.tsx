@@ -1,10 +1,10 @@
-import { useCallback } from "react"
+import { useCallback, useState } from "react"
 import { Sparkles, X, Download } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { openUrl } from "@tauri-apps/plugin-opener"
 import { useUpdateStore, shouldShowUpdateBanner } from "@/stores/update-store"
 import { saveUpdateCheckState } from "@/lib/project-store"
-import { toLatestReleaseUrl } from "@/lib/update-check"
+import { downloadAndInstallUpdate, toLatestReleaseUrl, type AppUpdateProgress } from "@/lib/update-check"
 
 /**
  * App-wide update-available banner.
@@ -31,15 +31,25 @@ export function UpdateBanner() {
   const { t } = useTranslation()
   const visible = useUpdateStore((s) => shouldShowUpdateBanner(s))
   const result = useUpdateStore((s) => s.lastResult)
+  const [installing, setInstalling] = useState(false)
+  const [progress, setProgress] = useState<AppUpdateProgress | null>(null)
 
   const handleOpen = useCallback(async () => {
     if (!result || result.kind !== "available") return
-    // Send the user to `/releases/latest`, NOT the tag-specific
-    // page from `release.html_url`. /latest always follows GitHub's
-    // redirect to whatever is currently the most recent release —
-    // robust to (a) a newer release shipping between notification
-    // and click, and (b) the bare `/releases` listing's default
-    // sort not putting newest at the top.
+    if (result.release.installer_url && result.release.installer_name) {
+      setInstalling(true)
+      try {
+        await downloadAndInstallUpdate(
+          result.release.installer_url,
+          result.release.installer_name,
+          setProgress,
+        )
+        return
+      } catch (err) {
+        console.error("[update-banner] in-app update failed, falling back to browser:", err)
+        setInstalling(false)
+      }
+    }
     try {
       await openUrl(toLatestReleaseUrl(result.release.html_url))
     } catch (err) {
@@ -95,7 +105,9 @@ export function UpdateBanner() {
         className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-primary px-3 py-1 text-xs font-medium text-primary-foreground shadow-sm transition-colors hover:bg-primary/90"
       >
         <Download className="h-3.5 w-3.5" />
-        {t("updateBanner.openDownload", { defaultValue: "Open download page" })}
+        {installing
+          ? (progress?.stage === "launching" ? "正在启动安装..." : `下载中 ${progress?.percent ?? 0}%`)
+          : (result.release.installer_url ? "一键下载并安装" : t("updateBanner.openDownload", { defaultValue: "Open download page" }))}
       </button>
       <button
         type="button"

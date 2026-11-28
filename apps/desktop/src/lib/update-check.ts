@@ -14,6 +14,8 @@
  * covers 95% of the value.
  */
 
+import { invoke } from "@tauri-apps/api/core"
+import { listen } from "@tauri-apps/api/event"
 import { getHttpFetch, isFetchNetworkError } from "./tauri-fetch"
 
 /** The subset of the GitHub release API response we care about. */
@@ -51,6 +53,15 @@ export interface GithubRelease {
   body: string              // markdown release notes
   html_url: string          // browser URL for the release page
   published_at: string      // ISO timestamp
+  installer_url?: string    // direct Windows setup.exe / .msi asset URL
+  installer_name?: string   // filename of the installer asset
+}
+
+export interface AppUpdateProgress {
+  downloadedBytes: number
+  totalBytes: number
+  percent: number
+  stage: "connecting" | "downloading" | "launching"
 }
 
 export type UpdateStatus =
@@ -122,17 +133,53 @@ export function saveGithubUpdateToken(token: string): void {
   }
 }
 
+function pickWindowsInstaller(assets: any): { url?: string; name?: string } {
+  if (!Array.isArray(assets)) return {}
+  const exe = assets.find((a: any) => String(a?.name ?? "").toLowerCase().endsWith("-setup.exe"))
+    ?? assets.find((a: any) => String(a?.name ?? "").toLowerCase().endsWith(".exe"))
+  const msi = assets.find((a: any) => String(a?.name ?? "").toLowerCase().endsWith(".msi"))
+  const chosen = exe ?? msi
+  if (!chosen || typeof chosen.browser_download_url !== "string") return {}
+  return { url: chosen.browser_download_url, name: String(chosen.name ?? "ArkMind-setup.exe") }
+}
+
 function toGithubRelease(data: any): GithubRelease | null {
   if (typeof data?.tag_name === "string" && typeof data?.html_url === "string") {
+    const installer = pickWindowsInstaller(data?.assets)
     return {
       tag_name: data.tag_name,
       name: typeof data.name === "string" ? data.name : data.tag_name,
       body: typeof data.body === "string" ? data.body : "",
       html_url: data.html_url,
       published_at: typeof data.published_at === "string" ? data.published_at : "",
+      installer_url: installer.url,
+      installer_name: installer.name,
     }
   }
   return null
+}
+
+export async function downloadAndInstallUpdate(
+  installerUrl: string,
+  installerName: string,
+  onProgress?: (p: AppUpdateProgress) => void,
+): Promise<string> {
+  let unlisten: (() => void) | null = null
+  if (onProgress) {
+    unlisten = await listen<AppUpdateProgress>("app-update-progress", (evt) => {
+      onProgress(evt.payload)
+    })
+  }
+  try {
+    const token = getSavedGithubUpdateToken()
+    return await invoke<string>("download_and_install_update", {
+      downloadUrl: installerUrl,
+      fileName: installerName,
+      githubToken: token || null,
+    })
+  } finally {
+    if (unlisten) unlisten()
+  }
 }
 
 function isDesktopRelease(item: any): boolean {

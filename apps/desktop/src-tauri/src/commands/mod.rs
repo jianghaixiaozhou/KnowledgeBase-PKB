@@ -1,3 +1,4 @@
+pub mod app_update;
 pub mod claude_cli;
 pub mod cloud_sync_cmd;
 mod cli_resolver;

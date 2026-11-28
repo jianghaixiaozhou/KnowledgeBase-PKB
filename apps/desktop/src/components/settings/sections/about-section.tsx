@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button"
 import { ToggleSwitch } from "@/components/ui/toggle-switch"
 import { API_SERVER_HEALTH_URL, API_SERVER_PORT } from "@/lib/api-server-constants"
 import { useUpdateStore, hasAvailableUpdate } from "@/stores/update-store"
-import { checkForUpdates, getSavedGithubUpdateToken, saveGithubUpdateToken, toLatestReleaseUrl } from "@/lib/update-check"
+import { checkForUpdates, downloadAndInstallUpdate, getSavedGithubUpdateToken, saveGithubUpdateToken, toLatestReleaseUrl, type AppUpdateProgress } from "@/lib/update-check"
 import { saveUpdateCheckState } from "@/lib/project-store"
 import { useAppDialog } from "@/stores/app-dialog-store"
 
@@ -180,6 +180,8 @@ export function AboutSection() {
             releaseUrl={updateStore.lastResult.release.html_url}
             releaseName={updateStore.lastResult.release.name}
             releaseBody={updateStore.lastResult.release.body}
+            installerUrl={updateStore.lastResult.release.installer_url}
+            installerName={updateStore.lastResult.release.installer_name}
             onDismiss={handleDismiss}
           />
         )}
@@ -273,6 +275,8 @@ interface UpdateAvailableBannerProps {
   releaseUrl: string
   releaseName: string
   releaseBody: string
+  installerUrl?: string
+  installerName?: string
   onDismiss: () => void
 }
 
@@ -281,8 +285,25 @@ function UpdateAvailableBanner({
   releaseUrl,
   releaseName,
   releaseBody,
+  installerUrl,
+  installerName,
   onDismiss,
 }: UpdateAvailableBannerProps) {
+  const [installing, setInstalling] = useState(false)
+  const [progress, setProgress] = useState<AppUpdateProgress | null>(null)
+  const [installError, setInstallError] = useState<string | null>(null)
+
+  const handleInAppInstall = async () => {
+    if (!installerUrl || !installerName) return
+    setInstalling(true)
+    setInstallError(null)
+    try {
+      await downloadAndInstallUpdate(installerUrl, installerName, setProgress)
+    } catch (err) {
+      setInstallError(String(err))
+      setInstalling(false)
+    }
+  }
   const { t } = useTranslation()
   const appDialog = useAppDialog()
   // Use `/releases/latest` (canonical GitHub redirect to the newest
@@ -334,12 +355,44 @@ function UpdateAvailableBanner({
           {truncated && " …"}
         </pre>
       )}
-      <div className="mt-3 flex items-center gap-2">
-        <Button size="sm" onClick={handleOpen} className="gap-1.5">
-          <Download className="h-3.5 w-3.5" />
-          {t("settings.sections.about.openDownload")}
+      {installing && progress && (
+        <div className="mt-3 space-y-1">
+          <div className="flex items-center justify-between text-xs text-muted-foreground">
+            <span>
+              {progress.stage === "launching"
+                ? "下载完成，正在启动安装程序并重启更新..."
+                : progress.stage === "connecting"
+                  ? "正在连接 GitHub 获取安装包..."
+                  : `正在下载更新包 ${progress.percent}%`}
+            </span>
+            {progress.totalBytes > 0 && (
+              <span>
+                {(progress.downloadedBytes / 1024 / 1024).toFixed(1)} / {(progress.totalBytes / 1024 / 1024).toFixed(1)} MB
+              </span>
+            )}
+          </div>
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-primary/15">
+            <div
+              className="h-full bg-primary transition-all duration-150"
+              style={{ width: `${Math.max(progress.percent, 4)}%` }}
+            />
+          </div>
+        </div>
+      )}
+      {installError && (
+        <div className="mt-2 text-xs text-destructive">{installError}</div>
+      )}
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        {installerUrl && installerName ? (
+          <Button size="sm" onClick={handleInAppInstall} disabled={installing} className="gap-1.5">
+            <Download className="h-3.5 w-3.5" />
+            {installing ? "正在更新..." : "一键下载并安装更新"}
+          </Button>
+        ) : null}
+        <Button size="sm" variant={installerUrl ? "outline" : "default"} onClick={handleOpen} className="gap-1.5">
+          {installerUrl ? "手动打开下载页" : t("settings.sections.about.openDownload")}
         </Button>
-        <Button size="sm" variant="ghost" onClick={onDismiss}>
+        <Button size="sm" variant="ghost" onClick={onDismiss} disabled={installing}>
           {t("settings.sections.about.later")}
         </Button>
       </div>

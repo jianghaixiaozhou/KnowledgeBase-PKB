@@ -657,6 +657,7 @@ pub fn run() {
             commands::project_maintenance::import_project_archive,
             commands::project_maintenance::rebuild_wiki_index,
             commands::search::search_project,
+            commands::app_update::download_and_install_update,
             commands::cloud_sync_cmd::cloud_sync_get_config,
             commands::cloud_sync_cmd::cloud_sync_save_config,
             commands::cloud_sync_cmd::cloud_sync_status,

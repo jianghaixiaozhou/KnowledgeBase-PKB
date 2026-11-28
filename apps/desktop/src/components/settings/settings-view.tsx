@@ -17,6 +17,7 @@ import {
   FileText,
   Zap,
   Cloud,
+  Search,
 } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { invoke } from "@tauri-apps/api/core"
@@ -85,24 +86,60 @@ interface Category {
   icon: typeof Bot
 }
 
-const CATEGORIES: Category[] = [
-  { id: "general", labelKey: "settings.categories.general", icon: Settings },
-  { id: "llm", labelKey: "settings.categories.llm", icon: Bot },
-  { id: "sag2", labelKey: "settings.categories.sag2", icon: Zap },
-  { id: "cloud-sync", labelKey: "settings.categories.cloudSync", icon: Cloud },
-  { id: "embedding", labelKey: "settings.categories.embedding", icon: Binary },
-  { id: "multimodal", labelKey: "settings.categories.multimodal", icon: ImageIcon },
-  { id: "web-search", labelKey: "settings.categories.webSearch", icon: Globe },
-  { id: "network", labelKey: "settings.categories.network", icon: Network },
-  { id: "source-watch", labelKey: "settings.categories.sourceWatch", icon: FolderSync },
-  { id: "scheduled-import", labelKey: "settings.categories.scheduledImport", icon: Clock },
-  { id: "mineru", labelKey: "settings.categories.mineru", icon: FileText },
-  { id: "api-server", labelKey: "settings.categories.apiServer", icon: Server },
-  { id: "output", labelKey: "settings.categories.output", icon: Languages },
-  { id: "interface", labelKey: "settings.categories.interface", icon: Palette },
-  { id: "maintenance", labelKey: "settings.categories.maintenance", icon: Wrench },
-  { id: "changelog", labelKey: "settings.categories.changelog", icon: History },
-  { id: "about", labelKey: "settings.categories.about", icon: Info },
+interface CategoryGroup {
+  id: string
+  title: string
+  items: Category[]
+}
+
+const CATEGORY_GROUPS: CategoryGroup[] = [
+  {
+    id: "sync",
+    title: "账号与跨端同步",
+    items: [
+      { id: "cloud-sync", labelKey: "settings.categories.cloudSync", icon: Cloud },
+    ],
+  },
+  {
+    id: "capture-govern",
+    title: "接入与动态治理",
+    items: [
+      { id: "sag2", labelKey: "settings.categories.sag2", icon: Zap },
+      { id: "source-watch", labelKey: "settings.categories.sourceWatch", icon: FolderSync },
+      { id: "scheduled-import", labelKey: "settings.categories.scheduledImport", icon: Clock },
+    ],
+  },
+  {
+    id: "ai-models",
+    title: "AI 模型引擎",
+    items: [
+      { id: "llm", labelKey: "settings.categories.llm", icon: Bot },
+      { id: "embedding", labelKey: "settings.categories.embedding", icon: Binary },
+      { id: "multimodal", labelKey: "settings.categories.multimodal", icon: ImageIcon },
+      { id: "web-search", labelKey: "settings.categories.webSearch", icon: Globe },
+      { id: "mineru", labelKey: "settings.categories.mineru", icon: FileText },
+    ],
+  },
+  {
+    id: "preferences",
+    title: "外观与偏好",
+    items: [
+      { id: "general", labelKey: "settings.categories.general", icon: Settings },
+      { id: "interface", labelKey: "settings.categories.interface", icon: Palette },
+      { id: "output", labelKey: "settings.categories.output", icon: Languages },
+    ],
+  },
+  {
+    id: "system",
+    title: "集成与系统",
+    items: [
+      { id: "api-server", labelKey: "settings.categories.apiServer", icon: Server },
+      { id: "network", labelKey: "settings.categories.network", icon: Network },
+      { id: "maintenance", labelKey: "settings.categories.maintenance", icon: Wrench },
+      { id: "changelog", labelKey: "settings.categories.changelog", icon: History },
+      { id: "about", labelKey: "settings.categories.about", icon: Info },
+    ],
+  },
 ]
 
 function initialDraft(
@@ -244,7 +281,8 @@ export function SettingsView() {
   // per version.
   const updateAvailable = useUpdateStore((s) => hasAvailableUpdate(s))
 
-  const [active, setActive] = useState<CategoryId>("llm")
+  const [active, setActive] = useState<CategoryId>("cloud-sync")
+  const [settingsQuery, setSettingsQuery] = useState("")
   const [saved, setSaved] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [currentTheme, setCurrentTheme] = useState<AppTheme>("system")
@@ -711,63 +749,85 @@ export function SettingsView() {
     <div className="flex h-full overflow-hidden">
       {/* Sidebar — category nav. Matches the IconSidebar's pill-on-accent
           pattern so the two navigational surfaces feel like one app. */}
-      <aside className="flex w-56 shrink-0 flex-col border-r bg-muted/30">
-        <div className="px-4 pb-2 pt-4 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-          {t("settings.title")}
+      <aside className="flex w-60 shrink-0 flex-col border-r border-sidebar-border bg-sidebar/60">
+        <div className="px-4 pb-2 pt-4">
+          <div className="text-xs font-semibold tracking-wide text-foreground/80">
+            {t("settings.title")}
+          </div>
+          <div className="relative mt-2.5">
+            <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-muted-foreground" />
+            <input
+              type="text"
+              value={settingsQuery}
+              onChange={(e) => setSettingsQuery(e.target.value)}
+              placeholder="搜索设置项..."
+              className="w-full rounded-lg border border-border/90 bg-card py-1.5 pl-8 pr-2.5 text-xs text-foreground placeholder:text-muted-foreground/80 focus:border-primary/60 focus:outline-none focus:ring-2 focus:ring-primary/15"
+            />
+          </div>
         </div>
-        <nav className="flex-1 overflow-y-auto px-2 pb-3">
-          {CATEGORIES.map((c) => {
-            const Icon = c.icon
-            const isActive = c.id === active
-            // Mirror the gear-icon dot inside the settings sidebar
-            // so the user can find which sub-section the update
-            // notification is pointing at. Update info lives in
-            // the About panel, so the dot follows the About row.
-            // Same store, same gating — once dismissed, both
-            // disappear together.
-            const showUpdateDot =
-              c.id === "about" && updateAvailable
+        <nav className="flex-1 overflow-y-auto px-2.5 pb-4 pt-1">
+          {CATEGORY_GROUPS.map((group) => {
+            const q = settingsQuery.trim().toLowerCase()
+            const visibleItems = q
+              ? group.items.filter(
+                  (c) =>
+                    t(c.labelKey).toLowerCase().includes(q) ||
+                    group.title.toLowerCase().includes(q) ||
+                    c.id.toLowerCase().includes(q),
+                )
+              : group.items
+            if (visibleItems.length === 0) return null
             return (
-              <button
-                key={c.id}
-                type="button"
-                onClick={() => setActive(c.id)}
-                aria-current={isActive ? "page" : undefined}
-                className={`group mb-0.5 flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm transition-colors ${
-                  isActive
-                    ? "bg-foreground/[0.08] font-medium text-foreground ring-1 ring-border/70"
-                    : "text-muted-foreground hover:bg-accent/50 hover:text-accent-foreground"
-                }`}
-              >
-                <Icon
-                  className={`h-4 w-4 shrink-0 transition-colors ${
-                    isActive ? "text-primary" : "text-muted-foreground/80 group-hover:text-accent-foreground"
-                  }`}
-                />
-                <span className="truncate">{t(c.labelKey)}</span>
-                {showUpdateDot && (
-                  <span
-                    className="ml-auto h-2 w-2 shrink-0 rounded-full bg-red-500"
-                    aria-label={t("nav.updateAvailable")}
-                    title={t("nav.updateAvailable")}
-                  />
-                )}
-              </button>
+              <div key={group.id} className="mb-3.5">
+                <div className="px-2.5 pb-1 text-[10.5px] font-semibold tracking-wider text-muted-foreground/80">
+                  {group.title}
+                </div>
+                {visibleItems.map((c) => {
+                  const Icon = c.icon
+                  const isActive = c.id === active
+                  const showUpdateDot = c.id === "about" && updateAvailable
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => setActive(c.id)}
+                      aria-current={isActive ? "page" : undefined}
+                      className={`group mb-0.5 flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] transition-all ${
+                        isActive
+                          ? "bg-card font-medium text-foreground shadow-xs ring-1 ring-border/80"
+                          : "text-muted-foreground hover:bg-card/60 hover:text-foreground"
+                      }`}
+                    >
+                      <Icon
+                        className={`h-4 w-4 shrink-0 transition-colors ${
+                          isActive ? "text-primary" : "text-muted-foreground/80 group-hover:text-foreground"
+                        }`}
+                      />
+                      <span className="truncate">{t(c.labelKey)}</span>
+                      {showUpdateDot && (
+                        <span
+                          className="ml-auto h-2 w-2 shrink-0 rounded-full bg-red-500"
+                          aria-label={t("nav.updateAvailable")}
+                          title={t("nav.updateAvailable")}
+                        />
+                      )}
+                    </button>
+                  )
+                })}
+              </div>
             )
           })}
         </nav>
       </aside>
 
       {/* Content */}
-      <div className="flex flex-1 flex-col overflow-hidden">
-        <div className="flex-1 overflow-y-auto px-8 py-6">
-          <div className="mx-auto max-w-2xl">{body}</div>
+      <div className="flex flex-1 flex-col overflow-hidden bg-background">
+        <div className="flex-1 overflow-y-auto px-10 py-7">
+          <div className="mx-auto max-w-3xl">{body}</div>
         </div>
 
-        {/* Global Save bar hidden for sections that persist inline:
-            - "llm" saves per-row on every edit (independent per-preset state)
-            - "about" has no draft-bound fields */}
-        {active !== "about" && active !== "llm" && (
+        {/* Global Save bar hidden for sections that persist inline */}
+        {active !== "about" && active !== "llm" && active !== "cloud-sync" && active !== "sag2" && (
           <div className="shrink-0 border-t bg-background/80 backdrop-blur px-8 py-3">
             <div className="mx-auto flex max-w-2xl items-center justify-between gap-4">
               <p className={`text-xs ${saveError ? "text-destructive" : "text-muted-foreground"}`}>

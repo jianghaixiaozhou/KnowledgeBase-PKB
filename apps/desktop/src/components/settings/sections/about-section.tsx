@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next"
 import { openUrl } from "@tauri-apps/plugin-opener"
 import { apiServerStatus, clipServerStatus } from "@/commands/fs"
 import { Button } from "@/components/ui/button"
+import { ToggleSwitch } from "@/components/ui/toggle-switch"
 import { API_SERVER_HEALTH_URL, API_SERVER_PORT } from "@/lib/api-server-constants"
 import { useUpdateStore, hasAvailableUpdate } from "@/stores/update-store"
 import { checkForUpdates, getSavedGithubUpdateToken, saveGithubUpdateToken, toLatestReleaseUrl } from "@/lib/update-check"
@@ -139,7 +140,7 @@ export function AboutSection() {
         </p>
       </div>
 
-      <div className="rounded-md border divide-y">
+      <div className="rounded-xl border bg-card shadow-xs divide-y">
         {rows.map((r) => (
           <div key={r.label} className="flex items-center justify-between px-4 py-2.5">
             <span className="text-sm text-muted-foreground">{r.label}</span>
@@ -149,7 +150,7 @@ export function AboutSection() {
       </div>
 
       {/* ── Update check card ──────────────────────────────────── */}
-      <div className="space-y-3 rounded-md border p-4">
+      <div className="space-y-3 rounded-xl border bg-card p-4 shadow-xs">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
             <div className="text-sm font-medium">{t("settings.sections.about.updateCheck")}</div>
@@ -196,15 +197,16 @@ export function AboutSection() {
             mainland China) and a colored warning would misleadingly
             look like a bug in the app. */}
 
-        <label className="flex items-center gap-2 text-xs text-muted-foreground">
-          <input
-            type="checkbox"
+        <div className="flex items-center justify-between pt-1">
+          <span className="text-xs text-muted-foreground">
+            {t("settings.sections.about.autoCheck")}
+          </span>
+          <ToggleSwitch
             checked={updateStore.enabled}
-            onChange={handleToggleAutoCheck}
-            className="h-3.5 w-3.5"
+            onCheckedChange={() => void handleToggleAutoCheck()}
+            ariaLabel={t("settings.sections.about.autoCheck")}
           />
-          {t("settings.sections.about.autoCheck")}
-        </label>
+        </div>
 
         <div className="pt-2 border-t space-y-1.5">
           <div className="text-xs text-muted-foreground">
@@ -235,7 +237,7 @@ export function AboutSection() {
         </div>
       </div>
 
-      <div className="rounded-md border p-4 text-sm">
+      <div className="rounded-xl border bg-card p-4 shadow-xs text-sm">
         <div className="font-medium">ArkMind</div>
         <p className="mt-1 text-xs text-muted-foreground">
           {t("settings.sections.about.appDescription")}

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react"
 import { Cloud, Copy, Eye, EyeOff, RefreshCw, CheckCircle2, AlertCircle, Smartphone } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { ToggleSwitch } from "@/components/ui/toggle-switch"
 import { useWikiStore } from "@/stores/wiki-store"
 import {
   exportCloudSyncPairingUri,
@@ -159,7 +160,7 @@ export function CloudSyncSection() {
       </div>
 
       {/* Status Card */}
-      <div className="rounded-lg border bg-muted/30 p-4 text-sm space-y-1.5">
+      <div className="rounded-xl border bg-card p-4 shadow-xs text-sm space-y-1.5">
         <div className="flex items-center justify-between">
           <span className="font-medium">同步状态</span>
           <span className="text-xs text-muted-foreground">
@@ -180,15 +181,17 @@ export function CloudSyncSection() {
 
       {/* Main form */}
       <div className="space-y-4">
-        <label className="flex items-center gap-2 text-sm font-medium cursor-pointer">
-          <input
-            type="checkbox"
-            className="h-4 w-4 rounded border-input"
+        <div className="flex items-center justify-between rounded-xl border bg-card px-4 py-3 shadow-xs">
+          <div>
+            <div className="text-sm font-medium">启用 ArkMind 后台自动同步</div>
+            <div className="text-xs text-muted-foreground">定时拉取手机端每日日报，原子落盘至挂载知识库目录并触发索引</div>
+          </div>
+          <ToggleSwitch
             checked={config.enabled}
-            onChange={(e) => setConfig((c) => ({ ...c, enabled: e.target.checked }))}
+            onCheckedChange={(checked) => setConfig((c) => ({ ...c, enabled: checked }))}
+            ariaLabel="启用 ArkMind 后台自动同步"
           />
-          <span>启用 ArkMind 后台自动同步（手机日报自动落盘入库）</span>
-        </label>
+        </div>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div className="space-y-1.5">
@@ -308,17 +311,19 @@ export function CloudSyncSection() {
           </div>
         </div>
 
-        <label className="flex items-center gap-2 text-sm cursor-pointer">
-          <input
-            type="checkbox"
-            className="h-4 w-4 rounded border-input"
+        <div className="flex items-center justify-between rounded-xl border bg-card px-4 py-3 shadow-xs">
+          <div className="pr-4">
+            <div className="text-sm font-medium">回传治理简报与 Wiki 索引给手机端</div>
+            <div className="text-xs text-muted-foreground">同步推送 attention-digest.md 与轻量索引快照，供 ArkMind 手机端离线消费与检索</div>
+          </div>
+          <ToggleSwitch
             checked={config.pushDigestToMobile}
-            onChange={(e) =>
-              setConfig((c) => ({ ...c, pushDigestToMobile: e.target.checked }))
+            onCheckedChange={(checked) =>
+              setConfig((c) => ({ ...c, pushDigestToMobile: checked }))
             }
+            ariaLabel="回传治理简报与 Wiki 索引给手机端"
           />
-          <span>同时将桌面端动态治理简报与 Wiki 轻量索引回传云端（供 ArkMind 手机端离线消费与检索）</span>
-        </label>
+        </div>
       </div>
 
       {/* Action buttons */}

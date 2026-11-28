@@ -1,6 +1,16 @@
 import { useState, useEffect } from "react"
 import {
-  FileText, FolderOpen, Search, Network, ClipboardCheck, Settings, ArrowLeftRight, ClipboardList, Globe, MessageSquare, Sparkles,
+  FileText,
+  FolderOpen,
+  Search,
+  Network,
+  ClipboardCheck,
+  Settings,
+  ArrowLeftRight,
+  ClipboardList,
+  Globe,
+  MessageSquare,
+  Sparkles,
 } from "lucide-react"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { useWikiStore } from "@/stores/wiki-store"
@@ -17,14 +27,28 @@ import {
 
 type NavView = WikiState["activeView"]
 
-const NAV_ITEMS: { view: NavView; icon: typeof FileText; labelKey: string }[] = [
-  { view: "chat", icon: MessageSquare, labelKey: "nav.chat" },
-  { view: "wiki", icon: FileText, labelKey: "nav.wiki" },
-  { view: "sources", icon: FolderOpen, labelKey: "nav.sources" },
-  { view: "search", icon: Search, labelKey: "nav.search" },
-  { view: "graph", icon: Network, labelKey: "nav.graph" },
-  { view: "lint", icon: ClipboardCheck, labelKey: "nav.lint" },
-  { view: "review", icon: ClipboardList, labelKey: "nav.review" },
+interface NavItem {
+  view: NavView
+  icon: typeof FileText
+  labelKey: string
+  shortLabel: string
+}
+
+const CONSUME_SEARCH_ITEMS: NavItem[] = [
+  { view: "chat", icon: MessageSquare, labelKey: "nav.chat", shortLabel: "问答" },
+  { view: "search", icon: Search, labelKey: "nav.search", shortLabel: "检索" },
+  { view: "wiki", icon: FileText, labelKey: "nav.wiki", shortLabel: "知识" },
+  { view: "graph", icon: Network, labelKey: "nav.graph", shortLabel: "图谱" },
+]
+
+const CAPTURE_ITEMS: NavItem[] = [
+  { view: "sources", icon: FolderOpen, labelKey: "nav.sources", shortLabel: "接入" },
+]
+
+const GOVERN_ITEMS: NavItem[] = [
+  { view: "lint", icon: ClipboardCheck, labelKey: "nav.lint", shortLabel: "治理" },
+  { view: "review", icon: ClipboardList, labelKey: "nav.review", shortLabel: "审核" },
+  { view: "skills", icon: Sparkles, labelKey: "nav.skills", shortLabel: "技能" },
 ]
 
 interface IconSidebarProps {
@@ -37,18 +61,12 @@ export function IconSidebar({ onSwitchProject }: IconSidebarProps) {
   const setActiveView = useWikiStore((s) => s.setActiveView)
   const pendingCount = useReviewStore((s) => s.items.filter((i) => !i.resolved).length)
   const researchPanelOpen = useResearchStore((s) => s.panelOpen)
-  const researchActiveCount = useResearchStore((s) => s.tasks.filter((t) => t.status !== "done" && t.status !== "error").length)
+  const researchActiveCount = useResearchStore((s) =>
+    s.tasks.filter((task) => task.status !== "done" && task.status !== "error").length,
+  )
   const toggleResearchPanel = useResearchStore((s) => s.setPanelOpen)
-  // Use `hasAvailableUpdate` (ignores dismiss state) rather than
-  // `shouldShowUpdateBanner`. The dot is a passive signpost — it
-  // should keep marking the gear as long as the update exists, even
-  // after the user closes the more aggressive top banner. Without
-  // this split, dismissing the banner would silently lose the only
-  // remaining indicator that an update is available, so the user
-  // never finds their way back to it.
   const updateAvailable = useUpdateStore((s) => hasAvailableUpdate(s))
 
-  // Daemon health check
   const [daemonStatus, setDaemonStatus] = useState<string>("starting")
   useEffect(() => {
     const check = async () => {
@@ -71,118 +89,124 @@ export function IconSidebar({ onSwitchProject }: IconSidebarProps) {
     toggleResearchPanel(next.researchPanelOpen)
   }
 
+  const renderNavItem = ({ view, icon: Icon, labelKey, shortLabel }: NavItem) => {
+    const isActive = activeView === view
+    return (
+      <Tooltip key={view}>
+        <TooltipTrigger
+          onClick={() => setActiveView(view)}
+          className={`group relative flex w-14 flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 transition-all ${
+            isActive
+              ? "bg-card text-primary shadow-xs ring-1 ring-border/80"
+              : "text-muted-foreground hover:bg-card/60 hover:text-foreground"
+          }`}
+        >
+          <Icon className={`h-[18px] w-[18px] transition-transform ${isActive ? "scale-[1.03]" : ""}`} />
+          <span className={`text-[10px] leading-tight ${isActive ? "font-semibold text-primary" : "font-medium"}`}>
+            {shortLabel}
+          </span>
+          {view === "review" && pendingCount > 0 && (
+            <span
+              className="absolute right-1.5 top-1 h-2 w-2 rounded-full bg-amber-500 ring-2 ring-sidebar"
+              title={`${pendingCount} 项待审核`}
+            />
+          )}
+        </TooltipTrigger>
+        <TooltipContent side="right">
+          {t(labelKey)}
+          {view === "review" && pendingCount > 0 && ` (${pendingCount})`}
+        </TooltipContent>
+      </Tooltip>
+    )
+  }
+
+  const researchVisible = isResearchPanelVisible(activeView, researchPanelOpen)
+
   return (
     <TooltipProvider delay={300}>
-      <div className="flex h-full w-12 flex-col items-center border-r bg-muted/50 py-2">
-        {/* Logo */}
-        <div className="mb-2 flex items-center justify-center">
+      <div className="flex h-full w-[70px] shrink-0 flex-col items-center border-r border-sidebar-border bg-sidebar py-3 select-none">
+        {/* ArkMind Brand Mark */}
+        <div className="mb-3 flex flex-col items-center gap-1">
           <img
             src={logoImg}
-            alt="LLM Wiki"
-            className="h-8 w-8 rounded-[22%]"
+            alt="ArkMind"
+            className="h-9 w-9 rounded-[24%] shadow-xs ring-1 ring-border/60"
           />
+          <span className="text-[10px] font-semibold tracking-tight text-foreground/80">
+            ArkMind
+          </span>
         </div>
-        {/* Top: main nav items + Deep Research */}
-        <div className="flex flex-1 flex-col items-center gap-1">
-          {NAV_ITEMS.map(({ view, icon: Icon, labelKey }) => (
-            <Tooltip key={view}>
-              <TooltipTrigger
-                onClick={() => setActiveView(view)}
-                className={`relative flex h-10 w-10 items-center justify-center rounded-md transition-colors ${
-                  activeView === view
-                    ? "bg-accent text-accent-foreground"
-                    : "text-muted-foreground hover:bg-accent/50 hover:text-accent-foreground"
-                }`}
-              >
-                <Icon className="h-5 w-5" />
-                {view === "review" && pendingCount > 0 && (
-                  <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-bold text-primary-foreground">
-                    {pendingCount > 99 ? "99+" : pendingCount}
-                  </span>
-                )}
-              </TooltipTrigger>
-              <TooltipContent side="right">
-                {t(labelKey)}
-                {view === "review" && pendingCount > 0 && ` (${pendingCount})`}
-              </TooltipContent>
-            </Tooltip>
-          ))}
-          {/* Deep Research — same row as other nav items */}
+
+        {/* Core Pillars Navigation */}
+        <div className="flex flex-1 flex-col items-center gap-1 overflow-y-auto px-1">
+          {CONSUME_SEARCH_ITEMS.map(renderNavItem)}
+
+          <div className="my-1.5 h-px w-8 bg-border/80" />
+
+          {CAPTURE_ITEMS.map(renderNavItem)}
           <Tooltip>
             <TooltipTrigger
               onClick={handleResearchPanelToggle}
-              className={`relative flex h-10 w-10 items-center justify-center rounded-md transition-colors ${
-                isResearchPanelVisible(activeView, researchPanelOpen)
-                  ? "bg-accent text-accent-foreground"
-                  : "text-muted-foreground hover:bg-accent/50 hover:text-accent-foreground"
+              className={`group relative flex w-14 flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 transition-all ${
+                researchVisible
+                  ? "bg-card text-primary shadow-xs ring-1 ring-border/80"
+                  : "text-muted-foreground hover:bg-card/60 hover:text-foreground"
               }`}
             >
-              <Globe className="h-5 w-5" />
+              <Globe className="h-[18px] w-[18px]" />
+              <span className={`text-[10px] leading-tight ${researchVisible ? "font-semibold text-primary" : "font-medium"}`}>
+                深研
+              </span>
               {researchActiveCount > 0 && (
-                <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-blue-500 px-1 text-[10px] font-bold text-white">
-                  {researchActiveCount}
-                </span>
+                <span className="absolute right-1.5 top-1 h-2 w-2 rounded-full bg-primary ring-2 ring-sidebar" />
               )}
             </TooltipTrigger>
             <TooltipContent side="right">{t("research.title")}</TooltipContent>
           </Tooltip>
-          <Tooltip>
-            <TooltipTrigger
-              onClick={() => setActiveView("skills")}
-              className={`relative flex h-10 w-10 items-center justify-center rounded-md transition-colors ${
-                activeView === "skills"
-                  ? "bg-accent text-accent-foreground"
-                  : "text-muted-foreground hover:bg-accent/50 hover:text-accent-foreground"
-              }`}
-            >
-              <Sparkles className="h-5 w-5" />
-            </TooltipTrigger>
-            <TooltipContent side="right">{t("nav.skills")}</TooltipContent>
-          </Tooltip>
+
+          <div className="my-1.5 h-px w-8 bg-border/80" />
+
+          {GOVERN_ITEMS.map(renderNavItem)}
         </div>
-        {/* Bottom: daemon status + settings + switch project */}
-        <div className="flex flex-col items-center gap-1 pb-1">
-          {/* Daemon status indicator */}
+
+        {/* Bottom: service status + settings + switch vault */}
+        <div className="mt-2 flex flex-col items-center gap-1 border-t border-border/70 pt-2">
           <Tooltip>
-            <TooltipTrigger className="flex h-6 w-6 items-center justify-center">
+            <TooltipTrigger className="flex h-5 w-5 items-center justify-center">
               <span
-                className={`h-2.5 w-2.5 rounded-full ${
-                  daemonStatus === "running" ? "bg-emerald-500" :
-                  daemonStatus === "starting" ? "bg-amber-400 animate-pulse" :
-                  daemonStatus === "port_conflict" ? "bg-red-500" :
-                  "bg-red-500 animate-pulse"
+                className={`h-2 w-2 rounded-full ${
+                  daemonStatus === "running"
+                    ? "bg-emerald-500"
+                    : daemonStatus === "starting"
+                      ? "bg-amber-400 animate-pulse"
+                      : "bg-red-500"
                 }`}
               />
             </TooltipTrigger>
             <TooltipContent side="right">
-              {daemonStatus === "running" && "Clip server running"}
-              {daemonStatus === "starting" && "Clip server starting..."}
-              {daemonStatus === "port_conflict" && "Port 19827 is occupied. Web Clipper unavailable."}
-              {daemonStatus === "error" && "Clip server error. Restarting..."}
+              {daemonStatus === "running" && "剪藏与本地服务运行中"}
+              {daemonStatus === "starting" && "本地服务启动中..."}
+              {daemonStatus === "port_conflict" && "19827 端口被占用，网页剪藏不可用"}
+              {daemonStatus === "error" && "本地服务异常，正在重试..."}
             </TooltipContent>
           </Tooltip>
+
           <Tooltip>
             <TooltipTrigger
               onClick={() => setActiveView("settings")}
-              className={`relative flex h-10 w-10 items-center justify-center rounded-md transition-colors ${
+              className={`relative flex w-14 flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 transition-all ${
                 activeView === "settings"
-                  ? "bg-accent text-accent-foreground"
-                  : "text-muted-foreground hover:bg-accent/50 hover:text-accent-foreground"
+                  ? "bg-card text-primary shadow-xs ring-1 ring-border/80"
+                  : "text-muted-foreground hover:bg-card/60 hover:text-foreground"
               }`}
             >
-              <Settings className="h-5 w-5" />
+              <Settings className="h-[18px] w-[18px]" />
+              <span className={`text-[10px] leading-tight ${activeView === "settings" ? "font-semibold text-primary" : "font-medium"}`}>
+                设置
+              </span>
               {updateAvailable && (
-                // Update-available indicator on the Settings gear.
-                // Smaller (8px / `h-2 w-2`) so it doesn't shout —
-                // the top banner is already the loud surface; this
-                // dot is just a quiet "where to go" signpost. Red
-                // (vs. previous primary-blue) gives it enough
-                // visual contrast that it's still noticeable
-                // against the gear icon despite the small size.
-                // Dismissed versions clear it automatically via
-                // shouldShowUpdateBanner.
                 <span
-                  className="absolute right-1 top-1 h-2 w-2 rounded-full bg-red-500 ring-2 ring-muted/50"
+                  className="absolute right-2 top-1 h-2 w-2 rounded-full bg-red-500 ring-2 ring-sidebar"
                   title={t("nav.updateAvailable")}
                 />
               )}
@@ -193,12 +217,14 @@ export function IconSidebar({ onSwitchProject }: IconSidebarProps) {
               {updateAvailable ? t("nav.updateAvailableSuffix") : ""}
             </TooltipContent>
           </Tooltip>
+
           <Tooltip>
             <TooltipTrigger
               onClick={onSwitchProject}
-              className="flex h-10 w-10 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/50 hover:text-accent-foreground"
+              className="flex w-14 flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-muted-foreground transition-all hover:bg-card/60 hover:text-foreground"
             >
-              <ArrowLeftRight className="h-5 w-5" />
+              <ArrowLeftRight className="h-[17px] w-[17px]" />
+              <span className="text-[10px] font-medium leading-tight">切换</span>
             </TooltipTrigger>
             <TooltipContent side="right">{t("nav.switchProject")}</TooltipContent>
           </Tooltip>

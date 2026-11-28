@@ -4,7 +4,11 @@
       {
         "label": "main",
         "hiddenTitle": false,
-        "titleBarStyle": "Visible"
+        "titleBarStyle": "Visible",
+        "title": "ArkMind",
+        "width": 1280,
+        "height": 840,
+        "resizable": true
       }
     ]
   },

@@ -4,7 +4,9 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import java.net.URI;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -80,6 +82,7 @@ final class AppConfig {
 
     private static final String KEY_SOURCES_CSV = "enabled_sources_csv";
     private static final String KEY_CUSTOM_CCWORK = "custom_ccwork_pkgs";
+    private static final String KEY_MONITORED_APPS_JSON = "monitored_apps_json";
 
     private static final String KEY_SYNC_MODE = "sync_mode";
     private static final String KEY_DAILY_HOUR = "daily_hour";
@@ -706,21 +709,77 @@ final class AppConfig {
 
     List<String> getEnabledSources() {
         String raw = prefs.getString(KEY_SOURCES_CSV, null);
+        List<String> ordered = new ArrayList<String>();
         if (raw == null) {
-            return new ArrayList<String>(SourceCatalog.ALL_SOURCES);
-        }
-        Set<String> set = new LinkedHashSet<String>();
-        for (String tok : raw.split(",")) {
-            String t = tok.trim();
-            if (SourceCatalog.ALL_SOURCES.contains(t)) {
-                set.add(t);
+            ordered.addAll(SourceCatalog.ALL_SOURCES);
+        } else {
+            Set<String> set = new LinkedHashSet<String>();
+            for (String tok : raw.split(",")) {
+                String t = tok.trim();
+                if (SourceCatalog.ALL_SOURCES.contains(t)) {
+                    set.add(t);
+                }
+            }
+            for (String src : SourceCatalog.ALL_SOURCES) {
+                if (set.contains(src)) ordered.add(src);
             }
         }
-        List<String> ordered = new ArrayList<String>();
-        for (String src : SourceCatalog.ALL_SOURCES) {
-            if (set.contains(src)) ordered.add(src);
+        Map<String, String> customApps = getMonitoredAppsMap();
+        for (Map.Entry<String, String> entry : customApps.entrySet()) {
+            SourceCatalog.registerAppLabel(entry.getKey(), entry.getValue());
+            ordered.add(SourceCatalog.appSourceId(entry.getKey()));
         }
         return ordered;
+    }
+
+    Map<String, String> getMonitoredAppsMap() {
+        Map<String, String> map = new LinkedHashMap<String, String>();
+        String raw = prefs.getString(KEY_MONITORED_APPS_JSON, "");
+        if (raw == null || raw.trim().isEmpty()) return map;
+        try {
+            JSONObject obj = new JSONObject(raw);
+            java.util.Iterator<String> it = obj.keys();
+            while (it.hasNext()) {
+                String pkg = it.next();
+                if (pkg == null || pkg.trim().isEmpty()) continue;
+                String label = obj.optString(pkg, pkg).trim();
+                if (label.isEmpty()) label = pkg;
+                map.put(pkg.trim(), label);
+                SourceCatalog.registerAppLabel(pkg.trim(), label);
+            }
+        } catch (Exception ignored) {
+        }
+        return map;
+    }
+
+    boolean isAppMonitored(String pkg) {
+        if (pkg == null || pkg.trim().isEmpty()) return false;
+        return getMonitoredAppsMap().containsKey(pkg.trim());
+    }
+
+    int getMonitoredAppCount() {
+        return getMonitoredAppsMap().size();
+    }
+
+    void setAppMonitored(String pkg, String label, boolean enabled) {
+        if (pkg == null || pkg.trim().isEmpty()) return;
+        String cleanPkg = pkg.trim();
+        Map<String, String> map = getMonitoredAppsMap();
+        if (enabled) {
+            String cleanLabel = (label == null || label.trim().isEmpty()) ? cleanPkg : label.trim();
+            map.put(cleanPkg, cleanLabel);
+            SourceCatalog.registerAppLabel(cleanPkg, cleanLabel);
+        } else {
+            map.remove(cleanPkg);
+        }
+        JSONObject obj = new JSONObject();
+        for (Map.Entry<String, String> e : map.entrySet()) {
+            try {
+                obj.put(e.getKey(), e.getValue());
+            } catch (Exception ignored) {
+            }
+        }
+        prefs.edit().putString(KEY_MONITORED_APPS_JSON, obj.toString()).apply();
     }
 
     List<String> getEnabledSourceLabels() {

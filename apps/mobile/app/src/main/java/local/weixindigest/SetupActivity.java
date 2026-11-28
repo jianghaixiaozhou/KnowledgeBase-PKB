@@ -1000,6 +1000,17 @@ public final class SetupActivity extends Activity {
         healthSrcRow.addView(healthSourceSwitch);
         sourceCard.addView(healthSrcRow);
 
+        sourceCard.addView(UiStyle.createHairline(this, 6, 8));
+        Button manageAllAppsBtn = UiStyle.createTonalButton(this, "管理全部手机应用通知监控（自动扫描本机应用）");
+        manageAllAppsBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showInstalledAppsMonitorDialog();
+            }
+        });
+        sourceCard.addView(manageAllAppsBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
         sourceCard.addView(UiStyle.createHairline(this, 8, 8));
         TextView ccworkLink = new TextView(this);
         ccworkLink.setText("核对 / 自定义「云上协同」包名 ›");
@@ -6147,6 +6158,143 @@ public final class SetupActivity extends Activity {
                     }
                 })
                 .setNegativeButton("关闭", null)
+                .show();
+    }
+
+    private void showInstalledAppsMonitorDialog() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(14);
+        root.setPadding(pad, dp(8), pad, dp(8));
+
+        final EditText searchInput = new EditText(this);
+        searchInput.setHint("搜索手机已安装应用（如 钉钉、飞书、企微、短信…）");
+        root.addView(searchInput);
+
+        final CheckBox showSysCb = new CheckBox(this);
+        showSysCb.setText("显示系统应用");
+        showSysCb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        showSysCb.setTextColor(UiStyle.TEXT_SECONDARY);
+        root.addView(showSysCb);
+
+        final TextView countHint = UiStyle.createSubtleText(this, "正在扫描手机已安装应用...");
+        countHint.setPadding(0, dp(4), 0, dp(6));
+        root.addView(countHint);
+
+        final LinearLayout listContainer = new LinearLayout(this);
+        listContainer.setOrientation(LinearLayout.VERTICAL);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(listContainer);
+        root.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(360)));
+
+        final java.util.List<InstalledAppScanner.AppEntry> allApps = new java.util.ArrayList<InstalledAppScanner.AppEntry>();
+
+        final Runnable renderList = new Runnable() {
+            @Override
+            public void run() {
+                listContainer.removeAllViews();
+                String q = searchInput.getText().toString().trim().toLowerCase(java.util.Locale.ROOT);
+                AppConfig cfg = AppConfig.get(SetupActivity.this);
+                int shown = 0;
+                int enabledCount = 0;
+                for (final InstalledAppScanner.AppEntry entry : allApps) {
+                    boolean enabled = InstalledAppScanner.isEntryEnabled(cfg, entry);
+                    if (enabled) enabledCount++;
+                    if (!q.isEmpty()
+                            && !entry.label.toLowerCase(java.util.Locale.ROOT).contains(q)
+                            && !entry.packageName.toLowerCase(java.util.Locale.ROOT).contains(q)) {
+                        continue;
+                    }
+                    shown++;
+                    LinearLayout row = new LinearLayout(SetupActivity.this);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    row.setGravity(Gravity.CENTER_VERTICAL);
+                    row.setPadding(0, dp(6), 0, dp(6));
+
+                    LinearLayout col = new LinearLayout(SetupActivity.this);
+                    col.setOrientation(LinearLayout.VERTICAL);
+                    TextView nameTv = new TextView(SetupActivity.this);
+                    nameTv.setText(entry.label + (entry.builtInSource != null ? "（内置优化）" : ""));
+                    nameTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+                    nameTv.setTypeface(Typeface.DEFAULT_BOLD);
+                    nameTv.setTextColor(UiStyle.TEXT_PRIMARY);
+                    col.addView(nameTv);
+
+                    TextView pkgTv = UiStyle.createSubtleText(SetupActivity.this, entry.packageName);
+                    pkgTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+                    col.addView(pkgTv);
+
+                    row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                    Switch sw = new Switch(SetupActivity.this);
+                    sw.setChecked(enabled);
+                    sw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+                        @Override
+                        public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                            AppConfig c = AppConfig.get(SetupActivity.this);
+                            InstalledAppScanner.setEntryEnabled(c, entry, isChecked);
+                            if (entry.builtInSource != null && sourceSwitches.containsKey(entry.builtInSource)) {
+                                sourceSwitches.get(entry.builtInSource).setChecked(isChecked);
+                            }
+                            refreshStatus();
+                        }
+                    });
+                    row.addView(sw);
+                    listContainer.addView(row);
+                    listContainer.addView(UiStyle.createHairline(SetupActivity.this, 2, 2));
+                }
+                countHint.setText("共扫描到 " + allApps.size() + " 个应用 · 已开启监控 " + enabledCount + " 个"
+                        + (q.isEmpty() ? "" : (" · 当前匹配 " + shown + " 个")));
+            }
+        };
+
+        final Runnable triggerScan = new Runnable() {
+            @Override
+            public void run() {
+                final boolean includeSys = showSysCb.isChecked();
+                countHint.setText("正在扫描手机已安装应用...");
+                new Thread(new Runnable() {
+                    @Override
+                    public void run() {
+                        final java.util.List<InstalledAppScanner.AppEntry> scanned =
+                                InstalledAppScanner.scanApps(SetupActivity.this, includeSys);
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                allApps.clear();
+                                allApps.addAll(scanned);
+                                renderList.run();
+                            }
+                        });
+                    }
+                }).start();
+            }
+        };
+
+        searchInput.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(android.text.Editable s) { renderList.run(); }
+        });
+        showSysCb.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                triggerScan.run();
+            }
+        });
+
+        triggerScan.run();
+
+        new AlertDialog.Builder(this)
+                .setTitle("通知监控应用管理")
+                .setView(root)
+                .setPositiveButton("完成", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        refreshStatus();
+                    }
+                })
                 .show();
     }
 }

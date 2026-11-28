@@ -272,7 +272,13 @@ public final class WeixinListener extends NotificationListenerService {
             }
 
             String source = SourceCatalog.classifyPackage(pkg, cfg.getCustomCcworkPkgs());
-            if (source == null) return;
+            if (source == null) {
+                if (cfg.isAppMonitored(pkg)) {
+                    source = SourceCatalog.appSourceId(pkg);
+                } else {
+                    return;
+                }
+            }
 
             String selfName = resolveSelfName(extras);
             Parcelable[] packed = extras.getParcelableArray(Notification.EXTRA_MESSAGES);

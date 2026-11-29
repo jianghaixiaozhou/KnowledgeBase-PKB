@@ -130,21 +130,62 @@ pub async fn download_and_install_update(
 
     #[cfg(target_os = "windows")]
     {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+        let current_pid = std::process::id();
+        let current_exe = std::env::current_exe()
+            .ok()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let dest_str = dest_path.to_string_lossy().into_owned();
         let lower = safe_name.to_ascii_lowercase();
-        let spawn_res = if lower.ends_with(".msi") {
-            std::process::Command::new("msiexec")
-                .arg("/i")
-                .arg(&dest_path)
-                .spawn()
+
+        let install_cmd = if lower.ends_with(".msi") {
+            format!("msiexec /i "{dest_str}" /passive /norestart")
         } else {
-            std::process::Command::new(&dest_path).spawn()
+            // NSIS /S performs a silent in-place overwrite upgrade with zero uninstall prompts
+            format!(""{dest_str}" /S")
         };
+
+        let relaunch_line = if !current_exe.is_empty() {
+            format!("if exist "{current_exe}" start "" "{current_exe}"")
+        } else {
+            String::new()
+        };
+
+        let script_path = updates_dir.join("arkmind-apply-update.cmd");
+        let script_body = format!(
+            "@echo off
+             setlocal
+             set RETRIES=0
+             :waitloop
+             tasklist /FI "PID eq {current_pid}" 2>NUL | find /I "{current_pid}" >NUL
+             if errorlevel 1 goto doinstall
+             set /a RETRIES+=1
+             if %RETRIES% GEQ 20 goto doinstall
+             ping -n 2 127.0.0.1 >NUL
+             goto waitloop
+             :doinstall
+             {install_cmd}
+             ping -n 2 127.0.0.1 >NUL
+             {relaunch_line}
+             del "%~f0" >NUL 2>&1
+"
+        );
+        fs::write(&script_path, script_body.as_bytes())
+            .map_err(|e| format!("写入自动升级脚本失败：{e}"))?;
+
+        let spawn_res = std::process::Command::new("cmd")
+            .args(["/C", &script_path.to_string_lossy()])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn();
         if let Err(err) = spawn_res {
-            return Err(format!("启动安装程序失败：{err}"));
+            return Err(format!("启动静默覆盖升级失败：{err}"));
         }
         let app_exit = app.clone();
         tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(500)).await;
+            tokio::time::sleep(Duration::from_millis(250)).await;
             app_exit.exit(0);
         });
     }

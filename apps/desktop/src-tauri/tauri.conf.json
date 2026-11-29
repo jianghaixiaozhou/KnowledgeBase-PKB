@@ -41,6 +41,15 @@
       "icons/icon.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "displayLanguageSelector": false
+      },
+      "wix": {
+        "upgradeCode": "8a9e3c14-7f42-4d91-9b30-2c7e5d6a1f08"
+      }
+    }
   }
 }

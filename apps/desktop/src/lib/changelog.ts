@@ -28,6 +28,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.6.20",
+    date: "2026-11-29",
+    highlights: {
+      en: [
+        "Upgraded Windows in-app update to true silent in-place overwrite (/S) with automatic process wait and auto-relaunch — no more manual uninstall prompts.",
+        "Pinned WiX MSI upgradeCode and NSIS currentUser installMode for seamless upgrades.",
+      ],
+      zh: [
+        "桌面端应用内更新升级为「静默原地覆盖升级 + 自动重启」：等待旧进程释放后静默覆盖安装并自动重启进入新版，彻底告别每次手动卸载再重装。",
+        "固定 Windows 安装器升级标识（WiX upgradeCode 与 NSIS currentUser 模式），确保后续版本无缝平滑覆盖。",
+      ],
+    },
+  },
+  {
     version: "0.6.19",
     date: "2026-11-28",
     highlights: {

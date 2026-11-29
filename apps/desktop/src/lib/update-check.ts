@@ -217,14 +217,22 @@ export async function fetchLatestRelease(
     const httpFetch = await getHttpFetch()
     // Query recent releases first so mobile-only releases do not mask desktop releases
     const listResp = await httpFetch(
-      `https://api.github.com/repos/${repo}/releases?per_page=10`,
+      `https://api.github.com/repos/${repo}/releases?per_page=20`,
       { method: "GET", headers },
     )
     if (listResp.ok) {
       const list = await listResp.json()
       if (Array.isArray(list)) {
-        const match = list.find(isDesktopRelease)
-        if (match) return toGithubRelease(match)
+        let best: GithubRelease | null = null
+        for (const item of list) {
+          if (!isDesktopRelease(item)) continue
+          const rel = toGithubRelease(item)
+          if (!rel) continue
+          if (!best || isNewer(rel.tag_name, best.tag_name)) {
+            best = rel
+          }
+        }
+        if (best) return best
       }
     }
     const resp = await httpFetch(

@@ -18,6 +18,9 @@ import { ToggleSwitch } from "@/components/ui/toggle-switch"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { useWikiStore } from "@/stores/wiki-store"
+import { useReviewStore } from "@/stores/review-store"
+import { loadReviewItems } from "@/lib/persist"
+import { refreshProjectFileTree } from "@/lib/project-file-tree-refresh"
 import {
   deleteExtractionRule,
   extractAllSources,
@@ -159,6 +162,33 @@ export function Sag2Section() {
     }
   }
 
+  const syncReviewsAfterAutoPilot = async () => {
+    if (!projectPath) return
+    try {
+      const freshReviews = await loadReviewItems(projectPath)
+      useReviewStore.getState().setItems(freshReviews)
+      await refreshProjectFileTree(projectPath)
+    } catch {
+      // ignore refresh race
+    }
+  }
+
+  const handleRunAutoPilotNow = async () => {
+    if (!projectPath) return
+    setRunningAutoPilot(true)
+    setFeedback(null)
+    try {
+      const res = await runAutoPilotNow(projectPath)
+      setFeedback({ kind: "ok", text: res.message })
+      await syncReviewsAfterAutoPilot()
+      await loadAll()
+    } catch (err) {
+      setFeedback({ kind: "err", text: `全自动托管执行失败：${String(err)}` })
+    } finally {
+      setRunningAutoPilot(false)
+    }
+  }
+
   const handleToggleAutoPilot = async (enabled: boolean) => {
     if (!projectPath) return
     const nextConfig: SagSearchConfig = {
@@ -170,22 +200,11 @@ export function Sag2Section() {
       autoExtractOnUpload: enabled ? true : config.autoExtractOnUpload,
     }
     await handleSaveConfig(nextConfig)
-    const ap = await getAutoPilotStatus(projectPath).catch(() => null)
-    if (ap) setAutoPilot(ap)
-  }
-
-  const handleRunAutoPilotNow = async () => {
-    if (!projectPath) return
-    setRunningAutoPilot(true)
-    setFeedback(null)
-    try {
-      const res = await runAutoPilotNow(projectPath)
-      setFeedback({ kind: "ok", text: res.message })
-      await loadAll()
-    } catch (err) {
-      setFeedback({ kind: "err", text: `全自动托管执行失败：${String(err)}` })
-    } finally {
-      setRunningAutoPilot(false)
+    if (enabled) {
+      await handleRunAutoPilotNow()
+    } else {
+      const ap = await getAutoPilotStatus(projectPath).catch(() => null)
+      if (ap) setAutoPilot(ap)
     }
   }
 
@@ -835,7 +854,7 @@ export function Sag2Section() {
               onChange={(e) => setConfig({ ...config, autoGovernanceEnabled: e.target.checked })}
               className="rounded border-input"
             />
-            <span>自动周期治理（每 {config.autoGovernanceEveryNQueries} 次检索触发）</span>
+            <span>智能时机自动治理（按盲区 / 跨页共现 / 热度信号自适应触发，含 5 分钟防抖冷却）</span>
           </label>
           <label className="flex items-center gap-2 cursor-pointer">
             <input

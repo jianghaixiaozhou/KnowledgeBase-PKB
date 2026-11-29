@@ -293,7 +293,7 @@ final class AppUpdater {
             }
             String token = cfg.getUpdateGithubToken().trim();
             String auth = token.isEmpty() ? null : ("Bearer " + token);
-            URL listUrl = new URL("https://api.github.com/repos/" + repo + "/releases?per_page=10");
+            URL listUrl = new URL("https://api.github.com/repos/" + repo + "/releases?per_page=20");
             String listJson = WebDavClient.downloadText(listUrl, auth);
             UpdateInfo found = null;
             if (listJson != null && listJson.trim().startsWith("[")) {
@@ -302,8 +302,10 @@ final class AppUpdater {
                     JSONObject rel = arr.optJSONObject(i);
                     if (rel == null || rel.optBoolean("draft", false)) continue;
                     try {
-                        found = parseGithubReleaseJson(rel.toString(), token);
-                        break;
+                        UpdateInfo cand = parseGithubReleaseJson(rel.toString(), token);
+                        if (found == null || isNewer(cand.versionCode, cand.versionName, found.versionCode, found.versionName)) {
+                            found = cand;
+                        }
                     } catch (Exception ignored) {
                         // Skip desktop-only releases without .apk assets
                     }

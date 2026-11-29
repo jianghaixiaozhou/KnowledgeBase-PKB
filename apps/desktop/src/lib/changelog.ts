@@ -28,6 +28,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.6.21",
+    date: "2026-11-29",
+    highlights: {
+      en: [
+        "Replaced rigid 'every 5 queries' governance trigger with a Signal-Driven Adaptive Governance engine (knowledge gap burst, cross-doc co-retrieval / multi-hop structural signals, and 5-minute anti-thrash cooldown).",
+      ],
+      zh: [
+        "重构自动治理触发机制：取消死板的「固定每 5 次检索触发」，升级为「信号驱动自适应治理」（按知识盲区爆发、跨页共现/多跳结构信号与 5 分钟防抖冷却智能触发，避免无效空转并加速盲区响应）。",
+      ],
+    },
+  },
+  {
     version: "0.6.20",
     date: "2026-11-29",
     highlights: {

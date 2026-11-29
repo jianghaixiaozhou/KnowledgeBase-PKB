@@ -297,8 +297,75 @@ pub fn load_attention_boosts(
         .unwrap_or_default()
 }
 
-/// Record search telemetry & co-retrieval edges; automatically runs a governance cycle
-/// every `auto_governance_every_n_queries` searches when enabled.
+#[derive(Default)]
+struct AdaptiveGovTracker {
+    last_run_at: Option<Instant>,
+    signal_score: usize,
+    gap_hits: std::collections::HashMap<String, usize>,
+}
+
+static ADAPTIVE_GOV_STATE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, AdaptiveGovTracker>>> =
+    std::sync::OnceLock::new();
+
+fn should_trigger_adaptive_governance(
+    project_key: &str,
+    query: &str,
+    hit_count: usize,
+    top_score: f64,
+    max_hop: usize,
+    min_gap_queries: usize,
+) -> Option<&'static str> {
+    let norm_q = query.trim().to_lowercase();
+    if norm_q.chars().count() < 2 {
+        return None;
+    }
+    let map_lock = ADAPTIVE_GOV_STATE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    let Ok(mut map) = map_lock.lock() else {
+        return None;
+    };
+    let tracker = map.entry(project_key.to_string()).or_default();
+    let elapsed_secs = tracker
+        .last_run_at
+        .map(|t| t.elapsed().as_secs())
+        .unwrap_or(u64::MAX);
+
+    let is_gap = hit_count == 0 || top_score < 0.35;
+    if is_gap {
+        let cnt = tracker.gap_hits.entry(norm_q).or_insert(0);
+        *cnt += 1;
+        tracker.signal_score += 3;
+        // Signal A: Repeated knowledge gap triggers promptly (90s anti-thrash floor)
+        if *cnt >= min_gap_queries.max(2) && elapsed_secs >= 90 {
+            tracker.last_run_at = Some(Instant::now());
+            tracker.signal_score = 0;
+            tracker.gap_hits.clear();
+            return Some("knowledge-gap");
+        }
+    } else if hit_count >= 2 || max_hop >= 1 {
+        // Signal B: Multi-doc co-retrieval / multi-hop structural signal
+        tracker.signal_score += 2;
+    }
+
+    // Signal C: Accumulated structural/attention drift + 5-min anti-thrash cooldown
+    if tracker.signal_score >= 6 && elapsed_secs >= 300 {
+        tracker.last_run_at = Some(Instant::now());
+        tracker.signal_score = 0;
+        return Some("structural-signal");
+    }
+
+    // Fallback safety sweep after 30 minutes if any meaningful signal accumulated
+    if tracker.signal_score >= 2 && elapsed_secs >= 1800 {
+        tracker.last_run_at = Some(Instant::now());
+        tracker.signal_score = 0;
+        return Some("periodic-drift");
+    }
+
+    None
+}
+
+/// Record search telemetry & co-retrieval edges; adaptively triggers governance
+/// based on real signals (knowledge gaps, cross-document co-retrieval, attention drift)
+/// with anti-thrash cooldown instead of a rigid fixed-count schedule.
 pub fn record_search_attention(
     project_path: &Path,
     query: &str,
@@ -311,15 +378,32 @@ pub fn record_search_attention(
     let Ok(store) = get_or_open_store(project_path) else {
         return;
     };
-    let query_count = store
-        .with_conn_mut(|conn| {
-            attention::record_search_event(conn, query, hit_paths, top_score, used_jev, max_hop)
-        })
-        .unwrap_or(0);
-    let interval = cfg.auto_governance_every_n_queries.max(1) as i64;
-    if cfg.auto_governance_enabled && query_count > 0 && query_count % interval == 0 {
-        if let Err(err) = governance::run_governance_cycle(project_path, &store, &cfg, None) {
-            eprintln!("[SAG2 Governance] auto cycle failed: {err}");
+    let _ = store.with_conn_mut(|conn| {
+        attention::record_search_event(conn, query, hit_paths, top_score, used_jev, max_hop)
+    });
+    if !cfg.auto_governance_enabled {
+        return;
+    }
+    let key = project_path
+        .to_string_lossy()
+        .replace('\', "/")
+        .trim_end_matches('/')
+        .to_string();
+    if let Some(reason) = should_trigger_adaptive_governance(
+        &key,
+        query,
+        hit_paths.len(),
+        top_score,
+        max_hop,
+        cfg.governance_min_gap_queries,
+    ) {
+        eprintln!("[SAG2 Governance] adaptive trigger fired ({reason}) for query={query:?}");
+        if cfg.auto_pilot_enabled {
+            if let Err(err) = autopilot::run_autopilot_once(project_path) {
+                eprintln!("[SAG2 Auto-Pilot] adaptive cycle failed: {err}");
+            }
+        } else if let Err(err) = governance::run_governance_cycle(project_path, &store, &cfg, None) {
+            eprintln!("[SAG2 Governance] adaptive cycle failed: {err}");
         }
     }
 }

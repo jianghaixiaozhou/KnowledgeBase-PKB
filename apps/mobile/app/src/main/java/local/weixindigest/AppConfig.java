@@ -17,6 +17,7 @@ final class AppConfig {
     private static final String PREFS_NAME = "private_settings";
 
     private static final String KEY_WEBDAV_URL = "webdav_url";
+    private static final String KEY_AUTO_DYNAMIC_TODO = "auto_dynamic_todo_enabled";
     private static final String KEY_WEBDAV_USER = "webdav_user";
     private static final String KEY_WEBDAV_PASS = "webdav_pass";
     private static final String KEY_WEBDAV_ORGANIZE_YM = "webdav_organize_ym";

@@ -32,6 +32,9 @@ const MAX_SOURCE_SCAN: usize = 5_000;
 pub struct ExtractionRule {
     pub id: String,
     pub name: String,
+    /// Summarized extraction theme used as the subfolder name under `raw/extracted/<theme>/` and `wiki/extracted/<theme>/`.
+    #[serde(default)]
+    pub theme: String,
     #[serde(default)]
     pub description: String,
     /// `"default"` | `"user"` | `"attention-auto"` | `"volume-auto"`
@@ -88,6 +91,7 @@ impl ExtractionRule {
         Self {
             id: "default-summary".to_string(),
             name: "默认结构概括提取".to_string(),
+            theme: "综合概览".to_string(),
             description: "上传源文件后自动提取目录骨架、首段导读、关键结论/指标句与表格，零 LLM 成本实现大文件秒级提炼。".to_string(),
             origin: "default".to_string(),
             enabled: true,
@@ -108,6 +112,96 @@ impl ExtractionRule {
     pub fn is_focused(&self) -> bool {
         !self.focus_keywords.is_empty() || !self.section_patterns.is_empty()
     }
+
+    /// Resolve a safe, human-readable extraction theme folder name for this rule.
+    pub fn theme_folder(&self) -> String {
+        summarize_rule_theme(self)
+    }
+}
+
+/// Sanitize a theme label into a clean, cross-platform folder name.
+pub fn sanitize_theme_folder(raw: &str) -> String {
+    let mut out = String::new();
+    for ch in raw.trim().chars() {
+        if ch.is_alphanumeric()
+            || ch == '-'
+            || ch == '_'
+            || ch == '·'
+            || ('\u{4e00}'..='\u{9fff}').contains(&ch)
+        {
+            out.push(ch);
+        } else if ch.is_whitespace() || matches!(ch, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '：' | '、' | ',' | '，') {
+            if !out.ends_with('-') && !out.is_empty() {
+                out.push('-');
+            }
+        }
+    }
+    let trimmed = out.trim_matches(|c| c == '-' || c == '.' || c == '_').to_string();
+    if trimmed.is_empty() {
+        "默认主题".to_string()
+    } else {
+        trimmed.chars().take(36).collect()
+    }
+}
+
+/// Summarize an ExtractionRule into a concise theme folder name.
+pub fn summarize_rule_theme(rule: &ExtractionRule) -> String {
+    if !rule.theme.trim().is_empty() {
+        return sanitize_theme_folder(&rule.theme);
+    }
+    if rule.id == "default-summary" || rule.origin == "default" {
+        return "综合概览".to_string();
+    }
+    if rule.origin == "volume-auto" {
+        if let Some(first_scope) = rule.source_filter.first() {
+            let seg = first_scope
+                .trim_end_matches('/')
+                .rsplit('/')
+                .next()
+                .unwrap_or("");
+            if !seg.is_empty() && !seg.eq_ignore_ascii_case("sources") && !seg.eq_ignore_ascii_case("raw") {
+                return sanitize_theme_folder(seg);
+            }
+        }
+        let stripped = rule
+            .name
+            .trim()
+            .trim_start_matches("范围聚合规则：")
+            .split('（')
+            .next()
+            .unwrap_or("")
+            .trim();
+        if !stripped.is_empty() && !stripped.eq_ignore_ascii_case("sources") {
+            return sanitize_theme_folder(stripped);
+        }
+        if !rule.focus_keywords.is_empty() {
+            let joined = rule.focus_keywords.iter().take(2).cloned().collect::<Vec<_>>().join("·");
+            return sanitize_theme_folder(&joined);
+        }
+    }
+    if rule.origin == "attention-auto" {
+        if !rule.focus_keywords.is_empty() {
+            let joined = rule.focus_keywords.iter().take(3).cloned().collect::<Vec<_>>().join("·");
+            return sanitize_theme_folder(&joined);
+        }
+        let stripped = rule
+            .name
+            .trim()
+            .trim_start_matches("注意力演化提取：")
+            .trim_start_matches("高频关注主题：")
+            .trim();
+        if !stripped.is_empty() {
+            return sanitize_theme_folder(stripped);
+        }
+    }
+    if !rule.name.trim().is_empty() {
+        return sanitize_theme_folder(&rule.name);
+    }
+    if !rule.focus_keywords.is_empty() {
+        let joined = rule.focus_keywords.iter().take(3).cloned().collect::<Vec<_>>().join("·");
+        return sanitize_theme_folder(&joined);
+    }
+    sanitize_theme_folder(&rule.id)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -118,6 +212,7 @@ pub struct ExtractionArtifact {
     pub wiki_path: Option<String>,
     pub rule_id: String,
     pub rule_name: String,
+    pub theme: String,
     pub original_chars: usize,
     pub extracted_chars: usize,
     pub matched_segments: usize,
@@ -153,6 +248,11 @@ pub fn load_rules(project_path: &Path) -> Vec<ExtractionRule> {
     if !rules.iter().any(|r| r.id == "default-summary") {
         rules.insert(0, ExtractionRule::default_summary());
     }
+    for rule in &mut rules {
+        if rule.theme.trim().is_empty() {
+            rule.theme = summarize_rule_theme(rule);
+        }
+    }
     rules
 }
 
@@ -169,6 +269,11 @@ pub fn upsert_rule(project_path: &Path, mut rule: ExtractionRule) -> Result<Extr
     let now = attention::now_secs();
     if rule.id.trim().is_empty() {
         rule.id = slugify_id(&rule.name);
+    }
+    if rule.theme.trim().is_empty() {
+        rule.theme = summarize_rule_theme(&rule);
+    } else {
+        rule.theme = sanitize_theme_folder(&rule.theme);
     }
     if rule.created_at == 0 {
         rule.created_at = now;
@@ -545,9 +650,11 @@ fn render_extracted_body(
     let tags_yaml = serde_json::to_string(&top_terms).unwrap_or_else(|_| "[]".into());
     let hash = sha256_short(raw_text);
 
+    let theme_label = rule.theme_folder();
     let full_md = format!(
-        "---\ntitle: \"{title} ({rule_name})\"\nsource_path: \"{source_rel}\"\nrule_id: \"{rule_id}\"\nrule_name: \"{rule_name}\"\nrule_origin: \"{origin}\"\nsource_hash: \"{hash}\"\nfocus_keywords: {kw_yaml}\ntags: {tags_yaml}\noriginal_chars: {orig_chars}\nextracted_chars: {extr_chars}\n---\n\n# {title} — {rule_name}\n\n> 来源文件：`{source_rel}` | 提取规则：`{rule_id}` | 压缩：{orig_chars} → {extr_chars} 字符\n{body}",
+        "---\ntitle: \"{title} ({rule_name})\"\ntheme: \"{theme}\"\nsource_path: \"{source_rel}\"\nrule_id: \"{rule_id}\"\nrule_name: \"{rule_name}\"\nrule_origin: \"{origin}\"\nsource_hash: \"{hash}\"\nfocus_keywords: {kw_yaml}\ntags: {tags_yaml}\noriginal_chars: {orig_chars}\nextracted_chars: {extr_chars}\n---\n\n# {title} — {rule_name}\n\n> 来源文件：`{source_rel}` | 抽取主题：`{theme}` | 提取规则：`{rule_id}` | 压缩：{orig_chars} → {extr_chars} 字符\n{body}",
         title = source_title.replace('"', "'"),
+        theme = theme_label.replace('"', "'"),
         rule_name = rule.name.replace('"', "'"),
         rule_id = rule.id,
         origin = rule.origin,
@@ -602,24 +709,33 @@ pub fn extract_source_with_rule(
     };
 
     let stem = safe_stem(source_abs);
+    let theme_folder = rule.theme_folder();
     let out_name = format!("{stem}__{}.md", rule.id);
-    let extracted_dir = project_path.join("raw").join("extracted");
+    let extracted_root = project_path.join("raw").join("extracted");
+    let extracted_dir = extracted_root.join(&theme_folder);
     fs::create_dir_all(&extracted_dir)
-        .map_err(|e| format!("Failed to create raw/extracted dir: {e}"))?;
+        .map_err(|e| format!("Failed to create raw/extracted/{theme_folder} dir: {e}"))?;
     let extracted_abs = extracted_dir.join(&out_name);
     fs::write(&extracted_abs, &extracted.markdown)
         .map_err(|e| format!("Failed to write extracted markdown: {e}"))?;
+    // Remove legacy flat duplicate if present in raw/extracted/
+    let legacy_raw_flat = extracted_root.join(&out_name);
+    if legacy_raw_flat.is_file() {
+        let _ = fs::remove_file(&legacy_raw_flat);
+    }
 
-    // Index `raw/extracted/<out_name>` immediately into SQLite FTS5
+    let extracted_rel = format!("raw/extracted/{theme_folder}/{out_name}");
+    // Index `raw/extracted/<theme>/<out_name>` immediately into SQLite FTS5
     let mut indexed = store.upsert_single_file(project_path, &extracted_abs).is_ok();
 
-    // Optionally compile into `wiki/extracted/<out_name>` with automatic [[wikilinks]]
+    // Optionally compile into `wiki/extracted/<theme>/<out_name>` with automatic [[wikilinks]]
     let wiki_path = if rule.auto_compile_wiki {
         let wiki_rel = compile_extracted_to_wiki(
             project_path,
             store,
             &source_rel,
-            &format!("raw/extracted/{out_name}"),
+            &extracted_rel,
+            &theme_folder,
             &source_title,
             rule,
             &extracted.markdown,
@@ -636,10 +752,11 @@ pub fn extract_source_with_rule(
 
     Ok(Some(ExtractionArtifact {
         source_path: source_rel,
-        extracted_path: format!("raw/extracted/{out_name}"),
+        extracted_path: extracted_rel,
         wiki_path,
         rule_id: rule.id.clone(),
         rule_name: rule.name.clone(),
+        theme: theme_folder,
         original_chars: raw_text.chars().count(),
         extracted_chars: extracted.markdown.chars().count(),
         matched_segments: extracted.matched_segments,
@@ -655,20 +772,26 @@ fn compile_extracted_to_wiki(
     store: &SagIndexStore,
     source_rel: &str,
     extracted_rel: &str,
+    theme_folder: &str,
     source_title: &str,
     rule: &ExtractionRule,
     extracted_md: &str,
     top_terms: &[String],
 ) -> Result<String, String> {
-    let wiki_dir = project_path.join("wiki").join("extracted");
+    let wiki_root = project_path.join("wiki").join("extracted");
+    let wiki_dir = wiki_root.join(theme_folder);
     fs::create_dir_all(&wiki_dir)
-        .map_err(|e| format!("Failed to create wiki/extracted dir: {e}"))?;
+        .map_err(|e| format!("Failed to create wiki/extracted/{theme_folder} dir: {e}"))?;
 
     let file_name = Path::new(extracted_rel)
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or("extract.md");
-    let wiki_rel = format!("wiki/extracted/{file_name}");
+    let wiki_rel = format!("wiki/extracted/{theme_folder}/{file_name}");
+    let legacy_wiki_flat = wiki_root.join(file_name);
+    if legacy_wiki_flat.is_file() {
+        let _ = fs::remove_file(&legacy_wiki_flat);
+    }
 
     // Discover cross-links to existing wiki pages whose titles appear in the extracted text
     let body_lower = extracted_md.to_lowercase();
@@ -714,8 +837,9 @@ fn compile_extracted_to_wiki(
         serde_json::to_string(&related_links).unwrap_or_else(|_| "[]".into());
 
     let mut wiki_md = format!(
-        "---\ntitle: \"{title} ({rule_name})\"\ntype: source-extract\nsources: {sources_yaml}\nrule_id: \"{rule_id}\"\ntags: {tags_yaml}\nrelated: {related_yaml}\n---\n\n{body}",
+        "---\ntitle: \"{title} ({rule_name})\"\ntype: source-extract\ntheme: \"{theme}\"\nsources: {sources_yaml}\nrule_id: \"{rule_id}\"\ntags: {tags_yaml}\nrelated: {related_yaml}\n---\n\n{body}",
         title = source_title.replace('"', "'"),
+        theme = theme_folder.replace('"', "'"),
         rule_name = rule.name.replace('"', "'"),
         rule_id = rule.id,
         body = body_content.trim(),
@@ -734,11 +858,77 @@ fn compile_extracted_to_wiki(
 }
 
 /// Batch-extract all source files under `raw/sources/` using a specific rule (defaulting to `default-summary`).
+/// Migrate any legacy flat `.md` files sitting directly under `raw/extracted/` or `wiki/extracted/`
+/// into their rule-derived theme subfolders (`<dir>/<theme>/<file>`), updating SQLite FTS5.
+pub fn migrate_legacy_flat_extracted(project_path: &Path, store: &SagIndexStore) -> usize {
+    let rules = load_rules(project_path);
+    let rule_theme_map: HashMap<String, String> = rules
+        .iter()
+        .map(|r| (r.id.clone(), r.theme_folder()))
+        .collect();
+
+    let mut moved = 0usize;
+    for base_dir in [
+        project_path.join("raw").join("extracted"),
+        project_path.join("wiki").join("extracted"),
+    ] {
+        let Ok(entries) = fs::read_dir(&base_dir) else {
+            continue;
+        };
+        for entry in entries.filter_map(Result::ok) {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let Some(file_name) = path.file_name().and_then(|s| s.to_str()).map(|s| s.to_string()) else {
+                continue;
+            };
+            if !file_name.to_lowercase().ends_with(".md") {
+                continue;
+            }
+            // Infer rule_id from `<stem>__<rule_id>.md`
+            let stem_no_ext = file_name.strip_suffix(".md").unwrap_or(&file_name);
+            let inferred_rule_id = stem_no_ext
+                .rsplit_once("__")
+                .map(|(_, rid)| rid.to_string())
+                .unwrap_or_else(|| "default-summary".to_string());
+            let theme_folder = rule_theme_map
+                .get(&inferred_rule_id)
+                .cloned()
+                .unwrap_or_else(|| {
+                    if inferred_rule_id == "default-summary" {
+                        "综合概览".to_string()
+                    } else {
+                        sanitize_theme_folder(&inferred_rule_id)
+                    }
+                });
+            let target_dir = base_dir.join(&theme_folder);
+            if fs::create_dir_all(&target_dir).is_err() {
+                continue;
+            }
+            let target_path = target_dir.join(&file_name);
+            if target_path.is_file() {
+                let _ = fs::remove_file(&path);
+                moved += 1;
+                continue;
+            }
+            let ok = fs::rename(&path, &target_path).is_ok()
+                || (fs::copy(&path, &target_path).is_ok() && fs::remove_file(&path).is_ok());
+            if ok {
+                let _ = store.upsert_single_file(project_path, &target_path);
+                moved += 1;
+            }
+        }
+    }
+    moved
+}
+
 pub fn extract_all_sources(
     project_path: &Path,
     store: &SagIndexStore,
     rule: &ExtractionRule,
 ) -> Result<BatchExtractionResult, String> {
+    let _ = migrate_legacy_flat_extracted(project_path, store);
     let sources_dir = project_path.join("raw").join("sources");
     if !sources_dir.is_dir() {
         return Ok(BatchExtractionResult {
@@ -793,7 +983,11 @@ pub fn ensure_all_sources_default_extracted(
     let Some(default_rule) = rules.into_iter().find(|r| r.id == "default-summary" && r.enabled) else {
         return Ok(Vec::new());
     };
-    let extracted_dir = project_path.join("raw").join("extracted");
+    let _ = migrate_legacy_flat_extracted(project_path, store);
+    let extracted_dir = project_path
+        .join("raw")
+        .join("extracted")
+        .join(default_rule.theme_folder());
     let mut created = Vec::new();
     let mut seen = 0usize;
     for entry in WalkDir::new(&sources_dir).into_iter().filter_map(Result::ok) {
@@ -879,9 +1073,10 @@ pub fn evolve_rules_from_volume(
         let rule_id = format!("scope-{}", sha256_short(&scope_prefix));
         // Check if this scope rule already exists and every file in scope already has a fresh extract.
         if let Some(existing_rule) = existing_rules.iter().find(|r| r.id == rule_id).cloned() {
+            let existing_theme_dir = extracted_dir.join(existing_rule.theme_folder());
             for file in &files {
                 let stem = safe_stem(file);
-                let expected = extracted_dir.join(format!("{stem}__{rule_id}.md"));
+                let expected = existing_theme_dir.join(format!("{stem}__{rule_id}.md"));
                 let is_fresh = expected.is_file()
                     && fs::metadata(&expected)
                         .and_then(|em| Ok((em.modified()?, fs::metadata(file)?.modified()?)))
@@ -954,9 +1149,17 @@ pub fn evolve_rules_from_volume(
             .rsplit('/')
             .next()
             .unwrap_or("sources");
+        let vol_theme = if !scope_label.eq_ignore_ascii_case("sources") && !scope_label.eq_ignore_ascii_case("raw") {
+            sanitize_theme_folder(scope_label)
+        } else if !focus_keywords.is_empty() {
+            sanitize_theme_folder(&focus_keywords.iter().take(2).cloned().collect::<Vec<_>>().join("·"))
+        } else {
+            "范围聚合".to_string()
+        };
         let rule = ExtractionRule {
             id: rule_id,
             name: format!("范围聚合规则：{scope_label}（{} 篇）", files.len()),
+            theme: vol_theme,
             description: format!(
                 "目录 `{scope_prefix}` 原生文件达到 {} 篇后自动提炼的范围专项抽取规则，聚焦共性主题与结构。",
                 files.len()
@@ -1070,9 +1273,15 @@ pub fn evolve_rules_from_attention(
             continue;
         }
 
+        let attn_theme = if !kws.is_empty() {
+            sanitize_theme_folder(&kws.iter().take(3).cloned().collect::<Vec<_>>().join("·"))
+        } else {
+            sanitize_theme_folder(&label)
+        };
         let rule = ExtractionRule {
             id: rule_id,
             name: format!("注意力演化提取：{}", label.chars().take(28).collect::<String>()),
+            theme: attn_theme,
             description: format!(
                 "由搜索注意力自动演化生成的专项提取规则，聚焦关键词：{}",
                 kws.join("、")

@@ -117,6 +117,7 @@ export function Sag2Section() {
   const [newRuleKeywords, setNewRuleKeywords] = useState("")
   const [newRuleSections, setNewRuleSections] = useState("")
   const [newRuleScope, setNewRuleScope] = useState("")
+  const [newRuleTheme, setNewRuleTheme] = useState("")
 
   const loadAll = useCallback(async () => {
     if (!projectPath) return
@@ -282,6 +283,7 @@ export function Sag2Section() {
     const rule: ExtractionRule = {
       id: "",
       name: newRuleName.trim(),
+      theme: newRuleTheme.trim() || undefined,
       description: focusKeywords.length
         ? `自定义规则，聚焦关键词：${focusKeywords.join("、")}`
         : "自定义结构化提取规则",
@@ -305,6 +307,7 @@ export function Sag2Section() {
       setNewRuleKeywords("")
       setNewRuleSections("")
       setNewRuleScope("")
+      setNewRuleTheme("")
       setFeedback({ kind: "ok", text: `已添加提取规则「${saved.name}」(${saved.id})` })
       await loadAll()
     } catch (err) {
@@ -670,7 +673,7 @@ export function Sag2Section() {
               onChange={(e) => setConfig({ ...config, autoExtractOnUpload: e.target.checked })}
               className="rounded border-input"
             />
-            <span>上传后自动提取至 raw/extracted/ & 编译 Wiki</span>
+            <span>上传后按规则主题自动提取至 raw/extracted/&lt;主题&gt;/ & 编译 Wiki</span>
           </label>
           <label className="flex items-center gap-2 cursor-pointer">
             <input
@@ -719,6 +722,11 @@ export function Sag2Section() {
                     <span className="rounded bg-primary/10 text-primary px-1.5 py-0.5 text-[10px]">
                       {rule.origin}
                     </span>
+                    {rule.theme && (
+                      <span className="rounded bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 px-1.5 py-0.5 text-[10px] font-medium">
+                        主题目录：{rule.theme}
+                      </span>
+                    )}
                     <span className="text-[10px] text-muted-foreground font-mono">{rule.id}</span>
                   </div>
                   {rule.focusKeywords.length > 0 && (
@@ -801,6 +809,12 @@ export function Sag2Section() {
               onChange={(e) => setNewRuleScope(e.target.value)}
               placeholder="作用目录范围（可选，如：raw/sources/finance/）"
               className="h-8 text-xs"
+            />
+            <Input
+              value={newRuleTheme}
+              onChange={(e) => setNewRuleTheme(e.target.value)}
+              placeholder="抽取主题文件夹名（可选，留空自动按规则总结）"
+              className="h-8 text-xs sm:col-span-2"
             />
           </div>
           <div className="flex justify-end">

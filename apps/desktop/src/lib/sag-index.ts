@@ -54,6 +54,7 @@ export interface SagSyncStats {
 export interface ExtractionRule {
   id: string
   name: string
+  theme?: string
   description: string
   origin: "default" | "user" | "attention-auto" | "volume-auto"
   enabled: boolean
@@ -76,6 +77,7 @@ export interface ExtractionArtifact {
   wikiPath?: string | null
   ruleId: string
   ruleName: string
+  theme?: string
   originalChars: number
   extractedChars: number
   matchedSegments: number

@@ -561,10 +561,10 @@ mod tests {
             "# 量子工程手册\n\n## 概述\n\n核心目标是构建可扩展超导量子处理器。\n\n## 常规流程\n\n{filler}\n## 低温封装细节\n\n稀释制冷机在 15 mK 条件下维持表面码逻辑比特相干时间超过 200 微秒。采用多层磁屏蔽抑制环境噪声。\n"
         );
         fs::write(&big_source, &body).unwrap();
-        // 1. Upload triggers default summary extraction -> raw/extracted + wiki/extracted + FTS5
+        // 1. Upload triggers default summary extraction -> raw/extracted/<theme>/ + wiki/extracted/<theme>/ + FTS5
         on_source_file_added(&big_source);
-        assert!(root.join("raw/extracted/quantum_handbook__default-summary.md").is_file());
-        assert!(root.join("wiki/extracted/quantum_handbook__default-summary.md").is_file());
+        assert!(root.join("raw/extracted/综合概览/quantum_handbook__default-summary.md").is_file());
+        assert!(root.join("wiki/extracted/综合概览/quantum_handbook__default-summary.md").is_file());
         // 2. Repeated searches for a specialized topic drive automatic rule evolution & re-extraction
         record_search_attention(&root, "稀释制冷机 表面码", &[], 0.0, false, 0);
         record_search_attention(&root, "稀释制冷机 表面码", &[], 0.0, false, 0);
@@ -572,8 +572,9 @@ mod tests {
         assert!(gov.evolved_rules_count >= 1, "expected attention-evolved extraction rule");
         assert!(gov.reextracted_files_count >= 1, "expected focused re-extraction artifact");
         let art = &gov.evolved_extraction.artifacts[0];
-        assert!(art.extracted_path.starts_with("raw/extracted/quantum_handbook__attn-"));
-        assert!(art.wiki_path.as_deref().is_some_and(|w| w.starts_with("wiki/extracted/")));
+        assert!(!art.theme.is_empty(), "expected non-empty extraction theme");
+        assert!(art.extracted_path.starts_with(&format!("raw/extracted/{}/quantum_handbook__attn-", art.theme)));
+        assert!(art.wiki_path.as_deref().is_some_and(|w| w.starts_with(&format!("wiki/extracted/{}/", art.theme))));
         // 3. Re-extracted & compiled content is immediately searchable via SAG2
         let out = search_project_sag2(&root, "稀释制冷机 表面码", None).await.unwrap();
         assert!(out.candidates.iter().any(|c| c.path.contains("quantum_handbook__attn-")));
@@ -608,10 +609,32 @@ mod tests {
             .iter()
             .find(|r| r.origin == "volume-auto" && r.source_filter.iter().any(|s| s == "raw/sources/finance/"))
             .expect("expected volume-auto scoped rule for raw/sources/finance/");
-        // Verify finance files got scoped extracts & compiled wiki pages, while cooking did not
-        assert!(root.join(format!("raw/extracted/q1_report__{}.md", scope_rule.id)).is_file());
-        assert!(root.join(format!("wiki/extracted/q1_report__{}.md", scope_rule.id)).is_file());
-        assert!(!root.join(format!("raw/extracted/noodles__{}.md", scope_rule.id)).is_file());
+        // Verify finance files got scoped extracts & compiled wiki pages under theme folder, while cooking did not
+        let theme = scope_rule.theme_folder();
+        assert_eq!(theme, "finance");
+        assert!(root.join(format!("raw/extracted/{theme}/q1_report__{}.md", scope_rule.id)).is_file());
+        assert!(root.join(format!("wiki/extracted/{theme}/q1_report__{}.md", scope_rule.id)).is_file());
+        assert!(!root.join(format!("raw/extracted/{theme}/noodles__{}.md", scope_rule.id)).is_file());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn legacy_flat_extracted_files_migrate_into_theme_folders() {
+        let root = tmp_dir("legacy_flat_extract");
+        fs::create_dir_all(root.join("raw/extracted")).unwrap();
+        fs::create_dir_all(root.join("wiki/extracted")).unwrap();
+        let flat_raw = root.join("raw/extracted/sample__default-summary.md");
+        let flat_wiki = root.join("wiki/extracted/sample__default-summary.md");
+        fs::write(&flat_raw, "# Sample\n\nLegacy flat extract.").unwrap();
+        fs::write(&flat_wiki, "# Sample\n\nLegacy flat wiki extract.").unwrap();
+
+        let store = store::SagIndexStore::open(&root).unwrap();
+        let moved = extractor::migrate_legacy_flat_extracted(&root, &store);
+        assert_eq!(moved, 2);
+        assert!(!flat_raw.exists());
+        assert!(!flat_wiki.exists());
+        assert!(root.join("raw/extracted/综合概览/sample__default-summary.md").is_file());
+        assert!(root.join("wiki/extracted/综合概览/sample__default-summary.md").is_file());
         let _ = fs::remove_dir_all(root);
     }
 }

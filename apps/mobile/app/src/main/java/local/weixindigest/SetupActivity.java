@@ -2668,9 +2668,9 @@ public final class SetupActivity extends Activity {
 
         permCard.addView(UiStyle.createHairline(this, 4, 8));
         TextView tip = UiStyle.createSubtleText(this,
-                "1. 在微信 / QQ / 云上协同 / 荣耀运动健康内开启「通知显示详情 / 消息通知」\n"
+                "1. 在微信 / QQ / 荣耀运动健康及已监控应用内开启「通知显示详情 / 消息通知」\n"
                 + "2. 荣耀 MagicOS / 华为手机：应用启动管理关闭“自动管理”，手动开启自启动、关联启动、后台活动；电池策略设为「无限制」\n"
-                + "3. Android 13–15 遇“受限设置”：打开下方应用信息 → 右上角 ⋮ → 允许受限设置；覆盖升级后若提示未连接，先点一键重连或在通知使用权中关闭再重开「日迹」");
+                + "3. Android 13–15 遇“受限设置”：打开下方应用信息 → 右上角 ⋮ → 允许受限设置；覆盖升级后若提示未连接，先点一键重连或在通知使用权中关闭再重开「ArkMind」");
         tip.setLineSpacing(dp(3), 1f);
         permCard.addView(tip);
 
@@ -2701,40 +2701,6 @@ public final class SetupActivity extends Activity {
         permCard.addView(appInfoBtn, alp);
         root.addView(permCard, UiStyle.cardParams(this));
 
-        // Card 3: Data & packages
-        LinearLayout dataCard = UiStyle.createCard(this);
-        dataCard.addView(UiStyle.createCardTitle(this, "数据与自定义包名"));
-        settingsTotalCacheText = UiStyle.createSubtleText(this, "");
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tlp.setMargins(0, dp(6), 0, dp(10));
-        dataCard.addView(settingsTotalCacheText, tlp);
-
-        LinearLayout pkgBtnRow = new LinearLayout(this);
-        pkgBtnRow.setOrientation(LinearLayout.HORIZONTAL);
-        Button ccPkgBtn = UiStyle.createSecondaryButton(this, "云上协同包名");
-        ccPkgBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                showCcworkPackagesDialog();
-            }
-        });
-        LinearLayout.LayoutParams p1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        p1.setMargins(0, 0, dp(5), 0);
-        pkgBtnRow.addView(ccPkgBtn, p1);
-
-        Button healthPkgBtn = UiStyle.createSecondaryButton(this, "健康应用包名");
-        healthPkgBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                showHealthPackagesDialog();
-            }
-        });
-        LinearLayout.LayoutParams p2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        p2.setMargins(dp(5), 0, 0, 0);
-        pkgBtnRow.addView(healthPkgBtn, p2);
-        dataCard.addView(pkgBtnRow);
-        root.addView(dataCard, UiStyle.cardParams(this));
 
         return root;
     }
@@ -6063,7 +6029,7 @@ public final class SetupActivity extends Activity {
         updateCurrentVerText.setText("当前版本：v" + AppUpdater.currentVersionName(this)
                 + " (Build " + AppUpdater.currentVersionCode(this) + ") · 上次检查：" + lastUpdStr);
 
-        settingsTotalCacheText.setText("本地缓存：消息 " + queue.totalCount()
+        if (settingsTotalCacheText != null) settingsTotalCacheText.setText("本地缓存：消息 " + queue.totalCount()
                 + " 条 · 小计 " + queue.totalPhotoNoteCount()
                 + " 条 · 饮食 " + queue.totalMealCount()
                 + " 条 · 身体 " + queue.totalHealthRecordCount()

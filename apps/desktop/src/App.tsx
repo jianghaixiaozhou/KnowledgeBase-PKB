@@ -647,6 +647,29 @@ function App() {
     setSelectedFile(null)
   }
 
+  useEffect(() => {
+    let unlisten: (() => void) | null = null
+    void import("@tauri-apps/api/event").then(({ listen }) =>
+      listen("autopilot-updated", async () => {
+        const pp = useWikiStore.getState().project?.path
+        if (!pp) return
+        try {
+          const { loadReviewItems } = await import("@/lib/persist")
+          const { useReviewStore } = await import("@/stores/review-store")
+          const fresh = await loadReviewItems(pp)
+          useReviewStore.getState().setItems(fresh)
+        } catch {
+          // ignore
+        }
+      }),
+    ).then((fn) => {
+      unlisten = fn
+    })
+    return () => {
+      if (unlisten) unlisten()
+    }
+  }, [])
+
   if (loading) {
     return (
       <div className="flex h-full items-center justify-center bg-background text-muted-foreground">
@@ -671,29 +694,6 @@ function App() {
       </>
     )
   }
-
-  useEffect(() => {
-    let unlisten: (() => void) | null = null
-    void import("@tauri-apps/api/event").then(({ listen }) =>
-      listen("autopilot-updated", async () => {
-        const pp = useWikiStore.getState().project?.path
-        if (!pp) return
-        try {
-          const { loadReviewItems } = await import("@/lib/persist")
-          const { useReviewStore } = await import("@/stores/review-store")
-          const fresh = await loadReviewItems(pp)
-          useReviewStore.getState().setItems(fresh)
-        } catch {
-          // ignore
-        }
-      }),
-    ).then((fn) => {
-      unlisten = fn
-    })
-    return () => {
-      if (unlisten) unlisten()
-    }
-  }, [])
 
   return (
     <>

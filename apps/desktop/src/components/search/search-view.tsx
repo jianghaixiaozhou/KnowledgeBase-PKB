@@ -31,6 +31,8 @@ export function SearchView() {
   const project = useWikiStore((s) => s.project)
   const openFileInPreview = useWikiStore((s) => s.openFileInPreview)
   const setPendingScrollImageSrc = useWikiStore((s) => s.setPendingScrollImageSrc)
+  const pendingSearchQuery = useWikiStore((s) => s.pendingSearchQuery)
+  const setPendingSearchQuery = useWikiStore((s) => s.setPendingSearchQuery)
 
   const [query, setQuery] = useState("")
   const [results, setResults] = useState<SearchResult[]>([])
@@ -62,6 +64,14 @@ export function SearchView() {
     },
     [project],
   )
+
+  useEffect(() => {
+    if (!pendingSearchQuery) return
+    const q = pendingSearchQuery
+    setPendingSearchQuery(null)
+    setQuery(q)
+    void doSearch(q)
+  }, [pendingSearchQuery, setPendingSearchQuery, doSearch])
 
   // Flatten + dedupe images across results. Two results referencing
   // the same image (e.g. the source-summary AND a concept page that

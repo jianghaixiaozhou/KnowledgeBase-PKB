@@ -462,7 +462,7 @@ function App() {
       useWikiStore.getState().setOutputLanguage(projectOutputLang ?? globalOutputLang ?? "auto")
       setSelectedFile(null)
       setFileTree([])
-      setActiveView("wiki")
+      setActiveView("today")
       useWikiStore.getState().setScheduledImportConfig({
         enabled: false,
         path: `${proj.path}/raw/sources`,

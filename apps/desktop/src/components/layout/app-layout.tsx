@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useWikiStore } from "@/stores/wiki-store"
 import { refreshProjectFileTree } from "@/lib/project-file-tree-refresh"
-import { IconSidebar } from "./icon-sidebar"
+import { TopNavbar } from "./top-navbar"
+import { CommandPalette } from "./command-palette"
 import { UpdateBanner } from "./update-banner"
 import { SidebarPanel } from "./sidebar-panel"
 import { ContentArea } from "./content-area"
 import { ResearchPanel } from "./research-panel"
 import { ActivityPanel } from "./activity-panel"
 import { useResearchStore } from "@/stores/research-store"
+import { useGlobalShortcut } from "@/hooks/use-global-shortcut"
 import { ErrorBoundary } from "@/components/error-boundary"
 import { getAppLayoutVisibility } from "./app-layout-visibility"
 import { PanelLeftOpen } from "lucide-react"
@@ -24,6 +26,7 @@ export function AppLayout({ onSwitchProject }: AppLayoutProps) {
   const project = useWikiStore((s) => s.project)
   const activeView = useWikiStore((s) => s.activeView)
   const researchPanelOpen = useResearchStore((s) => s.panelOpen)
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false)
   const [leftWidth, setLeftWidth] = useState(220)
   const [rightWidth, setRightWidth] = useState(400)
   const [leftCollapsed, setLeftCollapsed] = useState(
@@ -32,6 +35,13 @@ export function AppLayout({ onSwitchProject }: AppLayoutProps) {
   const isDraggingLeft = useRef(false)
   const isDraggingRight = useRef(false)
   const containerRef = useRef<HTMLDivElement>(null)
+
+  useGlobalShortcut({
+    k: {
+      callback: () => setCommandPaletteOpen((open) => !open),
+      allowInTextInput: true,
+    },
+  })
 
   const loadFileTree = useCallback(async () => {
     if (!project) return
@@ -86,9 +96,8 @@ export function AppLayout({ onSwitchProject }: AppLayoutProps) {
     []
   )
 
-  // Settings and Chat are standalone views. Hide the project file tree,
-  // activity strip, and optional right research panel there so those
-  // screens use the whole work area.
+  // Standalone views (TodayWorkbench, Chat, Skills, Settings) use the full
+  // work area without the project file tree or right research panel.
   const { showLeftPanel, hasRightPanel } = getAppLayoutVisibility(activeView, researchPanelOpen)
   const toggleLeftPanel = () => {
     setLeftCollapsed((value) => {
@@ -99,75 +108,73 @@ export function AppLayout({ onSwitchProject }: AppLayoutProps) {
   }
 
   return (
-    // Outer column layout: full-width update banner on top (when an
-    // update is available AND not dismissed for this version), the
-    // existing IconSidebar + content row below. Banner is shrink-0
-    // so it doesn't compress the work area; main row is flex-1 so
-    // it fills the rest of the viewport.
     <div className="flex h-full flex-col bg-background text-foreground">
       <UpdateBanner />
-      <div className="flex min-h-0 flex-1">
-        <IconSidebar onSwitchProject={onSwitchProject} />
-        <div ref={containerRef} className="relative flex min-w-0 flex-1 overflow-hidden">
-          {showLeftPanel && !leftCollapsed && (
-            <>
-              {/* Left: File tree + Activity */}
-              <div
-                className="flex shrink-0 flex-col overflow-hidden border-r"
-                style={{ width: leftWidth }}
-              >
-                <div className="flex-1 overflow-hidden">
-                  <SidebarPanel onCollapse={toggleLeftPanel} />
-                </div>
-                <ActivityPanel />
+      <TopNavbar
+        onSwitchProject={onSwitchProject}
+        onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+      />
+      <div ref={containerRef} className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+        {showLeftPanel && !leftCollapsed && (
+          <>
+            {/* Left: File tree + Activity */}
+            <div
+              className="flex shrink-0 flex-col overflow-hidden border-r"
+              style={{ width: leftWidth }}
+            >
+              <div className="flex-1 overflow-hidden">
+                <SidebarPanel onCollapse={toggleLeftPanel} />
               </div>
-              <div
-                className="w-1.5 shrink-0 cursor-col-resize bg-border/40 transition-colors hover:bg-primary/30 active:bg-primary/40"
-                onMouseDown={startDrag("left")}
-              />
-            </>
-          )}
-
-          {showLeftPanel && leftCollapsed && (
-            <div className="flex w-9 shrink-0 justify-center border-r bg-muted/20 pt-2">
-              <button
-                type="button"
-                onClick={toggleLeftPanel}
-                className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-                title={t("layout.showSidebar", "Show sidebar")}
-                aria-label={t("layout.showSidebar", "Show sidebar")}
-              >
-                <PanelLeftOpen className="h-4 w-4" />
-              </button>
+              <ActivityPanel />
             </div>
-          )}
+            <div
+              className="w-1.5 shrink-0 cursor-col-resize bg-border/40 transition-colors hover:bg-primary/30 active:bg-primary/40"
+              onMouseDown={startDrag("left")}
+            />
+          </>
+        )}
 
-          {/* Center: Chat, wiki preview, or tool view */}
-          <div className="min-w-0 flex-1 overflow-hidden">
-            <ErrorBoundary>
-              <ContentArea />
-            </ErrorBoundary>
+        {showLeftPanel && leftCollapsed && (
+          <div className="flex w-9 shrink-0 justify-center border-r bg-muted/20 pt-2">
+            <button
+              type="button"
+              onClick={toggleLeftPanel}
+              className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              title={t("layout.showSidebar", "Show sidebar")}
+              aria-label={t("layout.showSidebar", "Show sidebar")}
+            >
+              <PanelLeftOpen className="h-4 w-4" />
+            </button>
           </div>
+        )}
 
-          {/* Right panels */}
-          {hasRightPanel && (
-            <>
-              <div
-                className="w-1.5 shrink-0 cursor-col-resize bg-border/40 transition-colors hover:bg-primary/30 active:bg-primary/40"
-                onMouseDown={startDrag("right")}
-              />
-              <div
-                className="flex shrink-0 flex-col overflow-hidden border-l"
-                style={{ width: rightWidth }}
-              >
-                <ErrorBoundary>
-                  <ResearchPanel />
-                </ErrorBoundary>
-              </div>
-            </>
-          )}
+        {/* Center: Today workbench, chat, wiki preview, or tool view */}
+        <div className="min-w-0 flex-1 overflow-hidden">
+          <ErrorBoundary>
+            <ContentArea />
+          </ErrorBoundary>
         </div>
+
+        {/* Right panels */}
+        {hasRightPanel && (
+          <>
+            <div
+              className="w-1.5 shrink-0 cursor-col-resize bg-border/40 transition-colors hover:bg-primary/30 active:bg-primary/40"
+              onMouseDown={startDrag("right")}
+            />
+            <div
+              className="flex shrink-0 flex-col overflow-hidden border-l"
+              style={{ width: rightWidth }}
+            >
+              <ErrorBoundary>
+                <ResearchPanel />
+              </ErrorBoundary>
+            </div>
+          </>
+        )}
       </div>
+
+      <CommandPalette open={commandPaletteOpen} onOpenChange={setCommandPaletteOpen} />
     </div>
   )
 }

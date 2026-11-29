@@ -8,6 +8,7 @@ import { ReviewView } from "@/components/review/review-view"
 import { LintView } from "@/components/lint/lint-view"
 import { SearchView } from "@/components/search/search-view"
 import { GraphView } from "@/components/graph/graph-view"
+import { TodayWorkbench } from "@/components/workbench/today-workbench"
 import { PreviewPanel } from "./preview-panel"
 
 export function ContentArea() {
@@ -45,6 +46,8 @@ function ActiveContent({
   activeView: ReturnType<typeof useWikiStore.getState>["activeView"]
 }) {
   switch (activeView) {
+    case "today":
+      return <TodayWorkbench />
     case "chat":
       return <ChatPanel />
     case "wiki":
@@ -64,7 +67,7 @@ function ActiveContent({
     case "graph":
       return <GraphView />
     default:
-      return <PreviewPanel />
+      return <TodayWorkbench />
   }
 }
 

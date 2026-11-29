@@ -427,7 +427,8 @@ interface WikiState {
    * one wiki-relative) still works.
    */
   pendingScrollImageSrc: string | null
-  activeView: "chat" | "wiki" | "sources" | "search" | "graph" | "lint" | "review" | "skills" | "settings"
+  activeView: "today" | "chat" | "wiki" | "sources" | "search" | "graph" | "lint" | "review" | "skills" | "settings"
+  pendingSearchQuery: string | null
   llmConfig: LlmConfig
   /** Persisted global/default config, kept separate while a project override is effective. */
   globalLlmConfig: LlmConfig
@@ -465,6 +466,7 @@ interface WikiState {
   setExternalPreview: (preview: ExternalPreview | null) => void
   setPendingScrollImageSrc: (src: string | null) => void
   setActiveView: (view: WikiState["activeView"]) => void
+  setPendingSearchQuery: (query: string | null) => void
   setLlmConfig: (config: LlmConfig) => void
   setGlobalLlmConfig: (config: LlmConfig) => void
   setProviderConfigs: (configs: ProviderConfigs) => void
@@ -500,7 +502,8 @@ export const useWikiStore = create<WikiState>((set) => ({
   previewBackStack: [],
   previewForwardStack: [],
   pendingScrollImageSrc: null,
-  activeView: "wiki",
+  activeView: "today",
+  pendingSearchQuery: null,
   llmConfig: {
     provider: "openai",
     apiKey: "",
@@ -629,6 +632,7 @@ export const useWikiStore = create<WikiState>((set) => ({
   setExternalPreview: (externalPreview) => set({ externalPreview }),
   setPendingScrollImageSrc: (pendingScrollImageSrc) => set({ pendingScrollImageSrc }),
   setActiveView: (activeView) => set({ activeView, previewReturnView: null }),
+  setPendingSearchQuery: (pendingSearchQuery) => set({ pendingSearchQuery }),
   searchApiConfig: {
     provider: "none",
     apiKey: "",

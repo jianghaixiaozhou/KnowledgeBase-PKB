@@ -6,6 +6,10 @@ import {
 
 describe("research panel nav state", () => {
   it("switches standalone views to wiki and opens the panel", () => {
+    expect(nextResearchPanelNavState("today", false)).toEqual({
+      activeView: "wiki",
+      researchPanelOpen: true,
+    })
     expect(nextResearchPanelNavState("chat", false)).toEqual({
       activeView: "wiki",
       researchPanelOpen: true,
@@ -32,6 +36,7 @@ describe("research panel nav state", () => {
   })
 
   it("only marks the panel visible outside standalone views", () => {
+    expect(isResearchPanelVisible("today", true)).toBe(false)
     expect(isResearchPanelVisible("chat", true)).toBe(false)
     expect(isResearchPanelVisible("skills", true)).toBe(false)
     expect(isResearchPanelVisible("settings", true)).toBe(false)

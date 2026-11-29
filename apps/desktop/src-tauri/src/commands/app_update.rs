@@ -142,37 +142,37 @@ pub async fn download_and_install_update(
         let lower = safe_name.to_ascii_lowercase();
 
         let install_cmd = if lower.ends_with(".msi") {
-            format!("msiexec /i "{dest_str}" /passive /norestart")
+            format!("msiexec /i \"{dest_str}\" /passive /norestart")
         } else {
-            // NSIS /S performs a silent in-place overwrite upgrade with zero uninstall prompts
-            format!(""{dest_str}" /S")
+            format!("\"{dest_str}\" /S")
         };
 
         let relaunch_line = if !current_exe.is_empty() {
-            format!("if exist "{current_exe}" start "" "{current_exe}"")
+            format!("if exist \"{current_exe}\" start \"\" \"{current_exe}\"")
         } else {
             String::new()
         };
 
         let script_path = updates_dir.join("arkmind-apply-update.cmd");
-        let script_body = format!(
-            "@echo off
-             setlocal
-             set RETRIES=0
-             :waitloop
-             tasklist /FI "PID eq {current_pid}" 2>NUL | find /I "{current_pid}" >NUL
-             if errorlevel 1 goto doinstall
-             set /a RETRIES+=1
-             if %RETRIES% GEQ 20 goto doinstall
-             ping -n 2 127.0.0.1 >NUL
-             goto waitloop
-             :doinstall
-             {install_cmd}
-             ping -n 2 127.0.0.1 >NUL
-             {relaunch_line}
-             del "%~f0" >NUL 2>&1
-"
-        );
+        let lines = [
+            "@echo off".to_string(),
+            "setlocal".to_string(),
+            "set RETRIES=0".to_string(),
+            ":waitloop".to_string(),
+            format!("tasklist /FI \"PID eq {current_pid}\" 2>NUL | find /I \"{current_pid}\" >NUL"),
+            "if errorlevel 1 goto doinstall".to_string(),
+            "set /a RETRIES+=1".to_string(),
+            "if %RETRIES% GEQ 20 goto doinstall".to_string(),
+            "ping -n 2 127.0.0.1 >NUL".to_string(),
+            "goto waitloop".to_string(),
+            ":doinstall".to_string(),
+            install_cmd,
+            "ping -n 2 127.0.0.1 >NUL".to_string(),
+            relaunch_line,
+            "del \"%~f0\" >NUL 2>&1".to_string(),
+        ];
+        let script_body = lines.join("\r\n") + "\r\n";
+
         fs::write(&script_path, script_body.as_bytes())
             .map_err(|e| format!("写入自动升级脚本失败：{e}"))?;
 

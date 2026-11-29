@@ -669,6 +669,14 @@ final class AppConfig {
         return Math.max(1, Math.min(30, days));
     }
 
+    boolean isAutoDynamicTodoEnabled() {
+        return prefs.getBoolean(KEY_AUTO_DYNAMIC_TODO, true);
+    }
+
+    void setAutoDynamicTodoEnabled(boolean enabled) {
+        prefs.edit().putBoolean(KEY_AUTO_DYNAMIC_TODO, enabled).apply();
+    }
+
     int getTodoLookbackDays() {
         return clampLookbackDays(prefs.getInt(KEY_TODO_LOOKBACK_DAYS, 7));
     }

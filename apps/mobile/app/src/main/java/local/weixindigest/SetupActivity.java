@@ -493,6 +493,14 @@ public final class SetupActivity extends Activity {
 
     private void switchTab(int index) {
         currentTab = index;
+        if (index == 2) {
+            TodoPlanner.triggerDynamicRefreshThrottledAsync(this, new Runnable() {
+                @Override
+                public void run() {
+                    refreshStatus();
+                }
+            });
+        }
         for (int i = 0; i < pages.length; i++) {
             boolean active = (i == index);
             pages[i].setVisibility(active ? View.VISIBLE : View.GONE);
@@ -1728,7 +1736,39 @@ public final class SetupActivity extends Activity {
         }
         genCard.addView(chipRow, crlp);
 
-        generateTodoBtn = UiStyle.createPrimaryButton(this, "根据往日日报生成当日/当周待办");
+        LinearLayout dynRow = new LinearLayout(this);
+        dynRow.setOrientation(LinearLayout.HORIZONTAL);
+        dynRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout dynCol = new LinearLayout(this);
+        dynCol.setOrientation(LinearLayout.VERTICAL);
+        TextView dynTitle = new TextView(this);
+        dynTitle.setText("自动动态更新待办（增删改查）");
+        dynTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        dynTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        dynTitle.setTextColor(UiStyle.TEXT_PRIMARY);
+        dynCol.addView(dynTitle);
+        dynCol.addView(UiStyle.createSubtleText(this, "自动结合手机记录与电脑知识库完成新增、更新进展、自动完结与清理"));
+        dynRow.addView(dynCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Switch dynSwitch = new Switch(this);
+        dynSwitch.setChecked(AppConfig.get(this).isAutoDynamicTodoEnabled());
+        dynSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                AppConfig.get(SetupActivity.this).setAutoDynamicTodoEnabled(isChecked);
+                if (isChecked) {
+                    TodoPlanner.triggerDynamicRefreshThrottledAsync(SetupActivity.this, new Runnable() {
+                        @Override public void run() { refreshStatus(); }
+                    });
+                }
+            }
+        });
+        dynRow.addView(dynSwitch);
+        LinearLayout.LayoutParams drlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        drlp.setMargins(0, 0, 0, dp(10));
+        genCard.addView(dynRow, drlp);
+
+        generateTodoBtn = UiStyle.createPrimaryButton(this, "结合当前记录与电脑知识库动态更新待办");
         generateTodoBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -3676,7 +3716,7 @@ public final class SetupActivity extends Activity {
     private void runGenerateTodos() {
         final int lookback = AppConfig.get(this).getTodoLookbackDays();
         setBusy(true);
-        Toast.makeText(this, "正在结合近 " + lookback + " 天日报整理待办…", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, "正在查询电脑知识库并结合近 " + lookback + " 天记录动态更新待办…", Toast.LENGTH_SHORT).show();
         new Thread(new Runnable() {
             @Override
             public void run() {

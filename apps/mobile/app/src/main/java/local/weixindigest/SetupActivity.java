@@ -6162,7 +6162,7 @@ public final class SetupActivity extends Activity {
         silp.setMargins(0, 0, 0, dp(8));
         card.addView(searchInput, silp);
 
-        final Button askBtn = UiStyle.createPrimaryButton(this, "AI 问知识库（基于电脑 Wiki 与近期日报回答）");
+        final Button askBtn = UiStyle.createPrimaryButton(this, "实时查电脑全库并 AI 回答");
         LinearLayout.LayoutParams ablp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         ablp.setMargins(0, 0, 0, dp(12));
@@ -6318,7 +6318,7 @@ public final class SetupActivity extends Activity {
                 LinearLayout loadingCard = new LinearLayout(SetupActivity.this);
                 loadingCard.setBackground(UiStyle.rounded(SetupActivity.this, UiStyle.PRIMARY_SOFT, UiStyle.PRIMARY_BORDER, 1, 14));
                 loadingCard.setPadding(dp(14), dp(12), dp(14), dp(12));
-                loadingCard.addView(UiStyle.createSubtleText(SetupActivity.this, "正在结合电脑端 Wiki 词条、治理简报与近期日报生成回答…"));
+                loadingCard.addView(UiStyle.createSubtleText(SetupActivity.this, "正在实时连接电脑端全量知识库（SAG2）检索原文并生成回答…"));
                 LinearLayout.LayoutParams lclp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                 lclp.setMargins(0, 0, 0, dp(10));
@@ -6327,20 +6327,20 @@ public final class SetupActivity extends Activity {
                 new Thread(new Runnable() {
                     @Override
                     public void run() {
-                        String answer = null;
+                        ArkMindSyncBridge.QaResult qaRes = null;
                         String error = null;
                         try {
-                            answer = ArkMindSyncBridge.askKnowledgeBase(SetupActivity.this, q);
+                            qaRes = ArkMindSyncBridge.askKnowledgeBaseLive(SetupActivity.this, q);
                         } catch (Exception ex) {
                             error = ex.getMessage() != null ? ex.getMessage() : String.valueOf(ex);
                         }
-                        final String finalAnswer = answer;
+                        final ArkMindSyncBridge.QaResult finalQa = qaRes;
                         final String finalError = error;
                         runOnUiThread(new Runnable() {
                             @Override
                             public void run() {
                                 askBtn.setEnabled(true);
-                                askBtn.setText("AI 问知识库（基于电脑 Wiki 与近期日报回答）");
+                                askBtn.setText("实时查电脑全库并 AI 回答");
                                 qaAnswerWrap.removeAllViews();
                                 LinearLayout ansCard = new LinearLayout(SetupActivity.this);
                                 ansCard.setOrientation(LinearLayout.VERTICAL);
@@ -6352,14 +6352,17 @@ public final class SetupActivity extends Activity {
                                         14));
                                 ansCard.setPadding(dp(14), dp(12), dp(14), dp(12));
                                 TextView hdr = new TextView(SetupActivity.this);
-                                hdr.setText(finalError != null ? "问答失败" : "ArkMind AI 回答");
-                                hdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+                                String channelBadge = (finalQa != null && finalQa.search != null)
+                                        ? (" · " + finalQa.search.channelLabel + " (" + finalQa.search.hits.size() + "处原文)")
+                                        : "";
+                                hdr.setText(finalError != null ? "查询失败" : ("ArkMind AI 回答" + channelBadge));
+                                hdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
                                 hdr.setTypeface(Typeface.DEFAULT_BOLD);
                                 hdr.setTextColor(finalError != null ? UiStyle.ERR_TEXT : UiStyle.PRIMARY_TEXT);
                                 ansCard.addView(hdr);
 
                                 TextView bodyTv = new TextView(SetupActivity.this);
-                                bodyTv.setText(finalError != null ? finalError : finalAnswer);
+                                bodyTv.setText(finalError != null ? finalError : finalQa.answer);
                                 bodyTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
                                 bodyTv.setTextColor(UiStyle.TEXT_PRIMARY);
                                 bodyTv.setTextIsSelectable(true);
@@ -6368,8 +6371,44 @@ public final class SetupActivity extends Activity {
 
                                 LinearLayout.LayoutParams aclp = new LinearLayout.LayoutParams(
                                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                                aclp.setMargins(0, 0, 0, dp(12));
+                                aclp.setMargins(0, 0, 0, dp(10));
                                 qaAnswerWrap.addView(ansCard, aclp);
+
+                                if (finalQa != null && finalQa.search != null && !finalQa.search.hits.isEmpty()) {
+                                    TextView srcHdr = UiStyle.createSubtleText(SetupActivity.this, "命中的电脑知识库原文出处：");
+                                    srcHdr.setPadding(dp(2), 0, 0, dp(6));
+                                    qaAnswerWrap.addView(srcHdr);
+                                    for (ArkMindSyncBridge.LiveSearchHit h : finalQa.search.hits) {
+                                        LinearLayout hc = new LinearLayout(SetupActivity.this);
+                                        hc.setOrientation(LinearLayout.VERTICAL);
+                                        hc.setBackground(UiStyle.rounded(SetupActivity.this, UiStyle.BG_PAGE, UiStyle.BORDER, 1, 12));
+                                        hc.setPadding(dp(12), dp(10), dp(12), dp(10));
+                                        TextView ht = new TextView(SetupActivity.this);
+                                        ht.setText(h.title);
+                                        ht.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+                                        ht.setTypeface(Typeface.DEFAULT_BOLD);
+                                        ht.setTextColor(UiStyle.TEXT_PRIMARY);
+                                        hc.addView(ht);
+                                        TextView hl = UiStyle.createSubtleText(SetupActivity.this, h.locationLabel());
+                                        hl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+                                        hc.addView(hl);
+                                        String txt = !h.content.isEmpty() ? h.content : h.snippet;
+                                        if (txt.length() > 280) txt = txt.substring(0, 280) + "…";
+                                        if (!txt.isEmpty()) {
+                                            TextView hb = new TextView(SetupActivity.this);
+                                            hb.setText(txt);
+                                            hb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+                                            hb.setTextColor(UiStyle.TEXT_SECONDARY);
+                                            hb.setTextIsSelectable(true);
+                                            hb.setPadding(0, dp(4), 0, 0);
+                                            hc.addView(hb);
+                                        }
+                                        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
+                                                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                                        hlp.setMargins(0, 0, 0, dp(8));
+                                        qaAnswerWrap.addView(hc, hlp);
+                                    }
+                                }
                             }
                         });
                     }

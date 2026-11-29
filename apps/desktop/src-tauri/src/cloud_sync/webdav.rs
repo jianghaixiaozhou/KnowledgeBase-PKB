@@ -388,6 +388,26 @@ pub async fn put_text(
     Ok(())
 }
 
+
+pub async fn delete_resource(
+    client: &Client,
+    url: &str,
+    username: &str,
+    password: &str,
+) -> Result<(), String> {
+    let resp = client
+        .delete(url)
+        .basic_auth(username, Some(password))
+        .send()
+        .await
+        .map_err(|e| format!("WebDAV DELETE error for {url}: {e}"))?;
+    let code = resp.status().as_u16();
+    if !matches!(code, 200 | 202 | 204 | 404) {
+        return Err(format!("WebDAV DELETE {url} returned HTTP {code}"));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -28,6 +28,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.6.22",
+    date: "2026-11-29",
+    highlights: {
+      en: [
+        "Added real-time Mobile-to-Desktop full-KB remote query relay over WebDAV/Jianguoyun so ArkMind Mobile can search the entire desktop SAG2 index & original source passages from anywhere.",
+      ],
+      zh: [
+        "新增「手机端实时查电脑全量知识库」中继引擎：桌面端后台实时响应手机端发来的坚果云远程检索请求，调用本机 SAG2 全库引擎返回完整 Wiki 与原生文件原文段落及行号。",
+      ],
+    },
+  },
+  {
     version: "0.6.21",
     date: "2026-11-29",
     highlights: {

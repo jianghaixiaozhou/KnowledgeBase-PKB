@@ -18,6 +18,8 @@ final class AppConfig {
 
     private static final String KEY_WEBDAV_URL = "webdav_url";
     private static final String KEY_AUTO_DYNAMIC_TODO = "auto_dynamic_todo_enabled";
+    private static final String KEY_DESKTOP_API_URL = "desktop_api_url";
+    private static final String KEY_DESKTOP_API_TOKEN = "desktop_api_token";
     private static final String KEY_WEBDAV_USER = "webdav_user";
     private static final String KEY_WEBDAV_PASS = "webdav_pass";
     private static final String KEY_WEBDAV_ORGANIZE_YM = "webdav_organize_ym";
@@ -668,6 +670,21 @@ final class AppConfig {
 
     static int clampLookbackDays(int days) {
         return Math.max(1, Math.min(30, days));
+    }
+
+    String getDesktopApiUrl() {
+        return prefs.getString(KEY_DESKTOP_API_URL, "").trim();
+    }
+
+    String getDesktopApiToken() {
+        return prefs.getString(KEY_DESKTOP_API_TOKEN, "").trim();
+    }
+
+    void saveDesktopApiConfig(String url, String token) {
+        prefs.edit()
+                .putString(KEY_DESKTOP_API_URL, url == null ? "" : url.trim())
+                .putString(KEY_DESKTOP_API_TOKEN, token == null ? "" : token.trim())
+                .apply();
     }
 
     boolean isAutoDynamicTodoEnabled() {

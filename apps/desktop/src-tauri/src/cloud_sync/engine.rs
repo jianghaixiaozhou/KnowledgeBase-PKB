@@ -602,6 +602,7 @@ async fn run_sync_inner(project_path: &Path) -> Result<CloudSyncRunReport, Strin
 }
 
 pub fn start_background_sync_loop(app: tauri::AppHandle) {
+    super::remote_query::start_remote_query_relay_loop();
     tauri::async_runtime::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(30));
         loop {

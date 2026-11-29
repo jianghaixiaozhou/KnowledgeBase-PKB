@@ -388,4 +388,270 @@ final class ArkMindSyncBridge {
                 userPrompt,
                 1600);
     }
+
+    static final class LiveSearchHit {
+        final String title;
+        final String path;
+        final String heading;
+        final int startLine;
+        final int endLine;
+        final String snippet;
+        final String content;
+
+        LiveSearchHit(String title, String path, String heading, int startLine, int endLine, String snippet, String content) {
+            this.title = title == null ? "" : title;
+            this.path = path == null ? "" : path;
+            this.heading = heading == null ? "" : heading;
+            this.startLine = startLine;
+            this.endLine = endLine;
+            this.snippet = snippet == null ? "" : snippet;
+            this.content = content == null ? "" : content;
+        }
+
+        String locationLabel() {
+            StringBuilder sb = new StringBuilder(path);
+            if (!heading.isEmpty()) sb.append(" · ").append(heading);
+            if (startLine > 0) {
+                sb.append(" (L").append(startLine);
+                if (endLine > startLine) sb.append("-").append(endLine);
+                sb.append(")");
+            }
+            return sb.toString();
+        }
+    }
+
+    static final class LiveSearchResult {
+        final String channelLabel;
+        final boolean isLiveDesktop;
+        final long searchMs;
+        final List<LiveSearchHit> hits;
+
+        LiveSearchResult(String channelLabel, boolean isLiveDesktop, long searchMs, List<LiveSearchHit> hits) {
+            this.channelLabel = channelLabel;
+            this.isLiveDesktop = isLiveDesktop;
+            this.searchMs = searchMs;
+            this.hits = hits;
+        }
+    }
+
+    static final class QaResult {
+        final String answer;
+        final LiveSearchResult search;
+
+        QaResult(String answer, LiveSearchResult search) {
+            this.answer = answer;
+            this.search = search;
+        }
+    }
+
+    private static String resolveSyncRootUrl(Context ctx) throws Exception {
+        String feedBase = resolveFeedBaseUrl(ctx);
+        String trimmed = feedBase.endsWith("/") ? feedBase.substring(0, feedBase.length() - 1) : feedBase;
+        int lastSlash = trimmed.lastIndexOf('/');
+        String parent = lastSlash > 0 ? trimmed.substring(0, lastSlash + 1) : feedBase;
+        return parent + "_sync/";
+    }
+
+    private static List<LiveSearchHit> parseSearchResultsArray(JSONArray arr) {
+        List<LiveSearchHit> hits = new ArrayList<LiveSearchHit>();
+        if (arr == null) return hits;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o == null) continue;
+            hits.add(new LiveSearchHit(
+                    o.optString("title", ""),
+                    o.optString("path", ""),
+                    o.optString("heading", ""),
+                    o.optInt("startLine", 0),
+                    o.optInt("endLine", 0),
+                    o.optString("snippet", ""),
+                    o.optString("content", "")));
+        }
+        return hits;
+    }
+
+    private static LiveSearchResult tryDirectDesktopApiSearch(AppConfig cfg, String query, int topK) {
+        String baseUrl = cfg.getDesktopApiUrl();
+        if (baseUrl.isEmpty()) return null;
+        try {
+            String cleanBase = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
+            URL url = new URL(cleanBase + "/api/v1/projects/current/search");
+            java.net.HttpURLConnection conn = (java.net.HttpURLConnection) url.openConnection();
+            try {
+                conn.setConnectTimeout(3500);
+                conn.setReadTimeout(8000);
+                conn.setRequestMethod("POST");
+                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                String tok = cfg.getDesktopApiToken();
+                if (!tok.isEmpty()) {
+                    conn.setRequestProperty("Authorization", "Bearer " + tok);
+                }
+                conn.setDoOutput(true);
+                JSONObject reqBody = new JSONObject();
+                reqBody.put("query", query);
+                reqBody.put("topK", topK);
+                reqBody.put("includeContent", true);
+                byte[] payload = reqBody.toString().getBytes(StandardCharsets.UTF_8);
+                java.io.OutputStream os = conn.getOutputStream();
+                os.write(payload);
+                os.close();
+
+                if (conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) return null;
+                java.io.InputStream is = conn.getInputStream();
+                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = is.read(buf)) >= 0) baos.write(buf, 0, n);
+                is.close();
+                JSONObject root = new JSONObject(new String(baos.toByteArray(), StandardCharsets.UTF_8));
+                List<LiveSearchHit> hits = parseSearchResultsArray(root.optJSONArray("results"));
+                long ms = root.optLong("searchMs", 0L);
+                return new LiveSearchResult("直连电脑端全量知识库", true, ms, hits);
+            } finally {
+                conn.disconnect();
+            }
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static LiveSearchResult tryWebDavRemoteSearch(Context ctx, AppConfig cfg, String query, int topK) {
+        if (!cfg.hasWebdav()) return null;
+        try {
+            String syncRoot = resolveSyncRootUrl(ctx);
+            String reqId = "q_" + System.currentTimeMillis() + "_" + (int) (Math.random() * 9000 + 1000);
+            URL qUrl = new URL(syncRoot + "queries/" + reqId + ".json");
+            URL aUrl = new URL(syncRoot + "answers/" + reqId + ".json");
+            JSONObject reqJson = new JSONObject();
+            reqJson.put("id", reqId);
+            reqJson.put("query", query);
+            reqJson.put("topK", topK);
+
+            WebDavClient.uploadJson(qUrl, cfg.getWebdavUser(), cfg.getWebdavPass(), reqJson.toString());
+
+            String auth = WebDavClient.basicAuthHeader(cfg.getWebdavUser(), cfg.getWebdavPass());
+            long startWait = System.currentTimeMillis();
+            String ansRaw = null;
+            while (System.currentTimeMillis() - startWait < 14000L) {
+                try {
+                    Thread.sleep(1200L);
+                } catch (InterruptedException ie) {
+                    break;
+                }
+                try {
+                    ansRaw = WebDavClient.downloadText(aUrl, auth);
+                    if (ansRaw != null && !ansRaw.trim().isEmpty()) {
+                        break;
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+            if (ansRaw == null || ansRaw.trim().isEmpty()) {
+                WebDavClient.deleteSilently(qUrl, cfg.getWebdavUser(), cfg.getWebdavPass());
+                return null;
+            }
+            WebDavClient.deleteSilently(aUrl, cfg.getWebdavUser(), cfg.getWebdavPass());
+            JSONObject ansObj = new JSONObject(ansRaw.trim());
+            if (!ansObj.optBoolean("ok", false)) return null;
+            List<LiveSearchHit> hits = parseSearchResultsArray(ansObj.optJSONArray("results"));
+            long ms = ansObj.optLong("searchMs", 0L);
+            return new LiveSearchResult("坚果云实时查电脑全库", true, ms, hits);
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    static LiveSearchResult searchDesktopLive(Context ctx, String query, int topK) {
+        AppConfig cfg = AppConfig.get(ctx.getApplicationContext());
+        // Tier 1: Direct LAN / Tailscale API (millisecond)
+        LiveSearchResult direct = tryDirectDesktopApiSearch(cfg, query, topK);
+        if (direct != null) return direct;
+
+        // Tier 2: WebDAV / Jianguoyun Real-Time Remote Query Relay (works anywhere on 5G)
+        LiveSearchResult relay = tryWebDavRemoteSearch(ctx, cfg, query, topK);
+        if (relay != null) return relay;
+
+        // Tier 3: Offline local cache fallback
+        List<LiveSearchHit> fallback = new ArrayList<LiveSearchHit>();
+        for (WikiFeedHit h : searchCachedWikiFeed(ctx, query)) {
+            fallback.add(new LiveSearchHit(h.title, h.relPath, "", 0, 0, h.excerpt, h.excerpt));
+            if (fallback.size() >= topK) break;
+        }
+        return new LiveSearchResult("离线缓存快照（电脑端未在线）", false, 0L, fallback);
+    }
+
+    static QaResult askKnowledgeBaseLive(Context ctx, String question) throws Exception {
+        String q = question == null ? "" : question.trim();
+        if (q.isEmpty()) {
+            throw new IllegalArgumentException("请先输入你想查询的问题");
+        }
+        AppConfig cfg = AppConfig.get(ctx.getApplicationContext());
+        if (!cfg.isLlmEnabled() || !cfg.hasLlmCredentials()) {
+            throw new IllegalStateException("请先在「设置 → 模型配置」填写大模型 API 后再使用 AI 问答");
+        }
+
+        LiveSearchResult live = searchDesktopLive(ctx, q, 8);
+        StringBuilder contextSb = new StringBuilder();
+        if (!live.hits.isEmpty()) {
+            contextSb.append("## 检索命中的电脑知识库原文（通道：").append(live.channelLabel).append("）\n");
+            for (int i = 0; i < live.hits.size(); i++) {
+                LiveSearchHit h = live.hits.get(i);
+                contextSb.append("### [").append(i + 1).append("] ").append(h.title)
+                        .append("（").append(h.locationLabel()).append("）\n");
+                String body = !h.content.isEmpty() ? h.content : h.snippet;
+                if (body.length() > 1500) body = body.substring(0, 1500) + "\n…";
+                contextSb.append(body).append("\n\n");
+            }
+        }
+
+        if (!live.isLiveDesktop) {
+            String digest = loadCachedDigest(ctx);
+            if (digest != null && !digest.trim().isEmpty()) {
+                String d = digest.trim();
+                if (d.length() > 1600) d = d.substring(0, 1600) + "\n…";
+                contextSb.append("## 桌面端动态治理简报\n").append(d).append("\n\n");
+            }
+        }
+
+        // Also supplement with last 3 local mobile daily reports
+        try {
+            String today = SyncScheduler.todayDay(System.currentTimeMillis());
+            List<String> days = SyncScheduler.recentPastDays(today, 5);
+            if (!days.isEmpty()) {
+                List<EventQueue.ExportRecord> exports = EventQueue.get(ctx.getApplicationContext())
+                        .exportsInRange(days.get(0), today);
+                if (!exports.isEmpty()) {
+                    contextSb.append("## 手机端近期日报\n");
+                    int added = 0;
+                    for (int i = exports.size() - 1; i >= 0 && added < 2; i--) {
+                        EventQueue.ExportRecord rec = exports.get(i);
+                        if (rec.markdown == null || rec.markdown.trim().isEmpty()) continue;
+                        String snippet = rec.markdown.trim();
+                        if (snippet.length() > 1000) snippet = snippet.substring(0, 1000) + "\n…";
+                        contextSb.append("### ").append(rec.day).append("\n").append(snippet).append("\n\n");
+                        added++;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+
+        if (contextSb.length() == 0) {
+            throw new IllegalStateException("未检索到任何知识库内容，请确认电脑端 ArkMind 已开机并开启云同步");
+        }
+
+        String sysPrompt = "你是 ArkMind 个人知识库问答助手。请严格根据下面从用户电脑全量知识库与近期日报中检索到的原文片段，"
+                + "用简洁准确的中文直接回答用户问题，并在末尾列出引用出处（文件名、章节或行号）。"
+                + "若检索到的原文未提及该信息，请明确说明未查到，绝不编造。";
+        String userPrompt = "用户问题：" + q + "\n\n<knowledge_context>\n" + contextSb.toString() + "</knowledge_context>";
+        String answer = LlmClient.complete(
+                cfg.getLlmBaseUrl(),
+                cfg.getLlmModel(),
+                cfg.getLlmApiKey(),
+                cfg.getLlmApiFormat(),
+                sysPrompt,
+                userPrompt,
+                1800);
+        return new QaResult(answer, live);
+    }
 }

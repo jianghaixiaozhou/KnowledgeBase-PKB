@@ -378,6 +378,29 @@ final class WebDavClient {
         }
     }
 
+
+    static void uploadJson(URL target, String username, String password, String json) throws Exception {
+        byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+        try {
+            request("PUT", target, username, password, bytes, "application/json; charset=utf-8");
+        } catch (WebDavHttpException ex) {
+            if (ex.status != 404 && ex.status != 409) throw ex;
+            String full = target.toString();
+            int lastSlash = full.lastIndexOf('/');
+            if (lastSlash > 0) {
+                ensureBaseDirectoryPath(normalizeDirUrl(full.substring(0, lastSlash + 1)), username, password);
+            }
+            request("PUT", target, username, password, bytes, "application/json; charset=utf-8");
+        }
+    }
+
+    static void deleteSilently(URL target, String username, String password) {
+        try {
+            request("DELETE", target, username, password, null, null);
+        } catch (Exception ignored) {
+        }
+    }
+
     static void uploadMarkdown(
             String dirUrl, String username, String password, String filename, String markdown)
             throws Exception {

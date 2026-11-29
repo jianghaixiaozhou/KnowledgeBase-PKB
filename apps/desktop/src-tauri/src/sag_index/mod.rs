@@ -386,7 +386,7 @@ pub fn record_search_attention(
     }
     let key = project_path
         .to_string_lossy()
-        .replace('\', "/")
+        .replace('\\', "/")
         .trim_end_matches('/')
         .to_string();
     if let Some(reason) = should_trigger_adaptive_governance(

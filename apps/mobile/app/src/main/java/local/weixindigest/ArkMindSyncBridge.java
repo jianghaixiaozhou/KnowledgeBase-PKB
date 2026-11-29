@@ -290,4 +290,102 @@ final class ArkMindSyncBridge {
             return "";
         }
     }
+
+    static String askKnowledgeBase(Context ctx, String question) throws Exception {
+        String q = question == null ? "" : question.trim();
+        if (q.isEmpty()) {
+            throw new IllegalArgumentException("请先输入你想查询的问题");
+        }
+        AppConfig cfg = AppConfig.get(ctx.getApplicationContext());
+        if (!cfg.isLlmEnabled() || !cfg.hasLlmCredentials()) {
+            throw new IllegalStateException("请先在「设置 → 模型配置」填写大模型 API 后再使用 AI 问答");
+        }
+
+        // 1. Collect matching desktop Wiki entries by splitting question into tokens + full query
+        java.util.Map<String, WikiFeedHit> matched = new java.util.LinkedHashMap<String, WikiFeedHit>();
+        for (WikiFeedHit h : searchCachedWikiFeed(ctx, q)) {
+            matched.put(h.relPath, h);
+            if (matched.size() >= 12) break;
+        }
+        String[] tokens = q.split("[\\s,，。？?！!、：:；;（）()\\-/]+");
+        for (String tok : tokens) {
+            String clean = tok.trim();
+            if (clean.length() < 2) continue;
+            for (WikiFeedHit h : searchCachedWikiFeed(ctx, clean)) {
+                if (!matched.containsKey(h.relPath)) {
+                    matched.put(h.relPath, h);
+                    if (matched.size() >= 14) break;
+                }
+            }
+            if (matched.size() >= 14) break;
+        }
+        // Supplement with latest desktop Wiki entries if few direct keyword hits
+        if (matched.size() < 6) {
+            for (WikiFeedHit h : searchCachedWikiFeed(ctx, "")) {
+                if (!matched.containsKey(h.relPath)) {
+                    matched.put(h.relPath, h);
+                    if (matched.size() >= 10) break;
+                }
+            }
+        }
+
+        StringBuilder contextSb = new StringBuilder();
+        String digest = loadCachedDigest(ctx);
+        if (digest != null && !digest.trim().isEmpty()) {
+            String d = digest.trim();
+            if (d.length() > 2200) d = d.substring(0, 2200) + "\n…（已截断）";
+            contextSb.append("## 电脑端动态治理简报\n").append(d).append("\n\n");
+        }
+        if (!matched.isEmpty()) {
+            contextSb.append("## 电脑端知识库相关 Wiki 词条\n");
+            for (WikiFeedHit h : matched.values()) {
+                contextSb.append("- **").append(h.title).append("** (`").append(h.relPath).append("`)");
+                if (!h.excerpt.isEmpty()) {
+                    contextSb.append("：").append(h.excerpt);
+                }
+                contextSb.append("\n");
+            }
+            contextSb.append("\n");
+        }
+
+        // 2. Also include recent local mobile daily reports (last 7 days)
+        try {
+            String today = SyncScheduler.todayDay(System.currentTimeMillis());
+            List<String> days = SyncScheduler.recentPastDays(today, 7);
+            if (!days.isEmpty()) {
+                List<EventQueue.ExportRecord> exports = EventQueue.get(ctx.getApplicationContext())
+                        .exportsInRange(days.get(0), today);
+                if (!exports.isEmpty()) {
+                    contextSb.append("## 近期手机日报摘要\n");
+                    int added = 0;
+                    for (int i = exports.size() - 1; i >= 0 && added < 3; i--) {
+                        EventQueue.ExportRecord rec = exports.get(i);
+                        if (rec.markdown == null || rec.markdown.trim().isEmpty()) continue;
+                        String snippet = rec.markdown.trim();
+                        if (snippet.length() > 1400) snippet = snippet.substring(0, 1400) + "\n…";
+                        contextSb.append("### ").append(rec.day).append("\n").append(snippet).append("\n\n");
+                        added++;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+
+        if (contextSb.length() == 0) {
+            throw new IllegalStateException("本地暂无已同步的电脑知识库或日报缓存，请先点「刷新云端简报」拉取数据");
+        }
+
+        String sysPrompt = "你是 ArkMind 个人知识库问答助手。请严格根据下面从用户电脑知识库与近期日报中检索到的资料，"
+                + "用简洁清晰的中文直接回答用户问题。回答末尾用 1-3 条简短列出参考的 Wiki 词条名或日报日期。"
+                + "如果资料里没有相关信息，请诚实说明未查到，不要编造。";
+        String userPrompt = "用户问题：" + q + "\n\n<knowledge_context>\n" + contextSb.toString() + "</knowledge_context>";
+        return LlmClient.complete(
+                cfg.getLlmBaseUrl(),
+                cfg.getLlmModel(),
+                cfg.getLlmApiKey(),
+                cfg.getLlmApiFormat(),
+                sysPrompt,
+                userPrompt,
+                1600);
+    }
 }

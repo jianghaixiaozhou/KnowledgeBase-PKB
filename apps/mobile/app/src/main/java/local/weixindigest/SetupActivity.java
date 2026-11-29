@@ -946,7 +946,7 @@ public final class SetupActivity extends Activity {
         kdlp.setMargins(0, dp(6), 0, dp(10));
         kbCard.addView(kbDesc, kdlp);
 
-        Button openKbBtn = UiStyle.createTonalButton(this, "打开桌面知识简报与离线检索");
+        Button openKbBtn = UiStyle.createTonalButton(this, "打开知识库问答与离线检索");
         openKbBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -6153,19 +6153,33 @@ public final class SetupActivity extends Activity {
     }
 
     private void showArkMindKnowledgeFeedDialog() {
-        LinearLayout card = UiStyle.createDialogCard(this, "ArkMind 知识简报与检索", "离线检索");
+        LinearLayout card = UiStyle.createDialogCard(this, "ArkMind 知识问答与检索", "AI 问答");
 
-        final EditText searchInput = UiStyle.createStyledInput(this, "搜索桌面端 Wiki 词条关键词…");
+        final EditText searchInput = UiStyle.createStyledInput(this, "输入关键词检索，或直接提问查知识库…");
         searchInput.setSingleLine(true);
         LinearLayout.LayoutParams silp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        silp.setMargins(0, 0, 0, dp(12));
+        silp.setMargins(0, 0, 0, dp(8));
         card.addView(searchInput, silp);
 
+        final Button askBtn = UiStyle.createPrimaryButton(this, "AI 问知识库（基于电脑 Wiki 与近期日报回答）");
+        LinearLayout.LayoutParams ablp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ablp.setMargins(0, 0, 0, dp(12));
+        card.addView(askBtn, ablp);
+
+        final LinearLayout qaAnswerWrap = new LinearLayout(this);
+        qaAnswerWrap.setOrientation(LinearLayout.VERTICAL);
+        qaAnswerWrap.setVisibility(View.GONE);
+
+        final LinearLayout scrollInner = new LinearLayout(this);
+        scrollInner.setOrientation(LinearLayout.VERTICAL);
+        scrollInner.addView(qaAnswerWrap);
         final LinearLayout contentBox = new LinearLayout(this);
         contentBox.setOrientation(LinearLayout.VERTICAL);
+        scrollInner.addView(contentBox);
         ScrollView scroll = new ScrollView(this);
-        scroll.addView(contentBox);
+        scroll.addView(scrollInner);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(320));
         slp.setMargins(0, 0, 0, dp(14));
@@ -6288,6 +6302,80 @@ public final class SetupActivity extends Activity {
             }
         };
         renderFeed.run();
+
+        askBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                final String q = searchInput.getText().toString().trim();
+                if (q.isEmpty()) {
+                    Toast.makeText(SetupActivity.this, "请先在上方输入框输入你的问题", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                askBtn.setEnabled(false);
+                askBtn.setText("正在检索知识库并思考回答…");
+                qaAnswerWrap.setVisibility(View.VISIBLE);
+                qaAnswerWrap.removeAllViews();
+                LinearLayout loadingCard = new LinearLayout(SetupActivity.this);
+                loadingCard.setBackground(UiStyle.rounded(SetupActivity.this, UiStyle.PRIMARY_SOFT, UiStyle.PRIMARY_BORDER, 1, 14));
+                loadingCard.setPadding(dp(14), dp(12), dp(14), dp(12));
+                loadingCard.addView(UiStyle.createSubtleText(SetupActivity.this, "正在结合电脑端 Wiki 词条、治理简报与近期日报生成回答…"));
+                LinearLayout.LayoutParams lclp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                lclp.setMargins(0, 0, 0, dp(10));
+                qaAnswerWrap.addView(loadingCard, lclp);
+
+                new Thread(new Runnable() {
+                    @Override
+                    public void run() {
+                        String answer = null;
+                        String error = null;
+                        try {
+                            answer = ArkMindSyncBridge.askKnowledgeBase(SetupActivity.this, q);
+                        } catch (Exception ex) {
+                            error = ex.getMessage() != null ? ex.getMessage() : String.valueOf(ex);
+                        }
+                        final String finalAnswer = answer;
+                        final String finalError = error;
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                askBtn.setEnabled(true);
+                                askBtn.setText("AI 问知识库（基于电脑 Wiki 与近期日报回答）");
+                                qaAnswerWrap.removeAllViews();
+                                LinearLayout ansCard = new LinearLayout(SetupActivity.this);
+                                ansCard.setOrientation(LinearLayout.VERTICAL);
+                                ansCard.setBackground(UiStyle.rounded(
+                                        SetupActivity.this,
+                                        finalError != null ? UiStyle.ERR_BG : UiStyle.PRIMARY_SOFT,
+                                        finalError != null ? UiStyle.ERR_BORDER : UiStyle.PRIMARY_BORDER,
+                                        1,
+                                        14));
+                                ansCard.setPadding(dp(14), dp(12), dp(14), dp(12));
+                                TextView hdr = new TextView(SetupActivity.this);
+                                hdr.setText(finalError != null ? "问答失败" : "ArkMind AI 回答");
+                                hdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+                                hdr.setTypeface(Typeface.DEFAULT_BOLD);
+                                hdr.setTextColor(finalError != null ? UiStyle.ERR_TEXT : UiStyle.PRIMARY_TEXT);
+                                ansCard.addView(hdr);
+
+                                TextView bodyTv = new TextView(SetupActivity.this);
+                                bodyTv.setText(finalError != null ? finalError : finalAnswer);
+                                bodyTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+                                bodyTv.setTextColor(UiStyle.TEXT_PRIMARY);
+                                bodyTv.setTextIsSelectable(true);
+                                bodyTv.setPadding(0, dp(6), 0, 0);
+                                ansCard.addView(bodyTv);
+
+                                LinearLayout.LayoutParams aclp = new LinearLayout.LayoutParams(
+                                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                                aclp.setMargins(0, 0, 0, dp(12));
+                                qaAnswerWrap.addView(ansCard, aclp);
+                            }
+                        });
+                    }
+                }).start();
+            }
+        });
 
         searchInput.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}

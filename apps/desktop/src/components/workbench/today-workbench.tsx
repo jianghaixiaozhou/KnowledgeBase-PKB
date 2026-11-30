@@ -2,9 +2,6 @@ import { useEffect, useMemo, useState, useCallback } from "react"
 import {
   FileText,
   Calendar,
-  CheckCircle2,
-  Circle,
-  Sparkles,
   Flame,
   ArrowUpRight,
   RefreshCw,
@@ -12,15 +9,28 @@ import {
   Network,
   Inbox,
   ShieldCheck,
-  Clock,
   BookOpen,
   AlertCircle,
   Link2,
   Play,
+  ListChecks,
+  Plus,
+  Trash2,
+  Wand2,
 } from "lucide-react"
 import { useWikiStore } from "@/stores/wiki-store"
 import { useReviewStore } from "@/stores/review-store"
-import { readFile } from "@/commands/fs"
+import { hasUsableLlm } from "@/lib/has-usable-llm"
+import {
+  ALL_TODO_STATUSES,
+  TODO_STATUS_META,
+  inferTodosWithLlm,
+  loadPersistedTodos,
+  refreshTodosFromKnowledgeBase,
+  savePersistedTodos,
+  type SmartTodoItem,
+  type TodoStatus,
+} from "@/lib/kb-today-todos"
 import {
   getAttentionReport,
   getAutoPilotStatus,
@@ -40,14 +50,6 @@ interface FlatFileItem {
   relPath: string
 }
 
-interface ParsedDailyBrief {
-  title: string
-  dateLabel: string
-  highlights: string[]
-  todos: { text: string; done: boolean }[]
-  excerpt: string
-}
-
 function flattenFiles(nodes: FileNode[], projectRoot: string): FlatFileItem[] {
   const normRoot = normalizePath(projectRoot).replace(/\/$/, "")
   const out: FlatFileItem[] = []
@@ -64,79 +66,6 @@ function flattenFiles(nodes: FileNode[], projectRoot: string): FlatFileItem[] {
   }
   walk(nodes)
   return out
-}
-
-function stripFrontmatter(md: string): string {
-  const trimmed = md.trimStart()
-  if (!trimmed.startsWith("---")) return md
-  const endIdx = trimmed.indexOf("\n---", 3)
-  if (endIdx === -1) return md
-  return trimmed.slice(endIdx + 4).trim()
-}
-
-function extractDateLabel(name: string): string {
-  const m = name.match(/(\d{4}[-_./年]\d{1,2}[-_./月]\d{1,2})/)
-  if (m) return m[1].replace(/[_./]/g, "-")
-  return name.replace(/\.md$/i, "")
-}
-
-function parseDailyReportMarkdown(filename: string, rawContent: string): ParsedDailyBrief {
-  const body = stripFrontmatter(rawContent)
-  const lines = body.split(/\r?\n/)
-
-  let title = filename.replace(/\.md$/i, "")
-  const todos: { text: string; done: boolean }[] = []
-  const highlights: string[] = []
-  const paragraphs: string[] = []
-
-  for (const rawLine of lines) {
-    const line = rawLine.trim()
-    if (!line) continue
-
-    if (line.startsWith("# ") && title === filename.replace(/\.md$/i, "")) {
-      title = line.replace(/^#\s+/, "").trim()
-      continue
-    }
-
-    const todoMatch = line.match(/^[-*]\s+\[([ xX])\]\s+(.+)$/)
-    if (todoMatch) {
-      todos.push({
-        done: todoMatch[1].toLowerCase() === "x",
-        text: todoMatch[2].replace(/\*\*/g, "").trim(),
-      })
-      continue
-    }
-
-    if (/^[-*+]\s+/.test(line)) {
-      const cleaned = line
-        .replace(/^[-*+]\s+/, "")
-        .replace(/\*\*/g, "")
-        .replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, target, alias) => alias || target)
-        .trim()
-      if (cleaned.length > 4 && highlights.length < 6) {
-        highlights.push(cleaned)
-      }
-      continue
-    }
-
-    if (!line.startsWith("#") && !line.startsWith("```") && !line.startsWith(">")) {
-      const cleaned = line
-        .replace(/\*\*/g, "")
-        .replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, target, alias) => alias || target)
-        .trim()
-      if (cleaned.length > 8 && paragraphs.length < 3) {
-        paragraphs.push(cleaned)
-      }
-    }
-  }
-
-  return {
-    title,
-    dateLabel: extractDateLabel(filename),
-    highlights,
-    todos: todos.slice(0, 8),
-    excerpt: paragraphs.join(" ").slice(0, 220),
-  }
 }
 
 function getGreeting(): string {
@@ -158,6 +87,7 @@ export function TodayWorkbench() {
   const project = useWikiStore((s) => s.project)
   const fileTree = useWikiStore((s) => s.fileTree)
   const dataVersion = useWikiStore((s) => s.dataVersion)
+  const llmConfig = useWikiStore((s) => s.llmConfig)
   const setActiveView = useWikiStore((s) => s.setActiveView)
   const setPendingSearchQuery = useWikiStore((s) => s.setPendingSearchQuery)
   const openPathInPreview = useWikiStore((s) => s.openPathInPreview)
@@ -169,8 +99,12 @@ export function TodayWorkbench() {
     [reviewItems],
   )
 
-  const [latestDailyBrief, setLatestDailyBrief] = useState<ParsedDailyBrief | null>(null)
-  const [dailyLoading, setDailyLoading] = useState(false)
+  const [todos, setTodos] = useState<SmartTodoItem[]>([])
+  const [statusFilter, setStatusFilter] = useState<TodoStatus | "all">("all")
+  const [newTodoText, setNewTodoText] = useState("")
+  const [refreshingTodos, setRefreshingTodos] = useState(false)
+  const [inferringAiTodos, setInferringAiTodos] = useState(false)
+
   const [attentionReport, setAttentionReport] = useState<SagAttentionReport | null>(null)
   const [autoPilot, setAutoPilot] = useState<AutoPilotStatus | null>(null)
   const [sagStatus, setSagStatus] = useState<SagIndexStatus | null>(null)
@@ -179,34 +113,13 @@ export function TodayWorkbench() {
   const [syncingCloud, setSyncingCloud] = useState(false)
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null)
 
+  const canUseLlm = useMemo(() => hasUsableLlm(llmConfig), [llmConfig])
+
   const allFiles = useMemo(
     () => (project ? flattenFiles(fileTree, project.path) : []),
     [fileTree, project],
   )
 
-  // Discover daily reports (prefer raw/sources/日迹日报 or any daily/日报 folder)
-  const dailyReportFiles = useMemo(() => {
-    const mdFiles = allFiles.filter((f) => f.name.toLowerCase().endsWith(".md"))
-    const dailyMatches = mdFiles.filter((f) => {
-      const lower = f.relPath.toLowerCase()
-      return (
-        lower.includes("日迹日报") ||
-        lower.includes("日报") ||
-        lower.includes("/daily/") ||
-        lower.startsWith("raw/sources/daily")
-      )
-    })
-    const candidates =
-      dailyMatches.length > 0
-        ? dailyMatches
-        : mdFiles.filter((f) => f.relPath.toLowerCase().startsWith("raw/sources/"))
-
-    return [...candidates].sort((a, b) => b.name.localeCompare(a.name, "zh-CN"))
-  }, [allFiles])
-
-  const latestDailyFile = dailyReportFiles[0] ?? null
-
-  // Wiki files fallback for recently active list
   const wikiFiles = useMemo(() => {
     return allFiles.filter(
       (f) =>
@@ -217,30 +130,102 @@ export function TodayWorkbench() {
     )
   }, [allFiles])
 
-  // Load latest daily report content
+  const showNotice = useCallback((msg: string) => {
+    setFeedbackMsg(msg)
+    setTimeout(() => setFeedbackMsg(null), 3500)
+  }, [])
+
+  // Auto-load & refresh smart todos from the Knowledge Base whenever project/fileTree/dataVersion changes
+  const runLocalTodoRefresh = useCallback(
+    async (silent = false) => {
+      if (!project?.path) return
+      setRefreshingTodos(true)
+      try {
+        const persisted = await loadPersistedTodos(project.path)
+        const next = await refreshTodosFromKnowledgeBase({
+          projectPath: project.path,
+          fileTree,
+          existingTodos: persisted,
+          pendingReviews: reviewItems.map((r) => ({
+            id: r.id,
+            title: r.title,
+            resolved: r.resolved,
+          })),
+        })
+        setTodos(next)
+        await savePersistedTodos(project.path, next)
+        if (!silent) {
+          showNotice(`已根据知识库实时刷新 ${next.length} 项待办状态`)
+        }
+      } catch (err) {
+        if (!silent) showNotice(`刷新待办失败：${String(err)}`)
+      } finally {
+        setRefreshingTodos(false)
+      }
+    },
+    [project?.path, fileTree, reviewItems, showNotice],
+  )
+
   useEffect(() => {
-    let cancelled = false
-    if (!latestDailyFile) {
-      setLatestDailyBrief(null)
-      setDailyLoading(false)
+    void runLocalTodoRefresh(true)
+  }, [runLocalTodoRefresh, dataVersion])
+
+  const handleAiInferTodos = async () => {
+    if (!project?.path || inferringAiTodos) return
+    if (!canUseLlm) {
+      showNotice("请先在「设置 → 模型配置」配置大模型后再使用 AI 深度推测")
       return
     }
-    setDailyLoading(true)
-    readFile(latestDailyFile.path)
-      .then((content) => {
-        if (cancelled) return
-        setLatestDailyBrief(parseDailyReportMarkdown(latestDailyFile.name, content))
+    setInferringAiTodos(true)
+    try {
+      const next = await inferTodosWithLlm({
+        projectPath: project.path,
+        fileTree,
+        llmConfig,
+        existingTodos: todos,
       })
-      .catch(() => {
-        if (!cancelled) setLatestDailyBrief(null)
-      })
-      .finally(() => {
-        if (!cancelled) setDailyLoading(false)
-      })
-    return () => {
-      cancelled = true
+      setTodos(next)
+      await savePersistedTodos(project.path, next)
+      showNotice(`AI 已结合知识库推测并校验 ${next.length} 项今日待办`)
+    } catch (err) {
+      showNotice(`AI 推测失败：${String(err)}`)
+    } finally {
+      setInferringAiTodos(false)
     }
-  }, [latestDailyFile, dataVersion])
+  }
+
+  const handleChangeTodoStatus = async (id: string, status: TodoStatus) => {
+    if (!project?.path) return
+    const next = todos.map((item) =>
+      item.id === id ? { ...item, status, updatedAt: Date.now() } : item,
+    )
+    setTodos(next)
+    await savePersistedTodos(project.path, next)
+  }
+
+  const handleAddManualTodo = async () => {
+    const title = newTodoText.trim()
+    if (!project?.path || !title) return
+    const item: SmartTodoItem = {
+      id: `manual-${Date.now()}`,
+      title,
+      status: "not_started",
+      evidence: "手动添加 · 将随知识库更新自动追踪状态",
+      origin: "manual",
+      updatedAt: Date.now(),
+    }
+    const next = [item, ...todos]
+    setTodos(next)
+    setNewTodoText("")
+    await savePersistedTodos(project.path, next)
+  }
+
+  const handleDeleteTodo = async (id: string) => {
+    if (!project?.path) return
+    const next = todos.filter((t) => t.id !== id)
+    setTodos(next)
+    await savePersistedTodos(project.path, next)
+  }
 
   // Load SAG attention governance, Auto-Pilot, index stats, and cloud sync status
   const loadDashboardMetrics = useCallback(async () => {
@@ -260,11 +245,6 @@ export function TodayWorkbench() {
   useEffect(() => {
     void loadDashboardMetrics()
   }, [loadDashboardMetrics, dataVersion])
-
-  const showNotice = useCallback((msg: string) => {
-    setFeedbackMsg(msg)
-    setTimeout(() => setFeedbackMsg(null), 3500)
-  }, [])
 
   const handleRunGovernance = async () => {
     if (!project?.path || runningGovernance) return
@@ -307,7 +287,26 @@ export function TodayWorkbench() {
     }
   }
 
-  // Build recently active wiki pages (attention hot pages first, then fallback to wiki tree)
+  const statusCounts = useMemo(() => {
+    const counts: Record<TodoStatus, number> = {
+      not_started: 0,
+      in_progress: 0,
+      pending_confirm: 0,
+      completed: 0,
+      closed_unnecessary: 0,
+    }
+    for (const item of todos) {
+      counts[item.status] += 1
+    }
+    return counts
+  }, [todos])
+
+  const filteredTodos = useMemo(
+    () => (statusFilter === "all" ? todos : todos.filter((t) => t.status === statusFilter)),
+    [todos, statusFilter],
+  )
+
+  // Build recently active wiki pages
   const activeWikiList = useMemo(() => {
     if (!project) return []
     const root = normalizePath(project.path).replace(/\/$/, "")
@@ -317,7 +316,6 @@ export function TodayWorkbench() {
       title: string
       subtitle: string
       heat?: number
-      clicks?: number
     }[] = []
 
     if (attentionReport?.hotWikiPages?.length) {
@@ -333,7 +331,6 @@ export function TodayWorkbench() {
           title: page.title || norm.split("/").pop()?.replace(/\.md$/i, "") || norm,
           subtitle: norm.replace(`${root}/`, ""),
           heat: page.heat,
-          clicks: page.clickCount,
         })
       }
     }
@@ -358,6 +355,9 @@ export function TodayWorkbench() {
     setPendingSearchQuery(term)
     setActiveView("search")
   }
+
+  const activeTodoCount =
+    statusCounts.not_started + statusCounts.in_progress + statusCounts.pending_confirm
 
   return (
     <div className="h-full overflow-y-auto bg-background">
@@ -411,13 +411,27 @@ export function TodayWorkbench() {
               className="flex items-center gap-1.5 rounded-xl border border-border bg-card px-3 py-2 text-xs font-medium text-foreground/85 transition-colors hover:border-primary/40 hover:text-primary disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${syncingCloud ? "animate-spin" : ""}`} />
-              <span>{cloudStatus?.enabled ? "同步日报" : "云同步设置"}</span>
+              <span>{cloudStatus?.enabled ? "同步云端" : "同步设置"}</span>
             </button>
           </div>
         </div>
 
         {/* Compact KPI Strip */}
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <button
+            type="button"
+            onClick={() => setStatusFilter("all")}
+            className="flex items-center justify-between rounded-2xl border border-border/80 bg-card px-4 py-3 text-left transition-all hover:border-primary/35 hover:shadow-xs"
+          >
+            <div>
+              <div className="text-[11px] font-medium text-muted-foreground">待处理今日待办</div>
+              <div className="mt-0.5 text-xl font-semibold text-foreground">{activeTodoCount}</div>
+            </div>
+            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-primary/8 text-primary">
+              <ListChecks className="h-4 w-4" />
+            </div>
+          </button>
+
           <button
             type="button"
             onClick={() => setActiveView("wiki")}
@@ -429,7 +443,7 @@ export function TodayWorkbench() {
                 {sagStatus?.wikiCount ?? wikiFiles.length}
               </div>
             </div>
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-primary/8 text-primary">
+            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
               <FileText className="h-4 w-4" />
             </div>
           </button>
@@ -440,12 +454,12 @@ export function TodayWorkbench() {
             className="flex items-center justify-between rounded-2xl border border-border/80 bg-card px-4 py-3 text-left transition-all hover:border-primary/35 hover:shadow-xs"
           >
             <div>
-              <div className="text-[11px] font-medium text-muted-foreground">已接入资料/日报</div>
+              <div className="text-[11px] font-medium text-muted-foreground">已接入资料</div>
               <div className="mt-0.5 text-xl font-semibold text-foreground">
-                {sagStatus?.sourceCount ?? dailyReportFiles.length}
+                {sagStatus?.sourceCount ?? 0}
               </div>
             </div>
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400">
               <Inbox className="h-4 w-4" />
             </div>
           </button>
@@ -461,246 +475,200 @@ export function TodayWorkbench() {
                 {pendingReviews.length}
               </div>
             </div>
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400">
-              <AlertCircle className="h-4 w-4" />
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveView("lint")}
-            className="flex items-center justify-between rounded-2xl border border-border/80 bg-card px-4 py-3 text-left transition-all hover:border-primary/35 hover:shadow-xs"
-          >
-            <div>
-              <div className="text-[11px] font-medium text-muted-foreground">累计检索关注</div>
-              <div className="mt-0.5 text-xl font-semibold text-foreground">
-                {attentionReport?.totalQueries ?? 0}
-              </div>
-            </div>
             <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-indigo-500/10 text-primary">
-              <Sparkles className="h-4 w-4" />
+              <AlertCircle className="h-4 w-4" />
             </div>
           </button>
         </div>
 
         {/* Main 2-Column Workbench */}
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-          {/* LEFT COLUMN: Latest Mobile Daily Report Summary + Todos & Timeline */}
+          {/* LEFT COLUMN: Knowledge-Base Inferred Smart Todos with 5 Live Statuses */}
           <div className="flex flex-col gap-5 lg:col-span-7">
-            {/* Card 1: Latest Mobile Daily Report Summary */}
             <section className="rounded-2xl border border-border/80 bg-card p-5 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                    <Inbox className="h-4 w-4" />
+                    <ListChecks className="h-4 w-4" />
                   </span>
                   <div>
-                    <h2 className="text-sm font-semibold text-foreground">最新手机日报摘要</h2>
+                    <h2 className="text-sm font-semibold text-foreground">今日智能待办</h2>
                     <p className="text-[11px] text-muted-foreground">
-                      自动读取自手机端同步的日迹日报（raw/sources/日迹日报）
+                      根据知识库实时推测当日待办，并动态刷新任务状态
                     </p>
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5">
-                  {latestDailyFile && (
+                  <button
+                    type="button"
+                    onClick={() => void runLocalTodoRefresh(false)}
+                    disabled={refreshingTodos}
+                    className="flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground/85 transition-colors hover:border-primary/40 hover:text-primary disabled:opacity-50"
+                    title="扫描知识库最新内容并刷新待办状态"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${refreshingTodos ? "animate-spin" : ""}`} />
+                    <span>刷新状态</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleAiInferTodos}
+                    disabled={inferringAiTodos}
+                    className="flex items-center gap-1 rounded-lg bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary transition-colors hover:bg-primary/18 disabled:opacity-50"
+                    title="调用大模型结合知识库深度推测今日待办与最新进展"
+                  >
+                    <Wand2 className={`h-3 w-3 ${inferringAiTodos ? "animate-pulse" : ""}`} />
+                    <span>{inferringAiTodos ? "AI 推测中..." : "AI 推测与校验"}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* 5-State Filter Bar */}
+              <div className="mt-4 flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter("all")}
+                  className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                    statusFilter === "all"
+                      ? "bg-foreground text-background"
+                      : "bg-muted/70 text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  全部 ({todos.length})
+                </button>
+                {ALL_TODO_STATUSES.map((st) => {
+                  const meta = TODO_STATUS_META[st]
+                  const active = statusFilter === st
+                  return (
                     <button
+                      key={st}
                       type="button"
-                      onClick={() => openPathInPreview(latestDailyFile.path)}
-                      className="flex items-center gap-1 rounded-lg bg-primary/8 px-2.5 py-1 text-xs font-medium text-primary transition-colors hover:bg-primary/15"
+                      onClick={() => setStatusFilter(st)}
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                        active
+                          ? meta.badgeClass
+                          : "border-transparent bg-muted/60 text-muted-foreground hover:text-foreground"
+                      }`}
                     >
-                      <span>查看全文</span>
-                      <ArrowUpRight className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setActiveView("sources")}
-                    className="rounded-lg px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                  >
-                    全部日报
-                  </button>
-                </div>
-              </div>
-
-              <div className="mt-4">
-                {dailyLoading ? (
-                  <div className="py-6 text-center text-xs text-muted-foreground">
-                    正在读取最新日报...
-                  </div>
-                ) : latestDailyBrief && latestDailyFile ? (
-                  <div className="rounded-xl border border-border/70 bg-background/70 p-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h3 className="text-sm font-semibold text-foreground">
-                        {latestDailyBrief.title}
-                      </h3>
-                      <span className="rounded-full bg-card px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground ring-1 ring-border/70">
-                        {latestDailyBrief.dateLabel}
+                      <span className={`h-1.5 w-1.5 rounded-full ${meta.dotClass}`} />
+                      <span>
+                        {meta.shortLabel} ({statusCounts[st]})
                       </span>
-                    </div>
-
-                    {latestDailyBrief.highlights.length > 0 ? (
-                      <ul className="mt-3 space-y-2">
-                        {latestDailyBrief.highlights.map((item, idx) => (
-                          <li
-                            key={idx}
-                            className="flex items-start gap-2 text-xs leading-relaxed text-foreground/85"
-                          >
-                            <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-primary/70" />
-                            <span>{item}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    ) : latestDailyBrief.excerpt ? (
-                      <p className="mt-2.5 text-xs leading-relaxed text-foreground/80">
-                        {latestDailyBrief.excerpt}
-                      </p>
-                    ) : (
-                      <p className="mt-2.5 text-xs text-muted-foreground">
-                        该日报暂无文本摘要，点击右上角「查看全文」阅览完整内容。
-                      </p>
-                    )}
-                  </div>
-                ) : (
-                  <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-border bg-background/50 px-4 py-8 text-center">
-                    <Inbox className="h-7 w-7 text-muted-foreground/60" />
-                    <p className="mt-2 text-xs font-medium text-foreground/85">
-                      暂未检测到手机日报文件
-                    </p>
-                    <p className="mt-1 max-w-sm text-[11px] text-muted-foreground">
-                      在设置中配置坚果云 / WebDAV 云同步后，手机端 ArkMind 生成的日报将自动同步并在此处呈现摘要。
-                    </p>
-                    <div className="mt-3.5 flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setActiveView("settings")}
-                        className="rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90"
-                      >
-                        配置手机云同步
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setActiveView("sources")}
-                        className="rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground/80 hover:border-primary/40"
-                      >
-                        手动导入资料
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </section>
-
-            {/* Card 2: Todos & Timeline */}
-            <section className="rounded-2xl border border-border/80 bg-card p-5 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-500/12 text-amber-600 dark:text-amber-400">
-                    <Clock className="h-4 w-4" />
-                  </span>
-                  <div>
-                    <h2 className="text-sm font-semibold text-foreground">待办与时间轴</h2>
-                    <p className="text-[11px] text-muted-foreground">
-                      聚合日报待办、待审核知识任务与近期日报时间线
-                    </p>
-                  </div>
-                </div>
-                {pendingReviews.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setActiveView("review")}
-                    className="rounded-lg bg-amber-500/12 px-2.5 py-1 text-xs font-medium text-amber-700 transition-colors hover:bg-amber-500/20 dark:text-amber-400"
-                  >
-                    处理 {pendingReviews.length} 项待审核
-                  </button>
-                )}
+                    </button>
+                  )
+                })}
               </div>
 
-              {/* Todos Section */}
+              {/* Quick Manual Add */}
+              <div className="mt-3.5 flex items-center gap-2">
+                <input
+                  type="text"
+                  value={newTodoText}
+                  onChange={(e) => setNewTodoText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                      void handleAddManualTodo()
+                    }
+                  }}
+                  placeholder="补充一条今日待办（回车添加，后续也会随知识库更新自动追踪状态）..."
+                  className="min-w-0 flex-1 rounded-xl border border-border/80 bg-background/80 px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary/50 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleAddManualTodo()}
+                  disabled={!newTodoText.trim()}
+                  className="flex h-8 shrink-0 items-center gap-1 rounded-xl border border-border bg-card px-3 text-xs font-medium text-foreground/85 transition-colors hover:border-primary/40 hover:text-primary disabled:opacity-45"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>添加</span>
+                </button>
+              </div>
+
+              {/* Todo Items */}
               <div className="mt-4 space-y-2">
-                {latestDailyBrief?.todos && latestDailyBrief.todos.length > 0 ? (
-                  latestDailyBrief.todos.map((todo, idx) => (
-                    <div
-                      key={`todo-${idx}`}
-                      className="flex items-start gap-2.5 rounded-xl border border-border/60 bg-background/60 px-3 py-2 text-xs"
-                    >
-                      {todo.done ? (
-                        <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
-                      ) : (
-                        <Circle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary/70" />
-                      )}
-                      <span
-                        className={
-                          todo.done
-                            ? "text-muted-foreground line-through"
-                            : "text-foreground/90"
-                        }
+                {filteredTodos.length > 0 ? (
+                  filteredTodos.map((item) => {
+                    const meta = TODO_STATUS_META[item.status]
+                    const mutedText =
+                      item.status === "completed" || item.status === "closed_unnecessary"
+                    return (
+                      <div
+                        key={item.id}
+                        className="group flex items-start justify-between gap-3 rounded-xl border border-border/70 bg-background/70 px-3.5 py-2.5 transition-colors hover:border-primary/30"
                       >
-                        {todo.text}
-                      </span>
-                    </div>
-                  ))
-                ) : pendingReviews.length > 0 ? (
-                  pendingReviews.slice(0, 4).map((rev) => (
-                    <button
-                      key={rev.id}
-                      type="button"
-                      onClick={() => setActiveView("review")}
-                      className="flex w-full items-center justify-between gap-2 rounded-xl border border-border/60 bg-background/60 px-3 py-2 text-left text-xs transition-colors hover:border-primary/40 hover:bg-background"
-                    >
-                      <div className="flex min-w-0 items-center gap-2">
-                        <Circle className="h-3.5 w-3.5 shrink-0 text-amber-500" />
-                        <span className="truncate font-medium text-foreground/90">
-                          {rev.title}
-                        </span>
-                      </div>
-                      <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                        待审核
-                      </span>
-                    </button>
-                  ))
-                ) : (
-                  <div className="rounded-xl bg-background/60 px-3.5 py-3 text-xs text-muted-foreground">
-                    今日暂无未完成待办或待审核项，知识库状态良好。
-                  </div>
-                )}
-              </div>
-
-              {/* Timeline Section */}
-              <div className="mt-5 border-t border-border/70 pt-4">
-                <div className="mb-3 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  近期日报时间轴
-                </div>
-                {dailyReportFiles.length > 0 ? (
-                  <div className="relative space-y-2.5 pl-4 before:absolute before:bottom-1.5 before:left-[5px] before:top-1.5 before:w-px before:bg-border">
-                    {dailyReportFiles.slice(0, 5).map((file, idx) => (
-                      <button
-                        key={file.path}
-                        type="button"
-                        onClick={() => openPathInPreview(file.path)}
-                        className="group relative flex w-full items-center justify-between gap-3 rounded-xl px-2.5 py-1.5 text-left transition-colors hover:bg-muted/70"
-                      >
-                        <span
-                          className={`absolute -left-[15px] h-2.5 w-2.5 rounded-full ring-2 ring-card ${
-                            idx === 0 ? "bg-primary" : "bg-border group-hover:bg-primary/60"
-                          }`}
-                        />
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate text-xs font-medium text-foreground/90 group-hover:text-primary">
-                            {file.name.replace(/\.md$/i, "")}
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={`text-xs font-medium leading-snug ${
+                                mutedText
+                                  ? "text-muted-foreground line-through"
+                                  : "text-foreground"
+                              }`}
+                            >
+                              {item.title}
+                            </span>
+                            {item.origin === "kb-ai" && (
+                              <span className="rounded bg-primary/10 px-1.5 py-0.2 text-[10px] font-medium text-primary">
+                                AI 推测
+                              </span>
+                            )}
                           </div>
-                          <div className="truncate text-[11px] text-muted-foreground">
-                            {file.relPath}
+                          <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                            {item.evidence && <span className="truncate">{item.evidence}</span>}
+                            {item.sourcePath && item.sourceLabel && (
+                              <button
+                                type="button"
+                                onClick={() => openPathInPreview(item.sourcePath!)}
+                                className="inline-flex shrink-0 items-center gap-0.5 text-primary hover:underline"
+                              >
+                                <span>《{item.sourceLabel}》</span>
+                                <ArrowUpRight className="h-3 w-3" />
+                              </button>
+                            )}
                           </div>
                         </div>
-                        <span className="shrink-0 text-[11px] text-muted-foreground">
-                          {extractDateLabel(file.name)}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
+
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <select
+                            value={item.status}
+                            onChange={(e) =>
+                              void handleChangeTodoStatus(item.id, e.target.value as TodoStatus)
+                            }
+                            aria-label="切换任务状态"
+                            className={`cursor-pointer rounded-lg border px-2 py-1 text-[11px] font-medium focus:outline-none ${meta.badgeClass}`}
+                          >
+                            {ALL_TODO_STATUSES.map((st) => (
+                              <option
+                                key={st}
+                                value={st}
+                                className="bg-card text-foreground"
+                              >
+                                {TODO_STATUS_META[st].label}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteTodo(item.id)}
+                            className="flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground/60 opacity-0 transition-opacity hover:bg-destructive/10 hover:text-destructive group-hover:opacity-100"
+                            title="移除该待办"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    )
+                  })
                 ) : (
-                  <div className="text-xs text-muted-foreground">
-                    暂无近期日报记录，接入资料后将自动按时间归档。
+                  <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-border bg-background/50 px-4 py-10 text-center">
+                    <ListChecks className="h-7 w-7 text-muted-foreground/60" />
+                    <p className="mt-2 text-xs font-medium text-foreground/85">
+                      {todos.length === 0
+                        ? "暂未从知识库提取到当日待办"
+                        : "当前状态筛选下暂无待办事项"}
+                    </p>
+                    <p className="mt-1 max-w-sm text-[11px] text-muted-foreground">
+                      点击右上角「AI 推测与校验」让大模型根据近期知识库与文档自动总结今日待办，或直接在上方输入框手动添加。
+                    </p>
                   </div>
                 )}
               </div>
@@ -709,7 +677,7 @@ export function TodayWorkbench() {
 
           {/* RIGHT COLUMN: Dynamic Governance Attention Status + Recently Active Wiki */}
           <div className="flex flex-col gap-5 lg:col-span-5">
-            {/* Card 3: Dynamic Governance & Attention Status */}
+            {/* Dynamic Governance & Attention Status */}
             <section className="rounded-2xl border border-border/80 bg-card p-5 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -738,7 +706,6 @@ export function TodayWorkbench() {
                 </button>
               </div>
 
-              {/* Auto-Pilot Status Banner */}
               <div className="mt-4 flex items-center justify-between rounded-xl border border-border/70 bg-background/70 px-3.5 py-2.5">
                 <div className="flex items-center gap-2">
                   <span
@@ -759,7 +726,6 @@ export function TodayWorkbench() {
                 </button>
               </div>
 
-              {/* 3 Governance Counters */}
               <div className="mt-3 grid grid-cols-3 gap-2">
                 <button
                   type="button"
@@ -794,7 +760,6 @@ export function TodayWorkbench() {
                 </button>
               </div>
 
-              {/* Hot Topics */}
               <div className="mt-4">
                 <div className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground">
                   <Flame className="h-3.5 w-3.5 text-amber-500" />
@@ -828,7 +793,7 @@ export function TodayWorkbench() {
               )}
             </section>
 
-            {/* Card 4: Recently Active Wiki Pages */}
+            {/* Recently Active Wiki Pages */}
             <section className="rounded-2xl border border-border/80 bg-card p-5 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -893,7 +858,7 @@ export function TodayWorkbench() {
                   ))
                 ) : (
                   <div className="rounded-xl bg-background/60 px-3.5 py-6 text-center text-xs text-muted-foreground">
-                    暂无 Wiki 页面，导入资料或手机日报后即可自动编译生成知识页。
+                    暂无 Wiki 页面，导入资料后即可自动编译生成知识页。
                   </div>
                 )}
               </div>

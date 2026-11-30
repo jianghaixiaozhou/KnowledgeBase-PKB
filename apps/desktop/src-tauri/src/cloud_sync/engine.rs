@@ -239,7 +239,7 @@ struct WikiFeedSnapshot {
     items: Vec<WikiFeedItem>,
 }
 
-fn build_wiki_feed_json(project_path: &Path) -> Option<String> {
+pub fn build_wiki_feed_json(project_path: &Path) -> Option<String> {
     let wiki_dir = project_path.join("wiki");
     if !wiki_dir.is_dir() {
         return None;
@@ -383,120 +383,147 @@ async fn run_sync_inner(project_path: &Path) -> Result<CloudSyncRunReport, Strin
         let _ = save_state(project_path, &state);
         return Err(err);
     }
-    if let Err(err) = webdav::ensure_dir_recursive(
-        &client,
-        &cfg.webdav_url,
-        &cfg.remote_daily_dir,
-        &cfg.username,
-        &cfg.password,
-    )
-    .await
-    {
-        state.last_error = Some(err.clone());
-        let _ = save_state(project_path, &state);
-        return Err(err);
+    // Build unified sync target list: primary daily folder + user-configured extra mappings
+    let mut sync_targets: Vec<(String, String, bool)> = vec![(
+        cfg.remote_daily_dir.clone(),
+        cfg.local_daily_subdir.clone(),
+        true,
+    )];
+    for m in &cfg.extra_mappings {
+        if m.enabled && !m.remote_dir.trim().is_empty() && !m.local_subdir.trim().is_empty() {
+            sync_targets.push((m.remote_dir.clone(), m.local_subdir.clone(), false));
+        }
     }
 
-    let daily_url = webdav::join_webdav_url(&cfg.webdav_url, &cfg.remote_daily_dir, true);
-    let remote_files = match webdav::list_markdown_recursive(
-        &client,
-        &daily_url,
-        &cfg.username,
-        &cfg.password,
-        3,
-    )
-    .await
-    {
-        Ok(list) => list,
-        Err(err) => {
-            state.last_error = Some(err.clone());
-            let _ = save_state(project_path, &state);
-            return Err(err);
-        }
-    };
-
-    let local_root = project_path.join(&cfg.local_daily_subdir);
     let mut downloaded = 0usize;
     let mut updated = 0usize;
     let mut conflicts = 0usize;
     let mut skipped = 0usize;
     let mut newly_written_paths: Vec<PathBuf> = Vec::new();
 
-    for rf in remote_files {
-        let local_target = match safe_join_rel(&local_root, &rf.rel_path) {
-            Ok(p) => p,
-            Err(_) => {
-                skipped += 1;
+    for (remote_dir, local_subdir, is_primary) in sync_targets {
+        if let Err(err) = webdav::ensure_dir_recursive(
+            &client,
+            &cfg.webdav_url,
+            &remote_dir,
+            &cfg.username,
+            &cfg.password,
+        )
+        .await
+        {
+            if is_primary {
+                state.last_error = Some(err.clone());
+                let _ = save_state(project_path, &state);
+                return Err(err);
+            }
+            continue;
+        }
+
+        let target_url = webdav::join_webdav_url(&cfg.webdav_url, &remote_dir, true);
+        let remote_files = match webdav::list_markdown_recursive(
+            &client,
+            &target_url,
+            &cfg.username,
+            &cfg.password,
+            3,
+        )
+        .await
+        {
+            Ok(list) => list,
+            Err(err) => {
+                if is_primary {
+                    state.last_error = Some(err.clone());
+                    let _ = save_state(project_path, &state);
+                    return Err(err);
+                }
                 continue;
             }
         };
 
-        // Fast-path skip if ETag unchanged and local file still exists
-        if let Some(prev) = state.files.get(&rf.rel_path) {
-            if prev.remote_etag.is_some()
-                && prev.remote_etag == rf.etag
-                && local_target.is_file()
-            {
-                skipped += 1;
-                continue;
-            }
-        }
+        let local_root = project_path.join(&local_subdir);
 
-        let (remote_content, fetched_etag) =
-            match webdav::get_text(&client, &rf.full_url, &cfg.username, &cfg.password).await {
-                Ok(pair) => pair,
+        for rf in remote_files {
+            let state_key = if is_primary {
+                rf.rel_path.clone()
+            } else {
+                format!("{remote_dir}/{}", rf.rel_path)
+            };
+
+            let local_target = match safe_join_rel(&local_root, &rf.rel_path) {
+                Ok(p) => p,
                 Err(_) => {
                     skipped += 1;
                     continue;
                 }
             };
 
-        let remote_hash = sha256_hex(remote_content.as_bytes());
-        let effective_etag = fetched_etag.or(rf.etag.clone());
-        let local_rel = local_target
-            .strip_prefix(project_path)
-            .unwrap_or(&local_target)
-            .to_string_lossy()
-            .replace('\\', "/");
-
-        if !local_target.is_file() {
-            write_atomic(&local_target, remote_content.as_bytes())?;
-            downloaded += 1;
-            newly_written_paths.push(local_target.clone());
-        } else {
-            let local_bytes = fs::read(&local_target).unwrap_or_default();
-            let local_hash = sha256_hex(&local_bytes);
-            if local_hash == remote_hash {
-                skipped += 1;
-            } else {
-                let prev_hash = state
-                    .files
-                    .get(&rf.rel_path)
-                    .map(|r| r.last_synced_hash.as_str());
-                if prev_hash == Some(local_hash.as_str()) {
-                    write_atomic(&local_target, remote_content.as_bytes())?;
-                    updated += 1;
-                    newly_written_paths.push(local_target.clone());
-                } else {
-                    // User modified local copy; preserve local file and save remote as conflict copy
-                    let conflict_target = conflict_path_for(&local_target);
-                    write_atomic(&conflict_target, remote_content.as_bytes())?;
-                    conflicts += 1;
-                    newly_written_paths.push(conflict_target);
+            // Fast-path skip if ETag unchanged and local file still exists
+            if let Some(prev) = state.files.get(&state_key) {
+                if prev.remote_etag.is_some()
+                    && prev.remote_etag == rf.etag
+                    && local_target.is_file()
+                {
+                    skipped += 1;
+                    continue;
                 }
             }
-        }
 
-        state.files.insert(
-            rf.rel_path.clone(),
-            SyncedFileRecord {
-                remote_path: rf.rel_path,
-                local_rel_path: local_rel,
-                last_synced_hash: remote_hash,
-                remote_etag: effective_etag,
-                synced_at: now.clone(),
-            },
-        );
+            let (remote_content, fetched_etag) =
+                match webdav::get_text(&client, &rf.full_url, &cfg.username, &cfg.password).await {
+                    Ok(pair) => pair,
+                    Err(_) => {
+                        skipped += 1;
+                        continue;
+                    }
+                };
+
+            let remote_hash = sha256_hex(remote_content.as_bytes());
+            let effective_etag = fetched_etag.or(rf.etag.clone());
+            let local_rel = local_target
+                .strip_prefix(project_path)
+                .unwrap_or(&local_target)
+                .to_string_lossy()
+                .replace('\\', "/");
+
+            if !local_target.is_file() {
+                write_atomic(&local_target, remote_content.as_bytes())?;
+                downloaded += 1;
+                newly_written_paths.push(local_target.clone());
+            } else {
+                let local_bytes = fs::read(&local_target).unwrap_or_default();
+                let local_hash = sha256_hex(&local_bytes);
+                if local_hash == remote_hash {
+                    skipped += 1;
+                } else {
+                    let prev_hash = state
+                        .files
+                        .get(&state_key)
+                        .map(|r| r.last_synced_hash.as_str());
+                    if prev_hash == Some(local_hash.as_str()) {
+                        write_atomic(&local_target, remote_content.as_bytes())?;
+                        updated += 1;
+                        newly_written_paths.push(local_target.clone());
+                    } else {
+                        // User modified local copy; preserve local file and save remote as conflict copy
+                        let conflict_target = conflict_path_for(&local_target);
+                        write_atomic(&conflict_target, remote_content.as_bytes())?;
+                        conflicts += 1;
+                        newly_written_paths.push(conflict_target);
+                    }
+                }
+            }
+
+            state.files.insert(
+                state_key.clone(),
+                SyncedFileRecord {
+                    remote_path: state_key,
+                    local_rel_path: local_rel,
+                    last_synced_hash: remote_hash,
+                    remote_etag: effective_etag,
+                    synced_at: now.clone(),
+                },
+            );
+        }
     }
 
     // Trigger SAG2 incremental indexing & adaptive extraction for synced daily reports
@@ -643,4 +670,83 @@ pub fn start_background_sync_loop(app: tauri::AppHandle) {
             }
         }
     });
+}
+
+
+/// Receive a daily report Markdown directly from ArkMind Mobile over LAN Wi-Fi,
+/// write it atomically into the project's configured `local_daily_subdir`, and
+/// immediately trigger SAG2 incremental indexing + themed extraction.
+pub fn receive_lan_daily_markdown(
+    project_path: &Path,
+    day: &str,
+    organize_by_ym: bool,
+    markdown: &str,
+) -> Result<String, String> {
+    let clean_day = day.trim();
+    if clean_day.len() != 10
+        || !clean_day
+            .chars()
+            .all(|c| c.is_ascii_digit() || c == '-')
+    {
+        return Err("Invalid day format, expected YYYY-MM-DD".to_string());
+    }
+    if markdown.trim().is_empty() {
+        return Err("Daily report markdown cannot be empty".to_string());
+    }
+
+    let cfg = load_config(project_path);
+    let base_subdir = cfg
+        .local_daily_subdir
+        .trim()
+        .trim_matches('/')
+        .replace('\\', "/");
+    let base_subdir = if base_subdir.is_empty() {
+        "raw/sources/日迹日报".to_string()
+    } else {
+        base_subdir
+    };
+
+    let rel_sub = if organize_by_ym {
+        let year = &clean_day[0..4];
+        let month = &clean_day[5..7];
+        format!("{base_subdir}/{year}/{month}月/{clean_day}.md")
+    } else {
+        format!("{base_subdir}/{clean_day}.md")
+    };
+
+    let target_abs = project_path.join(&rel_sub);
+    if let Some(parent) = target_abs.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create LAN daily dir: {e}"))?;
+    }
+    let tmp_path = target_abs.with_extension("md.lan.tmp");
+    fs::write(&tmp_path, markdown.as_bytes())
+        .map_err(|e| format!("Failed to write temp LAN daily file: {e}"))?;
+    fs::rename(&tmp_path, &target_abs)
+        .or_else(|_| {
+            fs::copy(&tmp_path, &target_abs)?;
+            let _ = fs::remove_file(&tmp_path);
+            Ok::<_, std::io::Error>(())
+        })
+        .map_err(|e| format!("Failed to finalize LAN daily file: {e}"))?;
+
+    // Trigger SAG2 fast index + themed extraction immediately
+    crate::sag_index::on_source_file_added(&target_abs);
+
+    Ok(rel_sub)
+}
+
+/// Build the desktop knowledge feed payload (governance digest + wiki-feed snapshot)
+/// for direct LAN pull by ArkMind Mobile.
+pub fn build_lan_feed_payload(project_path: &Path) -> serde_json::Value {
+    let digest = fs::read_to_string(project_path.join("wiki").join("attention-digest.md"))
+        .ok()
+        .filter(|s| !s.trim().is_empty());
+    let wiki_feed = build_wiki_feed_json(project_path)
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());
+    serde_json::json!({
+        "ok": true,
+        "digest": digest,
+        "wikiFeed": wiki_feed,
+    })
 }

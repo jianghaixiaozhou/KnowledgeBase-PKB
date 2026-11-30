@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react"
-import { Cloud, Copy, Eye, EyeOff, RefreshCw, CheckCircle2, AlertCircle, Smartphone } from "lucide-react"
+import { Cloud, Copy, Eye, EyeOff, RefreshCw, CheckCircle2, AlertCircle, Smartphone, Wifi, Plus, Trash2, ArrowRight } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { ToggleSwitch } from "@/components/ui/toggle-switch"
 import { useWikiStore } from "@/stores/wiki-store"
@@ -7,12 +7,15 @@ import {
   exportCloudSyncPairingUri,
   getCloudSyncConfig,
   getCloudSyncStatus,
+  getLanIps,
   runCloudSyncNow,
   saveCloudSyncConfig,
   testCloudSyncConnection,
   type CloudSyncConfig,
   type CloudSyncStatus,
+  type SyncFolderMapping,
 } from "@/lib/cloud-sync"
+import { saveApiConfig } from "@/lib/project-store"
 
 const DEFAULT_CONFIG: CloudSyncConfig = {
   enabled: false,
@@ -25,6 +28,7 @@ const DEFAULT_CONFIG: CloudSyncConfig = {
   localDailySubdir: "raw/sources/日迹日报",
   pollIntervalSecs: 60,
   pushDigestToMobile: true,
+  extraMappings: [],
 }
 
 export function CloudSyncSection() {
@@ -40,6 +44,12 @@ export function CloudSyncSection() {
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null)
   const [pairingUri, setPairingUri] = useState<string>("")
   const [copiedPairing, setCopiedPairing] = useState(false)
+  const apiConfig = useWikiStore((s) => s.apiConfig)
+  const setApiConfig = useWikiStore((s) => s.setApiConfig)
+  const [lanIps, setLanIps] = useState<string[]>([])
+  const [lanPairingUri, setLanPairingUri] = useState<string>("")
+  const [copiedLanPairing, setCopiedLanPairing] = useState(false)
+  const [enablingLan, setEnablingLan] = useState(false)
 
   const refresh = useCallback(async () => {
     if (!projectPath) return
@@ -57,6 +67,7 @@ export function CloudSyncSection() {
 
   useEffect(() => {
     void refresh()
+    getLanIps().then(setLanIps).catch(() => setLanIps([]))
   }, [refresh])
 
   const handleSave = async () => {
@@ -119,6 +130,47 @@ export function CloudSyncSection() {
       setCopiedPairing(false)
     } catch (err) {
       setFeedback({ ok: false, text: String(err) })
+    }
+  }
+
+  const primaryLanIp = lanIps[0] ?? "192.168.x.x"
+  const lanBaseUrl = `http://${primaryLanIp}:19828`
+
+  const handleEnableLanAccess = async () => {
+    setEnablingLan(true)
+    try {
+      const next = { ...apiConfig, enabled: true, allowLanAccess: true }
+      await saveApiConfig(next)
+      setApiConfig(next)
+      setFeedback({
+        ok: true,
+        text: "已开启局域网监听（0.0.0.0:19828），重启一次 ArkMind 桌面端后即可接收同一 Wi-Fi 下手机直传。",
+      })
+    } catch (err) {
+      setFeedback({ ok: false, text: String(err) })
+    } finally {
+      setEnablingLan(false)
+    }
+  }
+
+  const handleGenerateLanPairing = () => {
+    const params = new URLSearchParams()
+    params.set("url", lanBaseUrl)
+    if (apiConfig.token.trim()) {
+      params.set("token", apiConfig.token.trim())
+    }
+    setLanPairingUri(`arkmind://lan?${params.toString()}`)
+    setCopiedLanPairing(false)
+  }
+
+  const handleCopyLanPairing = async () => {
+    if (!lanPairingUri) return
+    try {
+      await navigator.clipboard.writeText(lanPairingUri)
+      setCopiedLanPairing(true)
+      setTimeout(() => setCopiedLanPairing(false), 2000)
+    } catch {
+      setFeedback({ ok: false, text: "复制失败，请手动全选复制局域网配对串" })
     }
   }
 
@@ -311,6 +363,110 @@ export function CloudSyncSection() {
           </div>
         </div>
 
+        {/* Extra Multi-Folder Sync Mappings */}
+        <div className="space-y-2.5 rounded-xl border bg-card p-4 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-sm font-medium">更多云端文件夹同步映射</div>
+              <div className="text-xs text-muted-foreground">
+                可自由添加多个坚果云 / WebDAV 文件夹，分别同步到本地知识库的不同子目录（如工作资料、读书笔记等）
+              </div>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                const next: SyncFolderMapping = {
+                  id: `map-${Date.now()}`,
+                  enabled: true,
+                  remoteDir: "",
+                  localSubdir: "raw/sources/",
+                }
+                setConfig((c) => ({
+                  ...c,
+                  extraMappings: [...(c.extraMappings ?? []), next],
+                }))
+              }}
+              className="h-7 gap-1 text-xs"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>添加目录映射</span>
+            </Button>
+          </div>
+
+          {(config.extraMappings ?? []).length > 0 && (
+            <div className="space-y-2 pt-1">
+              {(config.extraMappings ?? []).map((m, idx) => (
+                <div
+                  key={m.id || idx}
+                  className="flex flex-wrap items-center gap-2 rounded-lg border bg-background/70 p-2.5"
+                >
+                  <input
+                    type="checkbox"
+                    checked={m.enabled}
+                    onChange={(e) => {
+                      const checked = e.target.checked
+                      setConfig((c) => ({
+                        ...c,
+                        extraMappings: (c.extraMappings ?? []).map((item, i) =>
+                          i === idx ? { ...item, enabled: checked } : item,
+                        ),
+                      }))
+                    }}
+                    className="rounded border-input"
+                    title="启用该目录映射"
+                  />
+                  <input
+                    type="text"
+                    value={m.remoteDir}
+                    onChange={(e) => {
+                      const val = e.target.value
+                      setConfig((c) => ({
+                        ...c,
+                        extraMappings: (c.extraMappings ?? []).map((item, i) =>
+                          i === idx ? { ...item, remoteDir: val } : item,
+                        ),
+                      }))
+                    }}
+                    placeholder="云端文件夹（如：工作资料）"
+                    className="min-w-[140px] flex-1 rounded-md border bg-background px-2.5 py-1.5 text-xs"
+                  />
+                  <ArrowRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                  <input
+                    type="text"
+                    value={m.localSubdir}
+                    onChange={(e) => {
+                      const val = e.target.value
+                      setConfig((c) => ({
+                        ...c,
+                        extraMappings: (c.extraMappings ?? []).map((item, i) =>
+                          i === idx ? { ...item, localSubdir: val } : item,
+                        ),
+                      }))
+                    }}
+                    placeholder="本地子目录（如：raw/sources/工作资料）"
+                    className="min-w-[160px] flex-1 rounded-md border bg-background px-2.5 py-1.5 text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setConfig((c) => ({
+                        ...c,
+                        extraMappings: (c.extraMappings ?? []).filter((_, i) => i !== idx),
+                      }))
+                    }
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                    title="删除该映射"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
         <div className="flex items-center justify-between rounded-xl border bg-card px-4 py-3 shadow-xs">
           <div className="pr-4">
             <div className="text-sm font-medium">回传治理简报与 Wiki 索引给手机端</div>
@@ -381,6 +537,65 @@ export function CloudSyncSection() {
           </p>
         </div>
       )}
+
+      {/* LAN Wi-Fi Direct Sync Card (parallel channel alongside WebDAV/Jianguoyun) */}
+      <div className="space-y-3 rounded-xl border bg-card p-4 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Wifi className="h-4 w-4 text-primary" />
+            <span className="text-sm font-semibold">局域网免云直连（LAN Wi-Fi 直传）</span>
+            <span
+              className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                apiConfig.allowLanAccess
+                  ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                  : "bg-muted text-muted-foreground"
+              }`}
+            >
+              {apiConfig.allowLanAccess ? "已开启局域网监听" : "未开启局域网监听"}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            {!apiConfig.allowLanAccess && (
+              <Button size="sm" variant="outline" onClick={handleEnableLanAccess} disabled={enablingLan}>
+                {enablingLan ? "开启中..." : "一键开启局域网监听"}
+              </Button>
+            )}
+            <Button size="sm" variant="secondary" onClick={handleGenerateLanPairing}>
+              <Smartphone className="mr-1.5 h-3.5 w-3.5" />
+              生成局域网配对串
+            </Button>
+          </div>
+        </div>
+
+        <p className="text-xs text-muted-foreground leading-relaxed">
+          与坚果云 / WebDAV 双通道并存互不冲突：手机与电脑连在同一 Wi-Fi 时，日报直接毫秒级直传落盘并触发索引，无需经过公网云盘；出门切换 4G/5G 时自动无缝回退到云盘同步。
+        </p>
+
+        <div className="rounded-lg bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+          本机局域网直连地址：<code className="font-mono text-foreground">{lanBaseUrl}</code>
+          {lanIps.length === 0 && "（未自动检测到局域网 IP，可在命令行运行 ipconfig 查看本机 IPv4）"}
+        </div>
+
+        {lanPairingUri && (
+          <div className="space-y-2 rounded-lg border bg-background/70 p-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium">
+                局域网一键配对串（在 ArkMind 安卓端「导入配对串」直接粘贴即可）
+              </span>
+              <Button size="sm" variant="outline" onClick={handleCopyLanPairing}>
+                <Copy className="mr-1.5 h-3.5 w-3.5" />
+                {copiedLanPairing ? "已复制" : "复制"}
+              </Button>
+            </div>
+            <textarea
+              readOnly
+              rows={2}
+              value={lanPairingUri}
+              className="w-full rounded-md border bg-background p-2 font-mono text-xs"
+            />
+          </div>
+        )}
+      </div>
     </div>
   )
 }

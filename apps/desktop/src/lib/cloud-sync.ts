@@ -1,5 +1,12 @@
 import { invoke } from "@tauri-apps/api/core"
 
+export interface SyncFolderMapping {
+  id: string
+  enabled: boolean
+  remoteDir: string
+  localSubdir: string
+}
+
 export interface CloudSyncConfig {
   enabled: boolean
   provider: "jianguoyun" | "custom_webdav"
@@ -11,6 +18,7 @@ export interface CloudSyncConfig {
   localDailySubdir: string
   pollIntervalSecs: number
   pushDigestToMobile: boolean
+  extraMappings?: SyncFolderMapping[]
 }
 
 export interface CloudSyncStatus {
@@ -68,4 +76,8 @@ export async function runCloudSyncNow(projectPath: string): Promise<CloudSyncRun
 
 export async function exportCloudSyncPairingUri(projectPath: string): Promise<string> {
   return invoke<string>("cloud_sync_export_pairing_uri", { projectPath })
+}
+
+export async function getLanIps(): Promise<string[]> {
+  return invoke<string[]>("cloud_sync_get_lan_ips")
 }

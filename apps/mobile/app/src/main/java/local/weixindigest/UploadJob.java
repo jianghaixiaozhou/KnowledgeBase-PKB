@@ -43,7 +43,7 @@ public final class UploadJob extends JobService {
         AppConfig cfg = AppConfig.get(context);
         ComponentName comp = new ComponentName(context, UploadJob.class);
 
-        if (!cfg.hasWebdav()) return;
+        if (!cfg.hasWebdav() && !cfg.hasDesktopApi()) return;
 
         String mode = cfg.getSyncMode();
         if (SyncScheduler.MODE_OFF.equals(mode)) return;
@@ -202,8 +202,8 @@ public final class UploadJob extends JobService {
         synchronized (LOCK) {
             Context appCtx = context.getApplicationContext();
             AppConfig cfg = AppConfig.get(appCtx);
-            if (!cfg.hasWebdav()) {
-                String msg = "请先配置 WebDAV 目录、账号和密码";
+            if (!cfg.hasWebdav() && !cfg.hasDesktopApi()) {
+                String msg = "请先配置云同步账号（WebDAV）或局域网免云直连";
                 cfg.recordError(msg);
                 return new SyncResult(false, msg);
             }
@@ -288,17 +288,37 @@ public final class UploadJob extends JobService {
                     weeklyOpenTodos);
             String modeUsed = summaryEngine.startsWith("AI") ? "llm" : "local";
 
-            try {
-                String uploadedPath = WebDavClient.uploadMarkdown(
-                        cfg.getWebdavUrl(),
-                        cfg.getWebdavUser(),
-                        cfg.getWebdavPass(),
-                        day,
-                        cfg.isOrganizeByYearMonth(),
-                        markdown);
+            String lanPath = null;
+            String webdavPath = null;
+            Exception lastErr = null;
+            if (cfg.hasDesktopApi()) {
+                try {
+                    lanPath = ArkMindSyncBridge.uploadDailyViaLan(
+                            cfg, day, cfg.isOrganizeByYearMonth(), markdown);
+                } catch (Exception lanEx) {
+                    lastErr = lanEx;
+                }
+            }
+            if (cfg.hasWebdav()) {
+                try {
+                    webdavPath = WebDavClient.uploadMarkdown(
+                            cfg.getWebdavUrl(),
+                            cfg.getWebdavUser(),
+                            cfg.getWebdavPass(),
+                            day,
+                            cfg.isOrganizeByYearMonth(),
+                            markdown);
+                } catch (Exception davEx) {
+                    lastErr = davEx;
+                }
+            }
+            if (lanPath != null || webdavPath != null) {
                 queue.saveExport(day, fingerprint, modeUsed, markdown);
                 String modeDesc = "llm".equals(modeUsed) ? "AI 总结" : "本地汇总";
-                String summary = "已上传 " + uploadedPath + "（消息 " + items.size()
+                String channelLabel = (lanPath != null && webdavPath != null)
+                        ? ("局域网直连 + 云盘 " + webdavPath)
+                        : (lanPath != null ? ("局域网直连 " + lanPath) : webdavPath);
+                String summary = "已上传 " + channelLabel + "（消息 " + items.size()
                         + (photoNotes.isEmpty() ? "" : (" / 小计 " + photoNotes.size()))
                         + (meals.isEmpty() ? "" : (" / 饮食 " + meals.size()))
                         + (dailyTodos.isEmpty() ? "" : (" / 待办 " + dailyTodos.size()))
@@ -309,8 +329,8 @@ public final class UploadJob extends JobService {
                         + "，" + modeDesc + "）";
                 cfg.recordSuccess(summary);
                 return new SyncResult(true, summary);
-            } catch (Exception davEx) {
-                String msg = WebDavClient.explain(davEx);
+            } else {
+                String msg = lastErr != null ? WebDavClient.explain(lastErr) : "同步失败";
                 cfg.recordError(msg);
                 return new SyncResult(false, msg);
             }
@@ -381,21 +401,41 @@ public final class UploadJob extends JobService {
                 queue.saveExport(today, fingerprint, modeUsed + "-live", markdown);
             }
 
-            if (allowUpload && cfg.hasWebdav()) {
-                try {
-                    String uploadedPath = WebDavClient.uploadMarkdown(
-                            cfg.getWebdavUrl(),
-                            cfg.getWebdavUser(),
-                            cfg.getWebdavPass(),
-                            today,
-                            cfg.isOrganizeByYearMonth(),
-                            markdown);
+            if (allowUpload && (cfg.hasWebdav() || cfg.hasDesktopApi())) {
+                String lanPath = null;
+                String webdavPath = null;
+                Exception lastErr = null;
+                if (cfg.hasDesktopApi()) {
+                    try {
+                        lanPath = ArkMindSyncBridge.uploadDailyViaLan(
+                                cfg, today, cfg.isOrganizeByYearMonth(), markdown);
+                    } catch (Exception lanEx) {
+                        lastErr = lanEx;
+                    }
+                }
+                if (cfg.hasWebdav()) {
+                    try {
+                        webdavPath = WebDavClient.uploadMarkdown(
+                                cfg.getWebdavUrl(),
+                                cfg.getWebdavUser(),
+                                cfg.getWebdavPass(),
+                                today,
+                                cfg.isOrganizeByYearMonth(),
+                                markdown);
+                    } catch (Exception davEx) {
+                        lastErr = davEx;
+                    }
+                }
+                if (lanPath != null || webdavPath != null) {
                     queue.saveExport(today, fingerprint, modeUsed, markdown);
-                    String summary = "已自动更新日报 " + uploadedPath;
+                    String target = (lanPath != null && webdavPath != null)
+                            ? ("局域网直连 + 云盘 " + webdavPath)
+                            : (lanPath != null ? ("局域网直连 " + lanPath) : webdavPath);
+                    String summary = "已自动更新日报 " + target;
                     cfg.recordSuccess(summary);
                     return new SyncResult(true, summary);
-                } catch (Exception davEx) {
-                    String msg = WebDavClient.explain(davEx);
+                } else {
+                    String msg = lastErr != null ? WebDavClient.explain(lastErr) : "同步失败";
                     cfg.recordError(msg);
                     return new SyncResult(false, msg);
                 }
@@ -420,8 +460,8 @@ public final class UploadJob extends JobService {
         }
 
         synchronized (LOCK) {
-            if (!cfg.hasWebdav()) {
-                return new SyncResult(false, "尚未配置 WebDAV");
+            if (!cfg.hasWebdav() && !cfg.hasDesktopApi()) {
+                return new SyncResult(false, "尚未配置云同步或局域网直连");
             }
             String yesterday = SyncScheduler.yesterdayDay(now);
             String[] days = new String[]{yesterday, today};

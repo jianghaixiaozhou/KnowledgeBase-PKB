@@ -394,6 +394,12 @@ fn handle_request(
         (&Method::Post, ["projects", project_id, "extraction", "run"]) => {
             handle_extraction_run(app, project_id, body)
         }
+        (&Method::Post, ["projects", project_id, "lan-sync", "daily"]) => {
+            handle_lan_sync_daily(app, project_id, body)
+        }
+        (&Method::Get, ["projects", project_id, "lan-sync", "feed"]) => {
+            handle_lan_sync_feed(app, project_id)
+        }
         (&Method::Get, ["projects", project_id, "graph"]) => handle_graph(app, project_id, query),
         (&Method::Post, ["projects", project_id, "sources", "rescan"]) => {
             handle_rescan(app, project_id)
@@ -2041,6 +2047,45 @@ fn handle_extraction_run(app: &AppHandle, project_id: &str, body: &str) -> ApiRe
             Err(e) => err(500, e),
         }
     }
+}
+
+fn handle_lan_sync_daily(app: &AppHandle, project_id: &str, body: &str) -> ApiResponse {
+    let project = match resolve_project(app, project_id) {
+        Ok(project) => project,
+        Err(e) => return err(404, e),
+    };
+    let parsed: Value = match serde_json::from_str(body) {
+        Ok(v) => v,
+        Err(e) => return err(400, format!("Invalid JSON body: {e}")),
+    };
+    let day = parsed.get("day").and_then(Value::as_str).unwrap_or("");
+    let organize_by_ym = parsed
+        .get("organizeByYearMonth")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let markdown = parsed.get("markdown").and_then(Value::as_str).unwrap_or("");
+    match crate::cloud_sync::engine::receive_lan_daily_markdown(
+        Path::new(&project.path),
+        day,
+        organize_by_ym,
+        markdown,
+    ) {
+        Ok(rel_path) => ok(json!({
+            "ok": true,
+            "projectId": project.id,
+            "path": rel_path,
+        })),
+        Err(e) => err(400, e),
+    }
+}
+
+fn handle_lan_sync_feed(app: &AppHandle, project_id: &str) -> ApiResponse {
+    let project = match resolve_project(app, project_id) {
+        Ok(project) => project,
+        Err(e) => return err(404, e),
+    };
+    let payload = crate::cloud_sync::engine::build_lan_feed_payload(Path::new(&project.path));
+    ok(payload)
 }
 
 fn handle_search(app: &AppHandle, project_id: &str, body: &str) -> ApiResponse {

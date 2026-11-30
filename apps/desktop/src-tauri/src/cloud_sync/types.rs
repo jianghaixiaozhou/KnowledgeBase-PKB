@@ -36,6 +36,19 @@ fn default_true() -> bool {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct SyncFolderMapping {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub remote_dir: String,
+    #[serde(default)]
+    pub local_subdir: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CloudSyncConfig {
     #[serde(default)]
     pub enabled: bool,
@@ -57,6 +70,9 @@ pub struct CloudSyncConfig {
     pub poll_interval_secs: u64,
     #[serde(default = "default_true")]
     pub push_digest_to_mobile: bool,
+    /// Additional remote-folder -> local-subdir sync mappings (1-to-many).
+    #[serde(default)]
+    pub extra_mappings: Vec<SyncFolderMapping>,
 }
 
 impl Default for CloudSyncConfig {
@@ -72,6 +88,7 @@ impl Default for CloudSyncConfig {
             local_daily_subdir: default_local_daily_subdir(),
             poll_interval_secs: default_poll_interval_secs(),
             push_digest_to_mobile: true,
+            extra_mappings: Vec::new(),
         }
     }
 }
@@ -119,6 +136,19 @@ impl CloudSyncConfig {
             cfg.local_daily_subdir = DEFAULT_LOCAL_DAILY_SUBDIR.to_string();
         }
         cfg.poll_interval_secs = cfg.poll_interval_secs.clamp(30, 3600);
+        let mut clean_extra = Vec::new();
+        for (idx, mut m) in cfg.extra_mappings.into_iter().enumerate() {
+            m.remote_dir = m.remote_dir.trim().trim_matches('/').replace('\\', "/");
+            m.local_subdir = m.local_subdir.trim().trim_matches('/').replace('\\', "/");
+            if m.remote_dir.is_empty() || m.local_subdir.is_empty() {
+                continue;
+            }
+            if m.id.trim().is_empty() {
+                m.id = format!("map-{}", idx + 1);
+            }
+            clean_extra.push(m);
+        }
+        cfg.extra_mappings = clean_extra;
         cfg
     }
 

@@ -676,6 +676,11 @@ final class AppConfig {
         return prefs.getString(KEY_DESKTOP_API_URL, "").trim();
     }
 
+    boolean hasDesktopApi() {
+        String u = getDesktopApiUrl();
+        return u.startsWith("http://") || u.startsWith("https://");
+    }
+
     String getDesktopApiToken() {
         return prefs.getString(KEY_DESKTOP_API_TOKEN, "").trim();
     }

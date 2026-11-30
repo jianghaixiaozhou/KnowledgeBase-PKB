@@ -139,6 +139,24 @@ final class ArkMindSyncBridge {
     }
 
     static PairingConfig applyPairingUri(Context ctx, String rawUri) throws Exception {
+        if (rawUri != null && rawUri.trim().startsWith("arkmind://lan?")) {
+            String query = rawUri.trim().substring("arkmind://lan?".length());
+            Map<String, String> params = new HashMap<String, String>();
+            for (String pair : query.split("&")) {
+                int idx = pair.indexOf('=');
+                if (idx <= 0) continue;
+                String k = URLDecoder.decode(pair.substring(0, idx), "UTF-8");
+                String v = URLDecoder.decode(pair.substring(idx + 1), "UTF-8");
+                params.put(k, v);
+            }
+            String lanUrl = params.get("url");
+            String lanToken = params.containsKey("token") ? params.get("token") : "";
+            if (lanUrl == null || lanUrl.trim().isEmpty()) {
+                throw new IllegalArgumentException("局域网配对串缺少桌面端地址（url）");
+            }
+            AppConfig.get(ctx).saveDesktopApiConfig(lanUrl.trim(), lanToken == null ? "" : lanToken.trim());
+            return new PairingConfig("lan_direct", lanUrl.trim(), "", "", "", "");
+        }
         PairingConfig parsed = parsePairingUri(rawUri);
         String dailyUrl = parsed.fullDailyDirUrl();
         AppConfig.get(ctx).saveWebdav(dailyUrl, parsed.username, parsed.password, true);
@@ -176,10 +194,119 @@ final class ArkMindSyncBridge {
         return sb.toString();
     }
 
+    static String uploadDailyViaLan(
+            AppConfig cfg, String day, boolean organizeByYearMonth, String markdown) throws Exception {
+        String baseUrl = cfg.getDesktopApiUrl();
+        if (baseUrl.isEmpty()) {
+            throw new IllegalStateException("未配置桌面端局域网直连地址");
+        }
+        String cleanBase = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
+        URL url = new URL(cleanBase + "/api/v1/projects/current/lan-sync/daily");
+        java.net.HttpURLConnection conn = (java.net.HttpURLConnection) url.openConnection();
+        try {
+            conn.setConnectTimeout(3000);
+            conn.setReadTimeout(8000);
+            conn.setRequestMethod("POST");
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            String tok = cfg.getDesktopApiToken();
+            if (!tok.isEmpty()) {
+                conn.setRequestProperty("Authorization", "Bearer " + tok);
+            }
+            conn.setDoOutput(true);
+            JSONObject body = new JSONObject();
+            body.put("day", day);
+            body.put("organizeByYearMonth", organizeByYearMonth);
+            body.put("markdown", markdown);
+            byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
+            java.io.OutputStream os = conn.getOutputStream();
+            os.write(payload);
+            os.close();
+
+            int code = conn.getResponseCode();
+            java.io.InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            if (is != null) {
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = is.read(buf)) >= 0) baos.write(buf, 0, n);
+                is.close();
+            }
+            String respText = new String(baos.toByteArray(), StandardCharsets.UTF_8);
+            if (code < 200 || code >= 300) {
+                throw new java.io.IOException("局域网直传返回 HTTP " + code + "：" + respText);
+            }
+            JSONObject respObj = new JSONObject(respText);
+            return respObj.optString("path", day + ".md");
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    private static FeedSyncResult tryFetchDesktopFeedViaLan(Context ctx, AppConfig cfg) {
+        if (!cfg.hasDesktopApi()) return null;
+        try {
+            String baseUrl = cfg.getDesktopApiUrl();
+            String cleanBase = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
+            URL url = new URL(cleanBase + "/api/v1/projects/current/lan-sync/feed");
+            java.net.HttpURLConnection conn = (java.net.HttpURLConnection) url.openConnection();
+            try {
+                conn.setConnectTimeout(2500);
+                conn.setReadTimeout(6000);
+                conn.setRequestMethod("GET");
+                String tok = cfg.getDesktopApiToken();
+                if (!tok.isEmpty()) {
+                    conn.setRequestProperty("Authorization", "Bearer " + tok);
+                }
+                if (conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) return null;
+                java.io.InputStream is = conn.getInputStream();
+                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = is.read(buf)) >= 0) baos.write(buf, 0, n);
+                is.close();
+                JSONObject root = new JSONObject(new String(baos.toByteArray(), StandardCharsets.UTF_8));
+                File cacheDir = new File(ctx.getFilesDir(), "arkmind_feed");
+                if (!cacheDir.exists()) cacheDir.mkdirs();
+
+                boolean gotDigest = false;
+                String digest = root.optString("digest", "");
+                if (!digest.trim().isEmpty() && !"null".equals(digest)) {
+                    writeUtf8(new File(cacheDir, "attention-digest.md"), digest);
+                    gotDigest = true;
+                }
+                int wikiCount = 0;
+                JSONObject wf = root.optJSONObject("wikiFeed");
+                if (wf != null) {
+                    writeUtf8(new File(cacheDir, "wiki-feed.json"), wf.toString());
+                    JSONArray items = wf.optJSONArray("items");
+                    wikiCount = items == null ? 0 : items.length();
+                }
+                if (!gotDigest && wikiCount == 0) return null;
+                return new FeedSyncResult(
+                        true,
+                        "已通过局域网直连同步桌面简报与 " + wikiCount + " 条 Wiki 索引快照",
+                        wikiCount);
+            } finally {
+                conn.disconnect();
+            }
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
     static FeedSyncResult fetchDesktopKnowledgeFeed(Context ctx) {
         AppConfig cfg = AppConfig.get(ctx);
+        FeedSyncResult lanRes = tryFetchDesktopFeedViaLan(ctx, cfg);
+        if (lanRes != null && lanRes.ok) {
+            return lanRes;
+        }
         if (!cfg.hasWebdav()) {
-            return new FeedSyncResult(false, "请先在「设置 → 同步与云盘」配置同一云同步账号", 0);
+            return new FeedSyncResult(
+                    false,
+                    cfg.hasDesktopApi()
+                            ? "桌面端局域网直连未响应，且尚未配置云盘回退账号"
+                            : "请先在「设置 → 同步与云盘」配置云同步账号或局域网直连配对串",
+                    0);
         }
         try {
             String feedBase = resolveFeedBaseUrl(ctx);

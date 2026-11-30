@@ -244,7 +244,7 @@ function initialDraft(
   }
 }
 
-export function SettingsView() {
+export function SettingsView({ onSwitchProject }: { onSwitchProject?: () => void }) {
   const { t } = useTranslation()
   const project = useWikiStore((s) => s.project)
   const llmConfig = useWikiStore((s) => s.llmConfig)
@@ -706,7 +706,7 @@ export function SettingsView() {
   const body = useMemo(() => {
     switch (active) {
       case "general":
-        return <GeneralSection draft={draft} setDraft={setDraft} />
+        return <GeneralSection draft={draft} setDraft={setDraft} onSwitchProject={onSwitchProject} />
       case "llm":
         // The LLM section manages its own store state (per-provider
         // configs + active preset) and persists directly — it bypasses

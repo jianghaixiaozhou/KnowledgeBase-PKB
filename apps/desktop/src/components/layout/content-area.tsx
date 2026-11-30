@@ -11,7 +11,7 @@ import { GraphView } from "@/components/graph/graph-view"
 import { TodayWorkbench } from "@/components/workbench/today-workbench"
 import { PreviewPanel } from "./preview-panel"
 
-export function ContentArea() {
+export function ContentArea({ onSwitchProject }: { onSwitchProject?: () => void }) {
   const activeView = useWikiStore((s) => s.activeView)
 
   // Keep SourcesView mounted after its first visit. Opening a source uses the
@@ -32,18 +32,20 @@ export function ContentArea() {
         <div className={activeView === "sources" ? "h-full" : "hidden"}>
           <SourcesView />
         </div>
-        {activeView !== "sources" && <ActiveContent activeView={activeView} />}
+        {activeView !== "sources" && <ActiveContent activeView={activeView} onSwitchProject={onSwitchProject} />}
       </>
     )
   }
 
-  return <ActiveContent activeView={activeView} />
+  return <ActiveContent activeView={activeView} onSwitchProject={onSwitchProject} />
 }
 
 function ActiveContent({
   activeView,
+  onSwitchProject,
 }: {
   activeView: ReturnType<typeof useWikiStore.getState>["activeView"]
+  onSwitchProject?: () => void
 }) {
   switch (activeView) {
     case "today":
@@ -53,7 +55,7 @@ function ActiveContent({
     case "wiki":
       return <PreviewPanel />
     case "settings":
-      return <SettingsView />
+      return <SettingsView onSwitchProject={onSwitchProject} />
     case "skills":
       return <SkillsView />
     case "sources":

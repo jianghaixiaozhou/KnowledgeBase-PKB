@@ -5,7 +5,6 @@ import {
   Inbox,
   Settings,
   Search,
-  ArrowLeftRight,
   Globe,
   MessageSquare,
   FileText,
@@ -15,7 +14,6 @@ import {
   Sparkles,
   RefreshCw,
   Cloud,
-  FolderKanban,
 } from "lucide-react"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { useWikiStore, type WikiState } from "@/stores/wiki-store"
@@ -53,11 +51,10 @@ function getPrimaryGroup(view: NavView): PrimaryGroup {
 }
 
 interface TopNavbarProps {
-  onSwitchProject: () => void
   onOpenCommandPalette: () => void
 }
 
-export function TopNavbar({ onSwitchProject, onOpenCommandPalette }: TopNavbarProps) {
+export function TopNavbar({ onOpenCommandPalette }: TopNavbarProps) {
   const { t } = useTranslation()
   const project = useWikiStore((s) => s.project)
   const activeView = useWikiStore((s) => s.activeView)
@@ -220,40 +217,8 @@ export function TopNavbar({ onSwitchProject, onOpenCommandPalette }: TopNavbarPr
       <header className="shrink-0 select-none">
         {/* 52px Full-Width Primary Top Bar */}
         <div className="flex h-[52px] items-center justify-between gap-3 border-b border-border bg-card/95 px-4 backdrop-blur-xs">
-          {/* Left: Vault Switcher (avoids duplicating native window titlebar icon/title) */}
-          <div className="flex min-w-0 shrink-0 items-center gap-2">
-            <Tooltip>
-              <TooltipTrigger
-                onClick={onSwitchProject}
-                className="flex max-w-[220px] items-center gap-2 rounded-xl border border-border/80 bg-background/80 px-2.5 py-1.5 text-xs font-medium text-foreground/90 transition-colors hover:border-primary/40 hover:bg-card hover:text-primary"
-              >
-                <FolderKanban className="h-3.5 w-3.5 shrink-0 text-primary" />
-                <span className="truncate">{project?.name ?? "未选择知识库"}</span>
-                <ArrowLeftRight className="h-3 w-3 shrink-0 text-muted-foreground" />
-              </TooltipTrigger>
-              <TooltipContent side="bottom">{t("nav.switchProject")}</TooltipContent>
-            </Tooltip>
-          </div>
-
-          {/* Center: Ctrl+K Global Search / Ask Capsule */}
-          <div className="flex min-w-0 flex-1 justify-center px-2">
-            <button
-              type="button"
-              onClick={onOpenCommandPalette}
-              className="group flex h-[34px] w-full max-w-[420px] items-center gap-2.5 rounded-full border border-border/90 bg-background/90 px-3.5 text-left text-xs text-muted-foreground shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all hover:border-primary/40 hover:bg-card hover:text-foreground"
-            >
-              <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-primary" />
-              <span className="min-w-0 flex-1 truncate">
-                检索知识库、日报，或向 AI 提问...
-              </span>
-              <kbd className="hidden shrink-0 items-center rounded-md border border-border/80 bg-muted/70 px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground sm:inline-flex">
-                {isMac ? "⌘K" : "Ctrl K"}
-              </kbd>
-            </button>
-          </div>
-
-          {/* Right: 2 Primary Tabs (工作台 / 知识库) + Cloud Sync Green Dot + Settings */}
-          <div className="flex shrink-0 items-center gap-1.5">
+          {/* Left: 2 Primary Tabs (工作台 / 知识库) */}
+          <div className="flex shrink-0 items-center">
             <nav className="flex items-center gap-0.5 rounded-xl bg-muted/60 p-0.5 ring-1 ring-border/50">
               {primaryTabs.map(({ id, label, defaultView, icon: Icon, badge }) => {
                 const isActive = primaryGroup === id
@@ -287,8 +252,27 @@ export function TopNavbar({ onSwitchProject, onOpenCommandPalette }: TopNavbarPr
                 )
               })}
             </nav>
+          </div>
 
-            <span className="mx-0.5 h-4 w-px bg-border/80" />
+          {/* Center: Ctrl+K Global Search / Ask Capsule */}
+          <div className="flex min-w-0 flex-1 justify-center px-2">
+            <button
+              type="button"
+              onClick={onOpenCommandPalette}
+              className="group flex h-[34px] w-full max-w-[440px] items-center gap-2.5 rounded-full border border-border/90 bg-background/90 px-3.5 text-left text-xs text-muted-foreground shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all hover:border-primary/40 hover:bg-card hover:text-foreground"
+            >
+              <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-primary" />
+              <span className="min-w-0 flex-1 truncate">
+                检索知识库、日报，或向 AI 提问...
+              </span>
+              <kbd className="hidden shrink-0 items-center rounded-md border border-border/80 bg-muted/70 px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground sm:inline-flex">
+                {isMac ? "⌘K" : "Ctrl K"}
+              </kbd>
+            </button>
+          </div>
+
+          {/* Right: Cloud Sync Green Dot + Settings */}
+          <div className="flex shrink-0 items-center gap-1.5">
 
             {/* Cloud Sync Status Green Dot */}
             <Tooltip>

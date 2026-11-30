@@ -1,11 +1,15 @@
 import { useTranslation } from "react-i18next"
+import { ArrowLeftRight, FolderKanban } from "lucide-react"
 import { Label } from "@/components/ui/label"
+import { Button } from "@/components/ui/button"
+import { useWikiStore } from "@/stores/wiki-store"
 import type { CloseBehavior } from "@/stores/wiki-store"
 import type { SettingsDraft, DraftSetter } from "../settings-types"
 
 interface Props {
   draft: SettingsDraft
   setDraft: DraftSetter
+  onSwitchProject?: () => void
 }
 
 const CLOSE_BEHAVIORS: Array<{ value: CloseBehavior; labelKey: string; hintKey: string }> = [
@@ -26,8 +30,9 @@ const CLOSE_BEHAVIORS: Array<{ value: CloseBehavior; labelKey: string; hintKey: 
   },
 ]
 
-export function GeneralSection({ draft, setDraft }: Props) {
+export function GeneralSection({ draft, setDraft, onSwitchProject }: Props) {
   const { t } = useTranslation()
+  const project = useWikiStore((s) => s.project)
 
   return (
     <div className="space-y-6">
@@ -41,6 +46,26 @@ export function GeneralSection({ draft, setDraft }: Props) {
           })}
         </p>
       </div>
+
+      {onSwitchProject && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4 shadow-xs">
+          <div className="min-w-0 space-y-1">
+            <div className="flex items-center gap-2 text-sm font-medium">
+              <FolderKanban className="h-4 w-4 text-primary" />
+              <span>当前知识库：{project?.name ?? "未选择"}</span>
+            </div>
+            {project?.path && (
+              <p className="truncate text-xs text-muted-foreground" title={project.path}>
+                {project.path}
+              </p>
+            )}
+          </div>
+          <Button type="button" variant="outline" size="sm" onClick={onSwitchProject} className="gap-1.5">
+            <ArrowLeftRight className="h-3.5 w-3.5" />
+            <span>{t("nav.switchProject", { defaultValue: "切换项目" })}</span>
+          </Button>
+        </div>
+      )}
 
       <label className="flex items-start gap-2">
         <input

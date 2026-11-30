@@ -110,10 +110,7 @@ export function AppLayout({ onSwitchProject }: AppLayoutProps) {
   return (
     <div className="flex h-full flex-col bg-background text-foreground">
       <UpdateBanner />
-      <TopNavbar
-        onSwitchProject={onSwitchProject}
-        onOpenCommandPalette={() => setCommandPaletteOpen(true)}
-      />
+      <TopNavbar onOpenCommandPalette={() => setCommandPaletteOpen(true)} />
       <div ref={containerRef} className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
         {showLeftPanel && !leftCollapsed && (
           <>
@@ -151,7 +148,7 @@ export function AppLayout({ onSwitchProject }: AppLayoutProps) {
         {/* Center: Today workbench, chat, wiki preview, or tool view */}
         <div className="min-w-0 flex-1 overflow-hidden">
           <ErrorBoundary>
-            <ContentArea />
+            <ContentArea onSwitchProject={onSwitchProject} />
           </ErrorBoundary>
         </div>
 

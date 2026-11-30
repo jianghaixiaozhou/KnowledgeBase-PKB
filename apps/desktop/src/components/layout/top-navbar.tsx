@@ -3,7 +3,6 @@ import {
   LayoutDashboard,
   BookOpen,
   Inbox,
-  ShieldCheck,
   Settings,
   Search,
   ArrowLeftRight,
@@ -16,6 +15,7 @@ import {
   Sparkles,
   RefreshCw,
   Cloud,
+  FolderKanban,
 } from "lucide-react"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { useWikiStore, type WikiState } from "@/stores/wiki-store"
@@ -24,14 +24,13 @@ import { useResearchStore } from "@/stores/research-store"
 import { useUpdateStore, hasAvailableUpdate } from "@/stores/update-store"
 import { getCloudSyncStatus, runCloudSyncNow, type CloudSyncStatus } from "@/lib/cloud-sync"
 import { useTranslation } from "react-i18next"
-import logoImg from "@/assets/logo.jpg"
 import {
   isResearchPanelVisible,
   nextResearchPanelNavState,
 } from "./research-panel-nav"
 
 type NavView = WikiState["activeView"]
-type PrimaryGroup = "workbench" | "knowledge" | "intake" | "governance" | "settings"
+type PrimaryGroup = "workbench" | "knowledge" | "settings"
 
 function getPrimaryGroup(view: NavView): PrimaryGroup {
   switch (view) {
@@ -40,14 +39,12 @@ function getPrimaryGroup(view: NavView): PrimaryGroup {
     case "search":
       return "workbench"
     case "wiki":
-    case "graph":
-      return "knowledge"
     case "sources":
-      return "intake"
+    case "graph":
     case "lint":
     case "review":
     case "skills":
-      return "governance"
+      return "knowledge"
     case "settings":
       return "settings"
     default:
@@ -190,13 +187,11 @@ export function TopNavbar({ onSwitchProject, onOpenCommandPalette }: TopNavbarPr
     badge?: number
   }[] = [
     { id: "workbench", label: "工作台", defaultView: "today", icon: LayoutDashboard },
-    { id: "knowledge", label: "知识库", defaultView: "wiki", icon: BookOpen },
-    { id: "intake", label: "日报接入", defaultView: "sources", icon: Inbox },
     {
-      id: "governance",
-      label: "动态治理",
-      defaultView: "lint",
-      icon: ShieldCheck,
+      id: "knowledge",
+      label: "知识库",
+      defaultView: "wiki",
+      icon: BookOpen,
       badge: pendingCount > 0 ? pendingCount : undefined,
     },
   ]
@@ -212,15 +207,11 @@ export function TopNavbar({ onSwitchProject, onOpenCommandPalette }: TopNavbarPr
     ],
     knowledge: [
       { view: "wiki", label: "Wiki 页面", icon: FileText },
+      { view: "sources", label: "资料与日报", icon: Inbox },
       { view: "graph", label: "知识图谱", icon: Network },
-    ],
-    intake: [
-      { view: "sources", label: "资料与手机日报", icon: Inbox },
-    ],
-    governance: [
-      { view: "lint", label: "动态治理 & Lint", icon: ClipboardCheck },
+      { view: "lint", label: "动态治理", icon: ClipboardCheck },
       { view: "review", label: "待审核", icon: ClipboardList, badge: pendingCount > 0 ? pendingCount : undefined },
-      { view: "skills", label: "技能管理", icon: Sparkles },
+      { view: "skills", label: "技能", icon: Sparkles },
     ],
   }
 
@@ -229,33 +220,16 @@ export function TopNavbar({ onSwitchProject, onOpenCommandPalette }: TopNavbarPr
       <header className="shrink-0 select-none">
         {/* 52px Full-Width Primary Top Bar */}
         <div className="flex h-[52px] items-center justify-between gap-3 border-b border-border bg-card/95 px-4 backdrop-blur-xs">
-          {/* Left: ArkMind Logo + Knowledge Base Switcher */}
-          <div className="flex min-w-0 shrink-0 items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => setActiveView("today")}
-              className="flex items-center gap-2 rounded-lg py-1 pr-1.5 transition-opacity hover:opacity-85"
-              title="返回今日工作台"
-            >
-              <img
-                src={logoImg}
-                alt="ArkMind"
-                className="h-7 w-7 rounded-[24%] shadow-xs ring-1 ring-border/70"
-              />
-              <span className="text-[14px] font-semibold tracking-tight text-foreground">
-                ArkMind
-              </span>
-            </button>
-
-            <span className="h-4 w-px bg-border/90" />
-
+          {/* Left: Vault Switcher (avoids duplicating native window titlebar icon/title) */}
+          <div className="flex min-w-0 shrink-0 items-center gap-2">
             <Tooltip>
               <TooltipTrigger
                 onClick={onSwitchProject}
-                className="flex max-w-[170px] items-center gap-1.5 rounded-lg border border-transparent px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:border-border/80 hover:bg-muted/70 hover:text-foreground"
+                className="flex max-w-[220px] items-center gap-2 rounded-xl border border-border/80 bg-background/80 px-2.5 py-1.5 text-xs font-medium text-foreground/90 transition-colors hover:border-primary/40 hover:bg-card hover:text-primary"
               >
+                <FolderKanban className="h-3.5 w-3.5 shrink-0 text-primary" />
                 <span className="truncate">{project?.name ?? "未选择知识库"}</span>
-                <ArrowLeftRight className="h-3 w-3 shrink-0 opacity-70" />
+                <ArrowLeftRight className="h-3 w-3 shrink-0 text-muted-foreground" />
               </TooltipTrigger>
               <TooltipContent side="bottom">{t("nav.switchProject")}</TooltipContent>
             </Tooltip>
@@ -266,7 +240,7 @@ export function TopNavbar({ onSwitchProject, onOpenCommandPalette }: TopNavbarPr
             <button
               type="button"
               onClick={onOpenCommandPalette}
-              className="group flex h-[34px] w-full max-w-[390px] items-center gap-2.5 rounded-full border border-border/90 bg-background/90 px-3.5 text-left text-xs text-muted-foreground shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all hover:border-primary/40 hover:bg-card hover:text-foreground"
+              className="group flex h-[34px] w-full max-w-[420px] items-center gap-2.5 rounded-full border border-border/90 bg-background/90 px-3.5 text-left text-xs text-muted-foreground shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all hover:border-primary/40 hover:bg-card hover:text-foreground"
             >
               <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-primary" />
               <span className="min-w-0 flex-1 truncate">
@@ -278,7 +252,7 @@ export function TopNavbar({ onSwitchProject, onOpenCommandPalette }: TopNavbarPr
             </button>
           </div>
 
-          {/* Right: 4 Primary Tabs + Cloud Sync Green Dot + Settings */}
+          {/* Right: 2 Primary Tabs (工作台 / 知识库) + Cloud Sync Green Dot + Settings */}
           <div className="flex shrink-0 items-center gap-1.5">
             <nav className="flex items-center gap-0.5 rounded-xl bg-muted/60 p-0.5 ring-1 ring-border/50">
               {primaryTabs.map(({ id, label, defaultView, icon: Icon, badge }) => {
@@ -292,9 +266,11 @@ export function TopNavbar({ onSwitchProject, onOpenCommandPalette }: TopNavbarPr
                         setActiveView(defaultView)
                       } else if (id === "workbench" && activeView !== "today") {
                         setActiveView("today")
+                      } else if (id === "knowledge" && activeView !== "wiki") {
+                        setActiveView("wiki")
                       }
                     }}
-                    className={`relative flex items-center gap-1.5 rounded-[10px] px-2.5 py-1.5 text-xs transition-all ${
+                    className={`relative flex items-center gap-1.5 rounded-[10px] px-3 py-1.5 text-xs transition-all ${
                       isActive
                         ? "bg-card font-semibold text-primary shadow-xs ring-1 ring-border/70"
                         : "font-medium text-muted-foreground hover:text-foreground"
@@ -357,10 +333,10 @@ export function TopNavbar({ onSwitchProject, onOpenCommandPalette }: TopNavbarPr
           </div>
         </div>
 
-        {/* Sleek Secondary Sub-Navigation Bar (converges all existing sub-views) */}
+        {/* Sleek Secondary Sub-Navigation Bar */}
         {primaryGroup !== "settings" && (
           <div className="flex h-9 items-center justify-between border-b border-border/70 bg-sidebar/65 px-4 text-xs">
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1 overflow-x-auto">
               {subTabsByGroup[primaryGroup].map(({ view, label, icon: Icon, badge }) => {
                 const isSubActive = activeView === view
                 return (
@@ -368,7 +344,7 @@ export function TopNavbar({ onSwitchProject, onOpenCommandPalette }: TopNavbarPr
                     key={view}
                     type="button"
                     onClick={() => setActiveView(view)}
-                    className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors ${
+                    className={`flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors ${
                       isSubActive
                         ? "bg-card font-medium text-primary shadow-[0_1px_2px_rgba(0,0,0,0.03)] ring-1 ring-border/70"
                         : "text-muted-foreground hover:bg-card/60 hover:text-foreground"
@@ -386,34 +362,15 @@ export function TopNavbar({ onSwitchProject, onOpenCommandPalette }: TopNavbarPr
               })}
             </div>
 
-            {/* Contextual Right Actions per Primary Tab */}
-            <div className="flex items-center gap-2">
+            {/* Contextual Right Actions */}
+            <div className="flex shrink-0 items-center gap-2 pl-2">
               {syncToast && (
                 <span className="rounded-md bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
                   {syncToast}
                 </span>
               )}
 
-              {(primaryGroup === "knowledge" || primaryGroup === "workbench") && (
-                <button
-                  type="button"
-                  onClick={handleResearchPanelToggle}
-                  className={`relative flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors ${
-                    researchVisible
-                      ? "bg-primary/10 font-medium text-primary ring-1 ring-primary/25"
-                      : "text-muted-foreground hover:bg-card/70 hover:text-foreground"
-                  }`}
-                  title={t("research.title")}
-                >
-                  <Globe className="h-3.5 w-3.5" />
-                  <span>深度研究</span>
-                  {researchActiveCount > 0 && (
-                    <span className="h-1.5 w-1.5 rounded-full bg-primary" />
-                  )}
-                </button>
-              )}
-
-              {primaryGroup === "intake" && (
+              {activeView === "sources" && (
                 <button
                   type="button"
                   onClick={handleQuickCloudSync}
@@ -428,6 +385,23 @@ export function TopNavbar({ onSwitchProject, onOpenCommandPalette }: TopNavbarPr
                   <span>{cloudStatus?.enabled ? "立即云同步" : "配置手机云同步"}</span>
                 </button>
               )}
+
+              <button
+                type="button"
+                onClick={handleResearchPanelToggle}
+                className={`relative flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors ${
+                  researchVisible
+                    ? "bg-primary/10 font-medium text-primary ring-1 ring-primary/25"
+                    : "text-muted-foreground hover:bg-card/70 hover:text-foreground"
+                }`}
+                title={t("research.title")}
+              >
+                <Globe className="h-3.5 w-3.5" />
+                <span>深度研究</span>
+                {researchActiveCount > 0 && (
+                  <span className="h-1.5 w-1.5 rounded-full bg-primary" />
+                )}
+              </button>
             </div>
           </div>
         )}

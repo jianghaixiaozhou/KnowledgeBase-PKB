@@ -2,14 +2,12 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { useWikiStore } from "@/stores/wiki-store"
 import { refreshProjectFileTree } from "@/lib/project-file-tree-refresh"
 import { TopNavbar } from "./top-navbar"
-import { CommandPalette } from "./command-palette"
 import { UpdateBanner } from "./update-banner"
 import { SidebarPanel } from "./sidebar-panel"
 import { ContentArea } from "./content-area"
 import { ResearchPanel } from "./research-panel"
 import { ActivityPanel } from "./activity-panel"
 import { useResearchStore } from "@/stores/research-store"
-import { useGlobalShortcut } from "@/hooks/use-global-shortcut"
 import { ErrorBoundary } from "@/components/error-boundary"
 import { getAppLayoutVisibility } from "./app-layout-visibility"
 import { PanelLeftOpen } from "lucide-react"
@@ -26,7 +24,6 @@ export function AppLayout({ onSwitchProject }: AppLayoutProps) {
   const project = useWikiStore((s) => s.project)
   const activeView = useWikiStore((s) => s.activeView)
   const researchPanelOpen = useResearchStore((s) => s.panelOpen)
-  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false)
   const [leftWidth, setLeftWidth] = useState(220)
   const [rightWidth, setRightWidth] = useState(400)
   const [leftCollapsed, setLeftCollapsed] = useState(
@@ -35,13 +32,6 @@ export function AppLayout({ onSwitchProject }: AppLayoutProps) {
   const isDraggingLeft = useRef(false)
   const isDraggingRight = useRef(false)
   const containerRef = useRef<HTMLDivElement>(null)
-
-  useGlobalShortcut({
-    k: {
-      callback: () => setCommandPaletteOpen((open) => !open),
-      allowInTextInput: true,
-    },
-  })
 
   const loadFileTree = useCallback(async () => {
     if (!project) return
@@ -110,7 +100,7 @@ export function AppLayout({ onSwitchProject }: AppLayoutProps) {
   return (
     <div className="flex h-full flex-col bg-background text-foreground">
       <UpdateBanner />
-      <TopNavbar onOpenCommandPalette={() => setCommandPaletteOpen(true)} />
+      <TopNavbar />
       <div ref={containerRef} className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
         {showLeftPanel && !leftCollapsed && (
           <>
@@ -170,8 +160,6 @@ export function AppLayout({ onSwitchProject }: AppLayoutProps) {
           </>
         )}
       </div>
-
-      <CommandPalette open={commandPaletteOpen} onOpenChange={setCommandPaletteOpen} />
     </div>
   )
 }

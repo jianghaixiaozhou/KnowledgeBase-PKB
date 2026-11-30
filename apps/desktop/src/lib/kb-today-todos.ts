@@ -156,7 +156,8 @@ function scoreFilePriority(file: FlatMdFile): number {
   if (lower.includes("日报") || lower.includes("daily")) score += 50
   if (lower.includes("todo") || lower.includes("待办") || lower.includes("计划")) score += 45
   if (lower.startsWith("raw/sources/")) score += 20
-  if (lower.startsWith("wiki/")) score += 15
+  if (lower.startsWith("wiki/extracted/")) score -= 10
+  else if (lower.startsWith("wiki/")) score += 5
   if (/\d{4}[-_]\d{2}[-_]\d{2}/.test(file.name)) score += 30
   if (lower.endsWith("index.md") || lower.endsWith("log.md")) score -= 30
   return score
@@ -239,7 +240,7 @@ export async function loadPersistedTodos(projectPath: string): Promise<SmartTodo
     if (!Array.isArray(parsed)) return []
     return parsed.filter(
       (x): x is SmartTodoItem =>
-        Boolean(x) && typeof x === "object" && typeof (x as SmartTodoItem).title === "string",
+        Boolean(x) && typeof x === "object" && typeof (x as SmartTodoItem).title === "string" && (x as SmartTodoItem).origin !== "review",
     )
   } catch {
     return []
@@ -264,15 +265,15 @@ export async function refreshTodosFromKnowledgeBase(params: {
   projectPath: string
   fileTree: FileNode[]
   existingTodos: SmartTodoItem[]
-  pendingReviews: { id: string; title: string; resolved: boolean }[]
 }): Promise<SmartTodoItem[]> {
-  const { projectPath, fileTree, existingTodos, pendingReviews } = params
+  const { projectPath, fileTree, existingTodos } = params
   const docs = await scanRecentKnowledgeDocs(projectPath, fileTree, 20)
   const now = Date.now()
   const byKey = new Map<string, SmartTodoItem>()
 
-  // 1. Preserve existing manual / AI todos and refresh their status against latest KB docs
+  // 1. Preserve existing personal manual / AI todos and refresh their status against latest KB docs
   for (const item of existingTodos) {
+    if (item.origin === "review") continue
     const key = normalizeTaskKey(item.title)
     if (!key) continue
     if (item.origin === "manual" || item.origin === "kb-ai") {
@@ -339,32 +340,7 @@ export async function refreshTodosFromKnowledgeBase(params: {
     }
   }
 
-  // 3. Merge pending knowledge-governance review items as actionable tasks
-  for (const rev of pendingReviews.slice(0, 6)) {
-    const title = rev.title.trim()
-    if (!title) continue
-    const key = normalizeTaskKey(title)
-    if (!key) continue
-    const nextStatus: TodoStatus = rev.resolved ? "completed" : "pending_confirm"
-    const prev = byKey.get(key)
-    if (!prev) {
-      byKey.set(key, {
-        id: `rev-${rev.id}`,
-        title,
-        status: nextStatus,
-        evidence: rev.resolved ? "审阅项已在动态治理中解决" : "来自知识库动态治理待审核队列",
-        sourceLabel: "动态治理审阅",
-        origin: "review",
-        updatedAt: now,
-      })
-    } else if (prev.origin === "review") {
-      byKey.set(key, {
-        ...prev,
-        status: nextStatus,
-        updatedAt: now,
-      })
-    }
-  }
+
 
   // Sort: in_progress -> not_started -> pending_confirm -> completed -> closed_unnecessary
   const order: Record<TodoStatus, number> = {
@@ -421,7 +397,8 @@ export async function inferTodosWithLlm(params: {
 
   const todayStr = new Date().toISOString().slice(0, 10)
   const prompt = [
-    `今天是 ${todayStr}。请根据下方个人知识库的近期文档内容与现有待办，推测用户今日最需要关注的待办事项，并结合知识库最新进展实时判断每项待办的准确状态。`,
+    `今天是 ${todayStr}。请根据下方文档内容与现有待办，推测【用户个人】今日在工作与生活中需要处理的具体待办事项，并结合最新记录实时判断每项待办的状态。`,
+    `重要约束：只输出用户个人的工作/生活行动项（如项目推进、沟通联系、会议跟进、提交材料、个人安排等），绝不要生成任何关于知识库维护、Wiki 补全、文档整理、审阅队列或标签治理类的任务。`,
     `状态必须严格从以下 5 种中选其一：`,
     `- not_started（未开始）`,
     `- in_progress（进行中）`,

@@ -146,11 +146,6 @@ export function TodayWorkbench() {
           projectPath: project.path,
           fileTree,
           existingTodos: persisted,
-          pendingReviews: reviewItems.map((r) => ({
-            id: r.id,
-            title: r.title,
-            resolved: r.resolved,
-          })),
         })
         setTodos(next)
         await savePersistedTodos(project.path, next)
@@ -163,7 +158,7 @@ export function TodayWorkbench() {
         setRefreshingTodos(false)
       }
     },
-    [project?.path, fileTree, reviewItems, showNotice],
+    [project?.path, fileTree, showNotice],
   )
 
   useEffect(() => {
@@ -492,9 +487,9 @@ export function TodayWorkbench() {
                     <ListChecks className="h-4 w-4" />
                   </span>
                   <div>
-                    <h2 className="text-sm font-semibold text-foreground">今日智能待办</h2>
+                    <h2 className="text-sm font-semibold text-foreground">今日待办</h2>
                     <p className="text-[11px] text-muted-foreground">
-                      根据知识库实时推测当日待办，并动态刷新任务状态
+                      基于个人记录推测你的当日工作与生活待办，并实时刷新状态
                     </p>
                   </div>
                 </div>
@@ -663,11 +658,11 @@ export function TodayWorkbench() {
                     <ListChecks className="h-7 w-7 text-muted-foreground/60" />
                     <p className="mt-2 text-xs font-medium text-foreground/85">
                       {todos.length === 0
-                        ? "暂未从知识库提取到当日待办"
+                        ? "暂无今日个人待办"
                         : "当前状态筛选下暂无待办事项"}
                     </p>
                     <p className="mt-1 max-w-sm text-[11px] text-muted-foreground">
-                      点击右上角「AI 推测与校验」让大模型根据近期知识库与文档自动总结今日待办，或直接在上方输入框手动添加。
+                      点击右上角「AI 推测与校验」根据近期记录自动推测你的个人待办，或直接在上方输入框手动添加。
                     </p>
                   </div>
                 )}

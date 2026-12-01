@@ -27,6 +27,7 @@ import {
   getLocalTodayDateStr,
   inferTodosWithLlm,
   loadPersistedTodos,
+  purgeAutoTodos,
   refreshTodosFromKnowledgeBase,
   savePersistedTodos,
   type SmartTodoItem,
@@ -101,7 +102,7 @@ export function TodayWorkbench() {
   )
 
   const [todos, setTodos] = useState<SmartTodoItem[]>([])
-  const [statusFilter, setStatusFilter] = useState<TodoStatus | "all">("all")
+  const [statusFilter, setStatusFilter] = useState<TodoStatus | "active" | "all">("active")
   const [newTodoText, setNewTodoText] = useState("")
   const [refreshingTodos, setRefreshingTodos] = useState(false)
   const [inferringAiTodos, setInferringAiTodos] = useState(false)
@@ -224,6 +225,14 @@ export function TodayWorkbench() {
     await savePersistedTodos(project.path, next)
   }
 
+  const handlePurgeAutoTodos = async () => {
+    if (!project?.path) return
+    const next = purgeAutoTodos(todos)
+    setTodos(next)
+    await savePersistedTodos(project.path, next)
+    showNotice(`已清空自动抓取项，保留 ${next.length} 条手动待办`)
+  }
+
   // Load SAG attention governance, Auto-Pilot, index stats, and cloud sync status
   const loadDashboardMetrics = useCallback(async () => {
     if (!project?.path) return
@@ -302,10 +311,15 @@ export function TodayWorkbench() {
     return counts
   }, [todos])
 
-  const filteredTodos = useMemo(
-    () => (statusFilter === "all" ? todos : todos.filter((t) => t.status === statusFilter)),
-    [todos, statusFilter],
-  )
+  const filteredTodos = useMemo(() => {
+    if (statusFilter === "all") return todos
+    if (statusFilter === "active") {
+      return todos.filter(
+        (t) => t.status !== "completed" && t.status !== "closed_unnecessary",
+      )
+    }
+    return todos.filter((t) => t.status === statusFilter)
+  }, [todos, statusFilter])
 
   // Build recently active wiki pages
   const activeWikiList = useMemo(() => {
@@ -425,7 +439,7 @@ export function TodayWorkbench() {
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <button
             type="button"
-            onClick={() => setStatusFilter("all")}
+            onClick={() => setStatusFilter("active")}
             className="flex items-center justify-between rounded-2xl border border-border/80 bg-card px-4 py-3 text-left transition-all hover:border-primary/35 hover:shadow-xs"
           >
             <div>
@@ -499,7 +513,7 @@ export function TodayWorkbench() {
                   <div>
                     <h2 className="text-sm font-semibold text-foreground">今日待办</h2>
                     <p className="text-[11px] text-muted-foreground">
-                      仅扫描 raw/sources 个人记录，按日期与语义自动维护 7 种个人工作与生活待办状态
+                      仅精选近 14 天个人日报/计划中真正需要办理的事项（宁缺毋滥）
                     </p>
                   </div>
                 </div>
@@ -514,6 +528,17 @@ export function TodayWorkbench() {
                     <RefreshCw className={`h-3 w-3 ${refreshingTodos ? "animate-spin" : ""}`} />
                     <span>刷新状态</span>
                   </button>
+                  {todos.some((t) => t.origin !== "manual" && t.origin !== "mobile-manual") && (
+                    <button
+                      type="button"
+                      onClick={() => void handlePurgeAutoTodos()}
+                      className="flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:border-destructive/40 hover:text-destructive"
+                      title="一键清除自动抓取/推测的待办，仅保留手动添加项"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      <span>清空自动项</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={handleAiInferTodos}
@@ -529,6 +554,17 @@ export function TodayWorkbench() {
 
               {/* 7-State Filter Bar */}
               <div className="mt-4 flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter("active")}
+                  className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                    statusFilter === "active"
+                      ? "bg-foreground text-background"
+                      : "bg-muted/70 text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  待处理 ({activeTodoCount})
+                </button>
                 <button
                   type="button"
                   onClick={() => setStatusFilter("all")}

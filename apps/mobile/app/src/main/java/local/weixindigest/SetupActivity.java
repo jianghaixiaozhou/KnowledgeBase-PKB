@@ -155,7 +155,7 @@ public final class SetupActivity extends Activity {
     private TextView todoGenMetaText;
     private final Map<String, TextView> todoFilterBtns = new LinkedHashMap<String, TextView>();
     private String selectedTodoFilter = "daily";
-    private String selectedTodoStatusFilter = "all";
+    private String selectedTodoStatusFilter = "active";
     private LinearLayout todoStatusFilterBar;
     private TextView todoScopeHeaderText;
     private LinearLayout todoListContainer;
@@ -5809,6 +5809,7 @@ public final class SetupActivity extends Activity {
         long now = System.currentTimeMillis();
         String today = SyncScheduler.todayDay(now);
         String weekKey = SyncScheduler.weekStartDay(today);
+        long cutoff14 = now - 14L * 24L * 3600L * 1000L;
         long cutoff30 = now - 30L * 24L * 3600L * 1000L;
 
         List<EventQueue.TodoItem> baseList;
@@ -5822,7 +5823,7 @@ public final class SetupActivity extends Activity {
             baseList = queue.todosForScopeAndTarget(EventQueue.TodoItem.SCOPE_WEEKLY, weekKey);
         } else {
             todoScopeHeaderText.setText("与电脑端共享的个人待办（" + DigestFormatter.dayWithWeekday(today) + " · 支持 7 种状态）");
-            baseList = queue.listAllTodosForSync(cutoff30);
+            baseList = queue.listAllTodosForSync(cutoff14);
         }
 
         // Count all 7 statuses on baseList
@@ -5851,18 +5852,25 @@ public final class SetupActivity extends Activity {
         // Render 7-state filter bar
         if (todoStatusFilterBar != null) {
             todoStatusFilterBar.removeAllViews();
-            String[] filterKeys = new String[1 + EventQueue.TodoItem.ALL_STATUSES.length];
-            filterKeys[0] = "all";
-            System.arraycopy(EventQueue.TodoItem.ALL_STATUSES, 0, filterKeys, 1, EventQueue.TodoItem.ALL_STATUSES.length);
+            String[] filterKeys = new String[2 + EventQueue.TodoItem.ALL_STATUSES.length];
+            filterKeys[0] = "active";
+            filterKeys[1] = "all";
+            System.arraycopy(EventQueue.TodoItem.ALL_STATUSES, 0, filterKeys, 2, EventQueue.TodoItem.ALL_STATUSES.length);
             for (final String key : filterKeys) {
                 boolean active = key.equals(selectedTodoStatusFilter);
-                int cnt = "all".equals(key) ? baseList.size() : (counts.get(key) == null ? 0 : counts.get(key));
-                String text = ("all".equals(key) ? "全部" : EventQueue.TodoItem.statusShortLabel(key)) + " (" + cnt + ")";
+                int cnt = "active".equals(key)
+                        ? activeCount
+                        : ("all".equals(key) ? baseList.size() : (counts.get(key) == null ? 0 : counts.get(key)));
+                String label = "active".equals(key)
+                        ? "待处理"
+                        : ("all".equals(key) ? "全部" : EventQueue.TodoItem.statusShortLabel(key));
+                String text = label + " (" + cnt + ")";
+                boolean isSpecial = "active".equals(key) || "all".equals(key);
                 int bg = active
-                        ? ("all".equals(key) ? UiStyle.PRIMARY : todoStatusBgColor(key))
+                        ? (isSpecial ? UiStyle.PRIMARY : todoStatusBgColor(key))
                         : UiStyle.BG_SUBTLE;
                 int fg = active
-                        ? ("all".equals(key) ? 0xFFFFFFFF : todoStatusTextColor(key))
+                        ? (isSpecial ? 0xFFFFFFFF : todoStatusTextColor(key))
                         : UiStyle.TEXT_SECONDARY;
                 TextView pill = UiStyle.createPillBadge(this, text, bg, fg);
                 pill.setPadding(dp(9), dp(5), dp(9), dp(5));
@@ -5884,8 +5892,10 @@ public final class SetupActivity extends Activity {
         // Filter list by selected 7-state pill
         final List<EventQueue.TodoItem> list = new ArrayList<EventQueue.TodoItem>();
         for (EventQueue.TodoItem t : baseList) {
+            String normSt = EventQueue.TodoItem.normalizeStatus(t.status);
             if ("all".equals(selectedTodoStatusFilter)
-                    || selectedTodoStatusFilter.equals(EventQueue.TodoItem.normalizeStatus(t.status))) {
+                    || ("active".equals(selectedTodoStatusFilter) && EventQueue.TodoItem.isActive(normSt))
+                    || selectedTodoStatusFilter.equals(normSt)) {
                 list.add(t);
             }
         }

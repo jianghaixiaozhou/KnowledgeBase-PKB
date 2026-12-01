@@ -215,6 +215,16 @@ function extractDeadlineFromLine(line: string, fallbackYear: number): string | u
   return undefined
 }
 
+const PERSONAL_LOG_PATH_HINT =
+  /日报|日迹|日记|待办|计划|周报|daily|diary|journal|todo|plan|weekly/i
+
+const NON_ACTIONABLE_TITLE_PATTERN =
+  /^(?:暂无|无待办|无未完成|无已安排|今日无|本周无|可从「|http:\/\/|https:\/\/|#|!\[)/i
+
+const AUTO_SCAN_LOOKBACK_DAYS = 14
+const MAX_ACTIVE_AUTO_TODOS = 8
+const MAX_TOTAL_TODOS = 18
+
 export function isAllowedPersonalSourcePath(relPath: string): boolean {
   const norm = normalizePath(relPath).replace(/^\/+/, "").toLowerCase()
   if (!norm.startsWith("raw/sources/")) return false
@@ -229,7 +239,56 @@ export function isAllowedPersonalSourcePath(relPath: string): boolean {
   ) {
     return false
   }
+  // Only scan genuine personal daily/todo logs, never imported web clips, books, PRDs, or reference docs
+  const hasDateFileName = /^20\d{2}[-_]?\d{2}[-_]?\d{2}\.md$/i.test(fileName)
+  return hasDateFileName || PERSONAL_LOG_PATH_HINT.test(norm)
+}
+
+function isActionableTodoTitle(title: string): boolean {
+  const t = title.trim()
+  if (t.length < 3 || t.length > 64) return false
+  if (NON_ACTIONABLE_TITLE_PATTERN.test(t)) return false
+  if (/https?:\/\//i.test(t)) return false
+  if (isKbMaintenanceText(t)) return false
   return true
+}
+
+function stripRawDumpSections(md: string): string {
+  const lines = md.split(/\r?\n/)
+  const kept: string[] = []
+  let skipping = false
+  for (const line of lines) {
+    const trimmed = line.trim()
+    if (/^##\s+/.test(trimmed)) {
+      skipping = /^##\s+(?:完整收发明细|通知摘录|原始记录|资料摘录|拍照记录|今日饮食|统计摘要|天气与步数|健康记录)/.test(
+        trimmed,
+      )
+    }
+    if (!skipping) kept.push(line)
+  }
+  return kept.join("\n")
+}
+
+function extractExplicitTodoLines(md: string, isDailyReport: boolean): string[] {
+  const cleaned = stripRawDumpSections(stripFrontmatter(md))
+  if (!isDailyReport) {
+    return cleaned.split(/\r?\n/)
+  }
+  // Inside daily reports, only scan explicit todo headings so forwarded messages / summaries never leak in
+  const lines = cleaned.split(/\r?\n/)
+  const out: string[] = []
+  let inTodoSection = false
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim()
+    if (/^#{2,3}\s+/.test(trimmed)) {
+      inTodoSection = /^#{2,3}\s+(?:今日待办|本周待办|待办|待办事项|行动项|TODO)/i.test(trimmed)
+      continue
+    }
+    if (inTodoSection) {
+      out.push(rawLine)
+    }
+  }
+  return out
 }
 
 export function isKbMaintenanceText(text?: string): boolean {
@@ -280,7 +339,15 @@ export function isValidPersonalTodo(item: SmartTodoItem, projectPath: string): b
     return true
   }
   if (isDisallowedStoredSource(item, projectPath)) return false
-  if (isKbMaintenanceText(item.title) || isKbMaintenanceText(item.evidence)) return false
+  if (!isActionableTodoTitle(item.title)) return false
+  if (isKbMaintenanceText(item.evidence)) return false
+  // Auto-prune stale auto-extracted items older than AUTO_SCAN_LOOKBACK_DAYS
+  if (item.recordDate) {
+    const age = diffCalendarDays(item.recordDate, getLocalTodayDateStr())
+    if (age !== null && age > AUTO_SCAN_LOOKBACK_DAYS) {
+      return false
+    }
+  }
   return true
 }
 
@@ -442,10 +509,17 @@ function scorePersonalFilePriority(file: FlatMdFile): number {
 async function scanPersonalSourceDocs(
   projectPath: string,
   fileTree: FileNode[],
-  maxFiles = 24,
+  maxFiles = 10,
 ): Promise<ScannedDoc[]> {
+  const todayStr = getLocalTodayDateStr()
   const personalMd = flattenPersonalSourceFiles(fileTree, projectPath)
   const prioritized = [...personalMd]
+    .filter((file) => {
+      const pathDate = extractDateFromText(file.name) ?? extractDateFromText(file.relPath)
+      if (!pathDate) return true
+      const age = diffCalendarDays(pathDate, todayStr)
+      return age === null || age <= AUTO_SCAN_LOOKBACK_DAYS
+    })
     .sort((a, b) => {
       const dateA = extractDateFromText(a.name) ?? extractDateFromText(a.relPath) ?? ""
       const dateB = extractDateFromText(b.name) ?? extractDateFromText(b.relPath) ?? ""
@@ -467,6 +541,11 @@ async function scanPersonalSourceDocs(
   return settled
     .filter((r): r is PromiseFulfilledResult<ScannedDoc> => r.status === "fulfilled")
     .map((r) => r.value)
+    .filter((doc) => {
+      if (!doc.recordDate) return true
+      const age = diffCalendarDays(doc.recordDate, todayStr)
+      return age === null || age <= AUTO_SCAN_LOOKBACK_DAYS
+    })
 }
 
 function inferCrossDocStatus(
@@ -594,7 +673,7 @@ export async function refreshTodosFromKnowledgeBase(params: {
   existingTodos: SmartTodoItem[]
 }): Promise<SmartTodoItem[]> {
   const { projectPath, fileTree, existingTodos } = params
-  const docs = await scanPersonalSourceDocs(projectPath, fileTree, 24)
+  const docs = await scanPersonalSourceDocs(projectPath, fileTree, 10)
   const now = Date.now()
   const todayStr = getLocalTodayDateStr()
   const byKey = new Map<string, SmartTodoItem>()
@@ -638,26 +717,24 @@ export async function refreshTodosFromKnowledgeBase(params: {
     }
   }
 
-  // 2. Scan raw/sources/** personal docs for explicit checkboxes & personal task cues
+  // 2. Scan recent personal daily/todo logs (explicit todo sections only)
   for (const doc of docs) {
-    const body = stripFrontmatter(doc.content)
     const label = doc.file.name.replace(/\.md$/i, "")
-    for (const rawLine of body.split(/\r?\n/)) {
+    const isDaily = /日报|日迹|daily|^20\d{2}[-_]?\d{2}[-_]?\d{2}/i.test(doc.file.relPath)
+    const candidateLines = extractExplicitTodoLines(doc.content, isDaily)
+    for (const rawLine of candidateLines) {
       const line = rawLine.trim()
       if (!line || line.length < 4) continue
 
       const cbMatch = line.match(/^[-*+]\s+\[([ xX/\-?!>])\]\s+(.+)$/)
       const cueMatch =
         !cbMatch &&
-        /^(?:[-*+]\s+)?(?:TODO|待办|下一步|Action|行动项|待确认|待确定|进行中|已延迟|未完成)[:：]\s*(.+)$/i.test(
-          line,
-        )
+        /^(?:[-*+]\s+)?(?:TODO|待办|行动项)[:：]\s*(.+)$/i.test(line)
 
       if (!cbMatch && !cueMatch) continue
 
       const title = cleanTodoTitle(cbMatch ? cbMatch[2] : line)
-      if (title.length < 2 || title.length > 140) continue
-      if (isKbMaintenanceText(title) || isKbMaintenanceText(line)) continue
+      if (!isActionableTodoTitle(title) || isKbMaintenanceText(line)) continue
 
       const key = normalizeTaskKey(title)
       if (!key) continue
@@ -694,9 +771,30 @@ export async function refreshTodosFromKnowledgeBase(params: {
     }
   }
 
-  return [...byKey.values()]
-    .sort((a, b) => TODO_STATUS_ORDER[a.status] - TODO_STATUS_ORDER[b.status] || b.updatedAt - a.updatedAt)
-    .slice(0, 40)
+  return pruneTodoList([...byKey.values()])
+}
+
+function pruneTodoList(items: SmartTodoItem[]): SmartTodoItem[] {
+  const sorted = [...items].sort(
+    (a, b) => TODO_STATUS_ORDER[a.status] - TODO_STATUS_ORDER[b.status] || b.updatedAt - a.updatedAt,
+  )
+  const out: SmartTodoItem[] = []
+  let activeAutoCount = 0
+  for (const item of sorted) {
+    const isManual = item.origin === "manual" || item.origin === "mobile-manual"
+    const isTerminal = item.status === "completed" || item.status === "closed_unnecessary"
+    if (!isManual && !isTerminal) {
+      if (activeAutoCount >= MAX_ACTIVE_AUTO_TODOS) continue
+      activeAutoCount += 1
+    }
+    out.push(item)
+    if (out.length >= MAX_TOTAL_TODOS) break
+  }
+  return out
+}
+
+export function purgeAutoTodos(items: SmartTodoItem[]): SmartTodoItem[] {
+  return items.filter((it) => it.origin === "manual" || it.origin === "mobile-manual")
 }
 
 function normalizeLlmStatus(raw: string): TodoStatus {
@@ -745,14 +843,14 @@ export async function inferTodosWithLlm(params: {
 }): Promise<SmartTodoItem[]> {
   const { projectPath, fileTree, llmConfig, existingTodos } = params
   const validExisting = existingTodos.filter((item) => isValidPersonalTodo(item, projectPath))
-  const docs = await scanPersonalSourceDocs(projectPath, fileTree, 12)
+  const docs = await scanPersonalSourceDocs(projectPath, fileTree, 7)
   if (docs.length === 0) {
     return validExisting
   }
 
   const contextBlocks = docs
     .map((d) => {
-      const snippet = stripFrontmatter(d.content).slice(0, 900)
+      const snippet = stripRawDumpSections(stripFrontmatter(d.content)).slice(0, 1200)
       const dateTag = d.recordDate ? `（记录日期：${d.recordDate}）` : ""
       return `### 文件：${d.file.relPath}${dateTag}\n${snippet}`
     })
@@ -765,11 +863,11 @@ export async function inferTodosWithLlm(params: {
 
   const todayStr = getLocalTodayDateStr()
   const prompt = [
-    `今天是 ${todayStr}。请仅根据下方 raw/sources/** 下的个人记录与现有待办，推测【本人（姚福景）】在个人工作与生活中需要处理的具体待办事项，并结合记录日期与最新语义实时判断状态。`,
-    `严格范围与禁令（必须遵守）：`,
-    `1. 只输出本人（姚福景）的个人工作与生活行动项（如项目推进、沟通联系、会议跟进、材料提交、审批汇报、个人日程、生活采购/缴费/健康/家庭事务等）。`,
-    `2. 严禁生成任何知识库维护或整理类任务，包括但不限于：Wiki 补全、回链/反链、立实体页、二次摄入、抓取滞后、快照校验、索引重建、log.md/index.md/attention-digest 维护、审阅队列、标签或图谱治理。`,
-    `3. 若个人记录中没有真实的工作或生活待办，请直接返回空数组 []，绝不要编造或凑数。`,
+    `今天是 ${todayStr}。请仅根据下方近 7 天个人日报/计划记录，以【宁缺毋滥、精准提醒】为原则，精选【本人（姚福景）】真正需要亲自办理、值得今天被提醒的具体待办事项。`,
+    `严格筛选标准（必须遵守）：`,
+    `1. 数量克制：最多输出 6 条高价值待办，每条标题控制在 6~24 字以内，动词开头、具体可执行（如“回复张总报价单”“提交周报”“预约体检”“缴纳物业费”）。`,
+    `2. 严禁凑数与泛化：绝不要把普通群聊闲聊、新闻资讯、文章阅读笔记、他人负责的事务、模糊感想或“关注/了解某事”列为待办；若没有真正需要办的事，直接返回 []。`,
+    `3. 严禁生成任何知识库/Wiki整理、回链、立实体页、二次摄入、抓取滞后、快照校验、审阅队列或图谱治理类任务。`,
     `状态必须严格从以下 7 种中选其一：`,
     `- in_progress（进行中）：正在推进或持续处理中的事项`,
     `- delayed（已延迟）：已过截止时间、明确推迟/延期/受阻，或较早往日（3 天及以上）仍未闭环的事项`,
@@ -781,7 +879,7 @@ export async function inferTodosWithLlm(params: {
     `请仅输出一个合法的 JSON 数组，不要输出多余说明，格式如下：`,
     `[{"title":"待办内容","status":"in_progress","evidence":"一句简短判断依据","sourceRelPath":"raw/sources/...（可选）"}]`,
     existingSummary ? `\n## 当前已有个人待办\n${existingSummary}` : "",
-    `\n## 近期个人记录（仅限 raw/sources/**）\n${contextBlocks}`,
+    `\n## 近 7 天个人记录\n${contextBlocks}`,
   ]
     .filter(Boolean)
     .join("\n")
@@ -825,14 +923,18 @@ export async function inferTodosWithLlm(params: {
   const merged = new Map<string, SmartTodoItem>()
 
   for (const item of validExisting) {
-    merged.set(normalizeTaskKey(item.title), item)
+    // Keep manual items; let fresh AI curation replace older stale AI guesses
+    if (item.origin === "manual" || item.origin === "mobile-manual") {
+      merged.set(normalizeTaskKey(item.title), item)
+    }
   }
 
+  let aiAdded = 0
   for (const row of parsed) {
+    if (aiAdded >= 6) break
     const title = (row.title ?? "").trim()
     const evidence = (row.evidence ?? "").trim()
-    if (title.length < 2) continue
-    if (isKbMaintenanceText(title) || isKbMaintenanceText(evidence)) continue
+    if (!isActionableTodoTitle(title) || isKbMaintenanceText(evidence)) continue
 
     const rel = normalizePath((row.sourceRelPath ?? "").trim()).replace(/^\/+/, "")
     if (rel && !isAllowedPersonalSourcePath(rel)) {
@@ -874,9 +976,8 @@ export async function inferTodosWithLlm(params: {
       origin: "kb-ai",
       updatedAt: now,
     })
+    aiAdded += 1
   }
 
-  return [...merged.values()]
-    .sort((a, b) => TODO_STATUS_ORDER[a.status] - TODO_STATUS_ORDER[b.status] || b.updatedAt - a.updatedAt)
-    .slice(0, 40)
+  return pruneTodoList([...merged.values()])
 }

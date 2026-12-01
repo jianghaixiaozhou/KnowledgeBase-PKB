@@ -873,7 +873,11 @@ fn todo_status_order(status: &str) -> u8 {
 
 fn is_disallowed_sync_todo(item: &SyncTodoItem) -> bool {
     let title = item.title.trim();
-    if title.chars().count() < 2 {
+    let char_len = title.chars().count();
+    if char_len < 3 || (char_len > 64 && item.origin != "manual" && item.origin != "mobile-manual") {
+        return true;
+    }
+    if title.starts_with("暂无") || title.starts_with("可从「") {
         return true;
     }
     if item.origin == "review" {
@@ -1011,8 +1015,8 @@ pub fn merge_today_todos(
             .cmp(&todo_status_order(&b.status))
             .then_with(|| b.updated_at.cmp(&a.updated_at))
     });
-    if merged.len() > 60 {
-        merged.truncate(60);
+    if merged.len() > 24 {
+        merged.truncate(24);
     }
 
     let target = project_path.join(TODAY_TODOS_REL_PATH);

@@ -853,15 +853,15 @@ final class DigestFormatter {
         for (EventQueue.TodoItem task : todayTodos) {
             String title = escapeMarkdown(plain(task.title));
             if (title.isEmpty()) continue;
-            if (EventQueue.TodoItem.STATUS_DONE.equals(task.status)) {
+            if (EventQueue.TodoItem.isCompleted(task.status)) {
                 done.append("- 已完成：").append(title).append('\n');
-            } else if (EventQueue.TodoItem.STATUS_OPEN.equals(task.status)) {
+            } else if (EventQueue.TodoItem.isActive(task.status)) {
                 open.add(title);
             }
         }
         for (EventQueue.TodoItem task : tomorrowTodos) {
             String title = escapeMarkdown(plain(task.title));
-            if (EventQueue.TodoItem.STATUS_OPEN.equals(task.status) && !title.isEmpty()) {
+            if (EventQueue.TodoItem.isActive(task.status) && !title.isEmpty()) {
                 next.add(title);
             }
         }
@@ -913,8 +913,9 @@ final class DigestFormatter {
         sb.append("## 今日待办\n\n");
         if (hasDaily) {
             for (EventQueue.TodoItem t : dailyTodos) {
-                String mark = EventQueue.TodoItem.STATUS_DONE.equals(t.status) ? "x" : " ";
-                sb.append("- [").append(mark).append("] **")
+                String mark = EventQueue.TodoItem.markdownCheckboxMark(t.status);
+                String stTag = EventQueue.TodoItem.STATUS_NOT_STARTED.equals(t.status) ? "" : ("[" + EventQueue.TodoItem.statusLabel(t.status) + "] ");
+                sb.append("- [").append(mark).append("] ").append(stTag).append("**")
                         .append(escapeMarkdown(t.title)).append("**");
                 if (!t.note.isEmpty()) {
                     sb.append(" — ").append(escapeMarkdown(t.note));
@@ -1125,7 +1126,7 @@ final class DigestFormatter {
         int todoDone = 0;
         if (dailyTodos != null) {
             for (EventQueue.TodoItem t : dailyTodos) {
-                if (EventQueue.TodoItem.STATUS_DONE.equals(t.status)) todoDone++;
+                if (EventQueue.TodoItem.isCompleted(t.status)) todoDone++;
             }
         }
         if (photoCnt > 0) {

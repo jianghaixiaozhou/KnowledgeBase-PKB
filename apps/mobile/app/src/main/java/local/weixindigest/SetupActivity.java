@@ -155,6 +155,8 @@ public final class SetupActivity extends Activity {
     private TextView todoGenMetaText;
     private final Map<String, TextView> todoFilterBtns = new LinkedHashMap<String, TextView>();
     private String selectedTodoFilter = "daily";
+    private String selectedTodoStatusFilter = "all";
+    private LinearLayout todoStatusFilterBar;
     private TextView todoScopeHeaderText;
     private LinearLayout todoListContainer;
 
@@ -1790,8 +1792,21 @@ public final class SetupActivity extends Activity {
         });
         LinearLayout.LayoutParams atlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        atlp.setMargins(0, dp(8), 0, dp(8));
+        atlp.setMargins(0, dp(8), 0, dp(6));
         genCard.addView(addTodoBtn, atlp);
+
+        Button syncTodoBtn = UiStyle.createTonalButton(this, "与电脑端双向同步 7 状态待办");
+        syncTodoBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                runSyncTodosWithDesktop(false);
+            }
+        });
+        busyLockButtons.add(syncTodoBtn);
+        LinearLayout.LayoutParams stlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        stlp.setMargins(0, 0, 0, dp(8));
+        genCard.addView(syncTodoBtn, stlp);
 
         todoGenMetaText = UiStyle.createSubtleText(this, "");
         genCard.addView(todoGenMetaText);
@@ -1825,6 +1840,15 @@ public final class SetupActivity extends Activity {
         }
         styleSegmentButtons(todoFilterBtns, selectedTodoFilter);
         listCard.addView(segRow);
+
+        android.widget.HorizontalScrollView statusScroll = new android.widget.HorizontalScrollView(this);
+        statusScroll.setHorizontalScrollBarEnabled(false);
+        todoStatusFilterBar = new LinearLayout(this);
+        todoStatusFilterBar.setOrientation(LinearLayout.HORIZONTAL);
+        todoStatusFilterBar.setPadding(0, dp(8), 0, dp(2));
+        statusScroll.addView(todoStatusFilterBar);
+        listCard.addView(statusScroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         todoScopeHeaderText = UiStyle.createSubtleText(this, "");
         LinearLayout.LayoutParams shlp = new LinearLayout.LayoutParams(
@@ -5707,47 +5731,171 @@ public final class SetupActivity extends Activity {
         }
     }
 
+    private int todoStatusBgColor(String status) {
+        String n = EventQueue.TodoItem.normalizeStatus(status);
+        if (EventQueue.TodoItem.STATUS_IN_PROGRESS.equals(n)) return 0x1F3B4FE4;
+        if (EventQueue.TodoItem.STATUS_DELAYED.equals(n)) return 0x1FE11D48;
+        if (EventQueue.TodoItem.STATUS_INCOMPLETE.equals(n)) return 0x1FEA580C;
+        if (EventQueue.TodoItem.STATUS_PENDING_CONFIRM.equals(n)) return 0x1FD97706;
+        if (EventQueue.TodoItem.STATUS_COMPLETED.equals(n)) return UiStyle.OK_BG;
+        if (EventQueue.TodoItem.STATUS_CLOSED_UNNECESSARY.equals(n)) return UiStyle.BG_SUBTLE;
+        return 0x1A64748B;
+    }
+
+    private int todoStatusTextColor(String status) {
+        String n = EventQueue.TodoItem.normalizeStatus(status);
+        if (EventQueue.TodoItem.STATUS_IN_PROGRESS.equals(n)) return 0xFF3B4FE4;
+        if (EventQueue.TodoItem.STATUS_DELAYED.equals(n)) return 0xFFBE123C;
+        if (EventQueue.TodoItem.STATUS_INCOMPLETE.equals(n)) return 0xFFC2410C;
+        if (EventQueue.TodoItem.STATUS_PENDING_CONFIRM.equals(n)) return 0xFFB45309;
+        if (EventQueue.TodoItem.STATUS_COMPLETED.equals(n)) return UiStyle.OK_TEXT;
+        if (EventQueue.TodoItem.STATUS_CLOSED_UNNECESSARY.equals(n)) return UiStyle.TEXT_SECONDARY;
+        return 0xFF475569;
+    }
+
+    private void showTodoStatusPicker(final EventQueue.TodoItem item) {
+        final String[] statuses = EventQueue.TodoItem.ALL_STATUSES;
+        final String[] labels = new String[statuses.length];
+        int checked = 0;
+        for (int i = 0; i < statuses.length; i++) {
+            labels[i] = EventQueue.TodoItem.statusLabel(statuses[i]);
+            if (statuses[i].equals(item.status)) checked = i;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("切换待办状态")
+                .setSingleChoiceItems(labels, checked, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        String nextStatus = statuses[which];
+                        EventQueue.get(SetupActivity.this).setTodoStatus(item.id, nextStatus);
+                        dialog.dismiss();
+                        refreshStatus();
+                        refreshTodayDigestAsync("已更新为「" + labels[which] + "」并同步");
+                        runSyncTodosWithDesktop(true);
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void runSyncTodosWithDesktop(final boolean silent) {
+        if (!silent) {
+            setBusy(true, "正在与电脑端双向同步 7 状态待办...");
+        }
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final ArkMindSyncBridge.TodoSyncResult res =
+                        ArkMindSyncBridge.syncTodos(getApplicationContext());
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!silent) {
+                            setBusy(false, null);
+                            Toast.makeText(SetupActivity.this, res.message, Toast.LENGTH_LONG).show();
+                        }
+                        if (res.ok) {
+                            refreshStatus();
+                        }
+                    }
+                });
+            }
+        }).start();
+    }
+
     private void refreshTodoList() {
         AppConfig cfg = AppConfig.get(this);
         EventQueue queue = EventQueue.get(this);
         long now = System.currentTimeMillis();
         String today = SyncScheduler.todayDay(now);
         String weekKey = SyncScheduler.weekStartDay(today);
+        long cutoff30 = now - 30L * 24L * 3600L * 1000L;
 
-        int dAll = queue.countTodosForDay(today, null);
-        int dDone = queue.countTodosForDay(today, EventQueue.TodoItem.STATUS_DONE);
-        int wOpen = queue.openTodosForScopeAndTarget(EventQueue.TodoItem.SCOPE_WEEKLY, weekKey).size();
+        List<EventQueue.TodoItem> baseList;
+        if ("history".equals(selectedTodoFilter)) {
+            todoScopeHeaderText.setText("最近 30 天已完成或已结束（非必要）事项");
+            baseList = new ArrayList<EventQueue.TodoItem>();
+            baseList.addAll(queue.recentTodosByStatus(EventQueue.TodoItem.STATUS_COMPLETED, cutoff30));
+            baseList.addAll(queue.recentTodosByStatus(EventQueue.TodoItem.STATUS_CLOSED_UNNECESSARY, cutoff30));
+        } else if ("weekly".equals(selectedTodoFilter)) {
+            todoScopeHeaderText.setText("本周范围：" + SyncScheduler.weekRangeLabel(weekKey));
+            baseList = queue.todosForScopeAndTarget(EventQueue.TodoItem.SCOPE_WEEKLY, weekKey);
+        } else {
+            todoScopeHeaderText.setText("与电脑端共享的个人待办（" + DigestFormatter.dayWithWeekday(today) + " · 支持 7 种状态）");
+            baseList = queue.listAllTodosForSync(cutoff30);
+        }
+
+        // Count all 7 statuses on baseList
+        final Map<String, Integer> counts = new LinkedHashMap<String, Integer>();
+        for (String st : EventQueue.TodoItem.ALL_STATUSES) {
+            counts.put(st, 0);
+        }
+        int activeCount = 0;
+        int doneCount = 0;
+        for (EventQueue.TodoItem t : baseList) {
+            String n = EventQueue.TodoItem.normalizeStatus(t.status);
+            Integer c = counts.get(n);
+            counts.put(n, (c == null ? 0 : c) + 1);
+            if (EventQueue.TodoItem.isCompleted(n)) doneCount++;
+            else if (EventQueue.TodoItem.isActive(n)) activeCount++;
+        }
+
         String lastGen = cfg.getLastTodoGenSummary();
-        String meta = "今日待办：" + dDone + "/" + dAll + " 已完成 · 本周待办：" + wOpen + " 条进行中";
+        String meta = "待处理：" + activeCount + " 条 · 已完成：" + doneCount + " 条 · 共 " + baseList.size() + " 条";
         if (!lastGen.isEmpty()) {
             meta += "\n最近梳理：" + lastGen;
         }
         todoGenMetaText.setText(meta);
         updateTodoLookbackChips();
 
-        todoListContainer.removeAllViews();
-        final List<EventQueue.TodoItem> list;
-        if ("history".equals(selectedTodoFilter)) {
-            todoScopeHeaderText.setText("最近 30 天已完成或已删减的事项（不会重复生成为新待办）");
-            long cutoff = now - 30L * 24L * 3600L * 1000L;
-            list = new ArrayList<EventQueue.TodoItem>();
-            list.addAll(queue.recentTodosByStatus(EventQueue.TodoItem.STATUS_DONE, cutoff));
-            list.addAll(queue.recentTodosByStatus(EventQueue.TodoItem.STATUS_DISMISSED, cutoff));
-        } else if ("weekly".equals(selectedTodoFilter)) {
-            todoScopeHeaderText.setText("本周范围：" + SyncScheduler.weekRangeLabel(weekKey));
-            list = queue.todosForScopeAndTarget(EventQueue.TodoItem.SCOPE_WEEKLY, weekKey);
-        } else {
-            todoScopeHeaderText.setText("今日日期：" + DigestFormatter.dayWithWeekday(today) + "（自动写入今日日报）");
-            list = queue.todosForScopeAndTarget(EventQueue.TodoItem.SCOPE_DAILY, today);
+        // Render 7-state filter bar
+        if (todoStatusFilterBar != null) {
+            todoStatusFilterBar.removeAllViews();
+            String[] filterKeys = new String[1 + EventQueue.TodoItem.ALL_STATUSES.length];
+            filterKeys[0] = "all";
+            System.arraycopy(EventQueue.TodoItem.ALL_STATUSES, 0, filterKeys, 1, EventQueue.TodoItem.ALL_STATUSES.length);
+            for (final String key : filterKeys) {
+                boolean active = key.equals(selectedTodoStatusFilter);
+                int cnt = "all".equals(key) ? baseList.size() : (counts.get(key) == null ? 0 : counts.get(key));
+                String text = ("all".equals(key) ? "全部" : EventQueue.TodoItem.statusShortLabel(key)) + " (" + cnt + ")";
+                int bg = active
+                        ? ("all".equals(key) ? UiStyle.PRIMARY : todoStatusBgColor(key))
+                        : UiStyle.BG_SUBTLE;
+                int fg = active
+                        ? ("all".equals(key) ? 0xFFFFFFFF : todoStatusTextColor(key))
+                        : UiStyle.TEXT_SECONDARY;
+                TextView pill = UiStyle.createPillBadge(this, text, bg, fg);
+                pill.setPadding(dp(9), dp(5), dp(9), dp(5));
+                pill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+                pill.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        selectedTodoStatusFilter = key;
+                        refreshTodoList();
+                    }
+                });
+                LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                plp.setMargins(0, 0, dp(6), 0);
+                todoStatusFilterBar.addView(pill, plp);
+            }
         }
 
+        // Filter list by selected 7-state pill
+        final List<EventQueue.TodoItem> list = new ArrayList<EventQueue.TodoItem>();
+        for (EventQueue.TodoItem t : baseList) {
+            if ("all".equals(selectedTodoStatusFilter)
+                    || selectedTodoStatusFilter.equals(EventQueue.TodoItem.normalizeStatus(t.status))) {
+                list.add(t);
+            }
+        }
+
+        todoListContainer.removeAllViews();
         if (list.isEmpty()) {
-            String emptyTitle = "history".equals(selectedTodoFilter)
-                    ? "暂无已完成或已删减事项"
-                    : "暂无待办事项";
-            String emptyHint = "history".equals(selectedTodoFilter)
-                    ? "近 30 天内已完成或删减的待办会保留在这里，避免重复生成"
-                    : "点上方「根据日报生成」提炼待办，或手动新增一条";
+            String emptyTitle = baseList.isEmpty() ? "暂无待办事项" : "当前状态下暂无待办";
+            String emptyHint = baseList.isEmpty()
+                    ? "点击上方「与电脑端双向同步 7 状态待办」或手动新增一条"
+                    : "可切换上方状态标签查看其他状态的待办事项";
             todoListContainer.addView(UiStyle.createEmptyState(this, emptyTitle, emptyHint));
             return;
         }
@@ -5755,9 +5903,7 @@ public final class SetupActivity extends Activity {
         for (int i = 0; i < list.size(); i++) {
             if (i > 0) todoListContainer.addView(UiStyle.createHairline(this, 6, 6));
             final EventQueue.TodoItem item = list.get(i);
-            final boolean isHistory = "history".equals(selectedTodoFilter);
-            final boolean isDone = EventQueue.TodoItem.STATUS_DONE.equals(item.status);
-            final boolean isDismissed = EventQueue.TodoItem.STATUS_DISMISSED.equals(item.status);
+            final boolean isTerminal = EventQueue.TodoItem.isTerminal(item.status);
 
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.VERTICAL);
@@ -5766,33 +5912,23 @@ public final class SetupActivity extends Activity {
             top.setOrientation(LinearLayout.HORIZONTAL);
             top.setGravity(Gravity.TOP);
 
-            if (!isHistory) {
-                CheckBox cb = new CheckBox(this);
-                cb.setOnCheckedChangeListener(null);
-                cb.setChecked(isDone);
-                cb.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-                    @Override
-                    public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
-                        EventQueue.get(SetupActivity.this).setTodoStatus(
-                                item.id,
-                                isChecked ? EventQueue.TodoItem.STATUS_DONE : EventQueue.TodoItem.STATUS_OPEN);
-                        refreshStatus();
-                        refreshTodayDigestAsync(isChecked ? "已勾选完成并更新日报" : "已恢复待办并更新日报");
-                    }
-                });
-                top.addView(cb);
-            } else {
-                TextView statusTag = UiStyle.createPillBadge(
-                        this,
-                        isDone ? "已完成" : "已删减",
-                        isDone ? UiStyle.OK_BG : UiStyle.BG_SUBTLE,
-                        isDone ? UiStyle.OK_TEXT : UiStyle.TEXT_SECONDARY);
-                statusTag.setPadding(dp(7), dp(3), dp(7), dp(3));
-                LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                slp.setMargins(0, dp(2), dp(8), 0);
-                top.addView(statusTag, slp);
-            }
+            TextView statusPill = UiStyle.createPillBadge(
+                    this,
+                    EventQueue.TodoItem.statusShortLabel(item.status) + " ▾",
+                    todoStatusBgColor(item.status),
+                    todoStatusTextColor(item.status));
+            statusPill.setPadding(dp(8), dp(4), dp(8), dp(4));
+            statusPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            statusPill.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    showTodoStatusPicker(item);
+                }
+            });
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            slp.setMargins(0, dp(2), dp(8), 0);
+            top.addView(statusPill, slp);
 
             LinearLayout col = new LinearLayout(this);
             col.setOrientation(LinearLayout.VERTICAL);
@@ -5800,8 +5936,8 @@ public final class SetupActivity extends Activity {
             titleTv.setText(item.title);
             titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
             titleTv.setTypeface(Typeface.DEFAULT_BOLD);
-            titleTv.setTextColor((isDone || isDismissed) ? UiStyle.TEXT_MUTED : UiStyle.TEXT_PRIMARY);
-            if (isDone || isDismissed) {
+            titleTv.setTextColor(isTerminal ? UiStyle.TEXT_MUTED : UiStyle.TEXT_PRIMARY);
+            if (isTerminal) {
                 titleTv.setPaintFlags(titleTv.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
             }
             col.addView(titleTv);
@@ -5814,10 +5950,11 @@ public final class SetupActivity extends Activity {
                 col.addView(noteTv, nlp);
             }
 
-            String originText = EventQueue.TodoItem.ORIGIN_MANUAL.equals(item.origin) ? "手动" : "日报提炼";
-            String scopeText = EventQueue.TodoItem.SCOPE_WEEKLY.equals(item.scope) ? "当周" : "当日";
-            String srcMeta = originText + " · " + scopeText + " (" + item.targetKey + ")"
-                    + (item.sourceDays.isEmpty() ? "" : (" · 参考 " + item.sourceDays));
+            String originText = EventQueue.TodoItem.ORIGIN_MANUAL.equals(item.origin)
+                    ? "手动"
+                    : (EventQueue.TodoItem.ORIGIN_DESKTOP.equals(item.origin) ? "电脑同步" : "日报提炼");
+            String srcMeta = originText + " · " + item.targetKey
+                    + (item.sourceDays.isEmpty() ? "" : (" · " + item.sourceDays));
             TextView srcTv = UiStyle.createSubtleText(this, srcMeta);
             srcTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
             srcTv.setTextColor(UiStyle.TEXT_MUTED);
@@ -5836,59 +5973,38 @@ public final class SetupActivity extends Activity {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             arlp.setMargins(0, dp(4), 0, 0);
 
-            if (!isHistory) {
-                Button editBtn = UiStyle.createChipButton(this, "编辑");
-                editBtn.setOnClickListener(new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        showTodoEditDialog(item, item.scope);
-                    }
-                });
-                actRow.addView(editBtn);
+            Button editBtn = UiStyle.createChipButton(this, "编辑");
+            editBtn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    showTodoEditDialog(item, item.scope);
+                }
+            });
+            actRow.addView(editBtn);
 
-                Button delBtn = UiStyle.createChipButton(this, "删除");
-                delBtn.setTextColor(UiStyle.ERR_TEXT);
-                delBtn.setOnClickListener(new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        EventQueue.get(SetupActivity.this).setTodoStatus(
-                                item.id, EventQueue.TodoItem.STATUS_DISMISSED);
-                        refreshStatus();
-                        refreshTodayDigestAsync("已删减待办并同步今日日报");
-                    }
-                });
-                LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                dlp.setMargins(dp(6), 0, 0, 0);
-                actRow.addView(delBtn, dlp);
-            } else {
-                Button restoreBtn = UiStyle.createChipButton(this, "恢复待办");
-                restoreBtn.setOnClickListener(new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        EventQueue.get(SetupActivity.this).setTodoStatus(
-                                item.id, EventQueue.TodoItem.STATUS_OPEN);
-                        refreshStatus();
-                        refreshTodayDigestAsync("已恢复待办并同步今日日报");
-                    }
-                });
-                actRow.addView(restoreBtn);
-
-                Button purgeBtn = UiStyle.createChipButton(this, "彻底清除");
-                purgeBtn.setTextColor(UiStyle.ERR_TEXT);
-                purgeBtn.setOnClickListener(new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
+            Button delBtn = UiStyle.createChipButton(this, isTerminal ? "彻底清除" : "非必要结束");
+            delBtn.setTextColor(UiStyle.ERR_TEXT);
+            delBtn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    if (isTerminal) {
                         EventQueue.get(SetupActivity.this).deleteTodoPermanent(item.id);
                         refreshStatus();
-                        refreshTodayDigestAsync("已彻底清除历史待办");
+                        refreshTodayDigestAsync("已彻底清除待办");
+                    } else {
+                        EventQueue.get(SetupActivity.this).setTodoStatus(
+                                item.id, EventQueue.TodoItem.STATUS_CLOSED_UNNECESSARY);
+                        refreshStatus();
+                        refreshTodayDigestAsync("已标记为已结束（非必要）");
+                        runSyncTodosWithDesktop(true);
                     }
-                });
-                LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                dlp.setMargins(dp(6), 0, 0, 0);
-                actRow.addView(purgeBtn, dlp);
-            }
+                }
+            });
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            dlp.setMargins(dp(6), 0, 0, 0);
+            actRow.addView(delBtn, dlp);
+
             row.addView(actRow, arlp);
             todoListContainer.addView(row);
         }

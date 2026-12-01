@@ -428,6 +428,10 @@ public final class UploadJob extends JobService {
                 }
                 if (lanPath != null || webdavPath != null) {
                     queue.saveExport(today, fingerprint, modeUsed, markdown);
+                    try {
+                        ArkMindSyncBridge.syncTodos(appCtx);
+                    } catch (Exception ignored) {
+                    }
                     String target = (lanPath != null && webdavPath != null)
                             ? ("局域网直连 + 云盘 " + webdavPath)
                             : (lanPath != null ? ("局域网直连 " + lanPath) : webdavPath);

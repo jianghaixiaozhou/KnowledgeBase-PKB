@@ -1,5 +1,5 @@
 use chrono::Utc;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -603,6 +603,48 @@ async fn run_sync_inner(project_path: &Path) -> Result<CloudSyncRunReport, Strin
         }
     }
 
+    // Bidirectional 7-status personal todos sync via {remote_feed_dir}/todos.json
+    if webdav::ensure_dir_recursive(
+        &client,
+        &cfg.webdav_url,
+        &cfg.remote_feed_dir,
+        &cfg.username,
+        &cfg.password,
+    )
+    .await
+    .is_ok()
+    {
+        let remote_todos_url = webdav::join_webdav_url(
+            &cfg.webdav_url,
+            &format!("{}/todos.json", cfg.remote_feed_dir),
+            false,
+        );
+        let remote_items: Vec<SyncTodoItem> = match webdav::get_text(
+            &client,
+            &remote_todos_url,
+            &cfg.username,
+            &cfg.password,
+        )
+        .await
+        {
+            Ok((raw_json, _)) => serde_json::from_str::<Vec<SyncTodoItem>>(&raw_json).unwrap_or_default(),
+            Err(_) => Vec::new(),
+        };
+        if let Ok(merged_todos) = merge_today_todos(project_path, remote_items) {
+            if let Ok(serialized) = serde_json::to_string_pretty(&merged_todos) {
+                let _ = webdav::put_text(
+                    &client,
+                    &remote_todos_url,
+                    &cfg.username,
+                    &cfg.password,
+                    &serialized,
+                    "application/json; charset=utf-8",
+                )
+                .await;
+            }
+        }
+    }
+
     state.last_sync_at = Some(now.clone());
     state.last_error = None;
     save_state(project_path, &state)?;
@@ -738,15 +780,267 @@ pub fn receive_lan_daily_markdown(
 
 /// Build the desktop knowledge feed payload (governance digest + wiki-feed snapshot)
 /// for direct LAN pull by ArkMind Mobile.
+const TODAY_TODOS_REL_PATH: &str = ".llm-wiki/today-todos.json";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncTodoItem {
+    #[serde(default)]
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record_date: Option<String>,
+    #[serde(default)]
+    pub origin: String,
+    #[serde(default)]
+    pub updated_at: i64,
+}
+
+fn normalize_todo_key(title: &str) -> String {
+    title
+        .to_lowercase()
+        .chars()
+        .filter(|c| {
+            !c.is_whitespace()
+                && !matches!(
+                    c,
+                    '-' | '_'
+                        | '.'
+                        | ','
+                        | '，'
+                        | '。'
+                        | '！'
+                        | '？'
+                        | '!'
+                        | '?'
+                        | ':'
+                        | '：'
+                        | ';'
+                        | '；'
+                        | '('
+                        | ')'
+                        | '（'
+                        | '）'
+                        | '['
+                        | ']'
+                        | '【'
+                        | '】'
+                        | '"'
+                        | '''
+                        | '`'
+                )
+        })
+        .take(48)
+        .collect()
+}
+
+fn normalize_todo_status(raw: &str) -> &'static str {
+    let s = raw.trim().to_lowercase();
+    match s.as_str() {
+        "in_progress" | "进行中" => "in_progress",
+        "delayed" | "已延迟" | "overdue" => "delayed",
+        "incomplete" | "未完成" | "unfinished" => "incomplete",
+        "not_started" | "未开始" | "open" => "not_started",
+        "pending_confirm" | "待确定" | "待确认" => "pending_confirm",
+        "completed" | "done" | "已完成" => "completed",
+        "closed_unnecessary" | "dismissed" | "已结束（非必要）" | "已结束(非必要)" => {
+            "closed_unnecessary"
+        }
+        _ => "not_started",
+    }
+}
+
+fn todo_status_order(status: &str) -> u8 {
+    match status {
+        "in_progress" => 0,
+        "delayed" => 1,
+        "incomplete" => 2,
+        "not_started" => 3,
+        "pending_confirm" => 4,
+        "completed" => 5,
+        "closed_unnecessary" => 6,
+        _ => 3,
+    }
+}
+
+fn is_disallowed_sync_todo(item: &SyncTodoItem) -> bool {
+    let title = item.title.trim();
+    if title.chars().count() < 2 {
+        return true;
+    }
+    if item.origin == "review" {
+        return true;
+    }
+    let label = item
+        .source_label
+        .as_deref()
+        .unwrap_or("")
+        .trim()
+        .to_lowercase();
+    if matches!(
+        label.as_str(),
+        "log" | "log.md" | "index" | "index.md" | "attention-digest" | "attention-digest.md"
+    ) {
+        return true;
+    }
+    if let Some(sp) = item.source_path.as_deref() {
+        let norm = sp.replace('\', "/").to_lowercase();
+        if norm.contains("/wiki/")
+            || norm.starts_with("wiki/")
+            || norm.ends_with("/log.md")
+            || norm.ends_with("/index.md")
+            || norm.contains("attention-digest")
+        {
+            return true;
+        }
+    }
+    let combined = format!(
+        "{} {}",
+        title.to_lowercase(),
+        item.evidence.as_deref().unwrap_or("").to_lowercase()
+    );
+    const BLOCKED: &[&str] = &[
+        "知识库维护",
+        "知识库整理",
+        "回链",
+        "立实体页",
+        "实体页",
+        "二次摄入",
+        "摄入日志",
+        "抓取滞后",
+        "快照校验",
+        "审阅队列",
+        "attention-digest",
+        "log.md",
+        "index.md",
+    ];
+    item.origin != "manual"
+        && item.origin != "mobile-manual"
+        && BLOCKED.iter().any(|k| combined.contains(k))
+}
+
+pub fn load_today_todos(project_path: &Path) -> Vec<SyncTodoItem> {
+    let path = project_path.join(TODAY_TODOS_REL_PATH);
+    let Ok(raw) = fs::read_to_string(&path) else {
+        return Vec::new();
+    };
+    let parsed: Vec<SyncTodoItem> = serde_json::from_str(&raw).unwrap_or_default();
+    parsed
+        .into_iter()
+        .filter(|it| !is_disallowed_sync_todo(it))
+        .map(|mut it| {
+            it.status = normalize_todo_status(&it.status).to_string();
+            if it.id.trim().is_empty() {
+                it.id = format!("todo-{}", normalize_todo_key(&it.title));
+            }
+            if it.origin.trim().is_empty() {
+                it.origin = "kb-rule".to_string();
+            }
+            it
+        })
+        .collect()
+}
+
+/// Merge incoming todos (from mobile LAN sync or WebDAV todos.json) with desktop's
+/// `.llm-wiki/today-todos.json` using Last-Write-Wins on `updatedAt`, persisting the result.
+pub fn merge_today_todos(
+    project_path: &Path,
+    incoming: Vec<SyncTodoItem>,
+) -> Result<Vec<SyncTodoItem>, String> {
+    let local = load_today_todos(project_path);
+    let mut by_key: HashMap<String, SyncTodoItem> = HashMap::new();
+
+    for item in local {
+        let key = normalize_todo_key(&item.title);
+        if key.is_empty() {
+            continue;
+        }
+        by_key.insert(key, item);
+    }
+
+    for mut item in incoming {
+        if is_disallowed_sync_todo(&item) {
+            continue;
+        }
+        item.title = item.title.trim().to_string();
+        item.status = normalize_todo_status(&item.status).to_string();
+        let key = normalize_todo_key(&item.title);
+        if key.is_empty() {
+            continue;
+        }
+        if item.id.trim().is_empty() {
+            item.id = format!("sync-{key}");
+        }
+        if item.origin.trim().is_empty() {
+            item.origin = "mobile-manual".to_string();
+        }
+        match by_key.get(&key) {
+            Some(existing) if existing.updated_at >= item.updated_at => {
+                // Local desktop record is newer or equal; keep it
+            }
+            Some(existing) => {
+                // Incoming record is newer; preserve local source metadata if incoming omitted it
+                if item.source_path.is_none() {
+                    item.source_path = existing.source_path.clone();
+                }
+                if item.source_label.is_none() {
+                    item.source_label = existing.source_label.clone();
+                }
+                if item.record_date.is_none() {
+                    item.record_date = existing.record_date.clone();
+                }
+                by_key.insert(key, item);
+            }
+            None => {
+                by_key.insert(key, item);
+            }
+        }
+    }
+
+    let mut merged: Vec<SyncTodoItem> = by_key.into_values().collect();
+    merged.sort_by(|a, b| {
+        todo_status_order(&a.status)
+            .cmp(&todo_status_order(&b.status))
+            .then_with(|| b.updated_at.cmp(&a.updated_at))
+    });
+    if merged.len() > 60 {
+        merged.truncate(60);
+    }
+
+    let target = project_path.join(TODAY_TODOS_REL_PATH);
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create .llm-wiki dir: {e}"))?;
+    }
+    let json = serde_json::to_string_pretty(&merged)
+        .map_err(|e| format!("Failed to serialize merged todos: {e}"))?;
+    fs::write(&target, json.as_bytes())
+        .map_err(|e| format!("Failed to write today-todos.json: {e}"))?;
+
+    Ok(merged)
+}
+
+/// Build the desktop knowledge feed payload (governance digest + wiki-feed snapshot + todos)
+/// for direct LAN pull by ArkMind Mobile.
 pub fn build_lan_feed_payload(project_path: &Path) -> serde_json::Value {
     let digest = fs::read_to_string(project_path.join("wiki").join("attention-digest.md"))
         .ok()
         .filter(|s| !s.trim().is_empty());
     let wiki_feed = build_wiki_feed_json(project_path)
         .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());
+    let todos = load_today_todos(project_path);
     serde_json::json!({
         "ok": true,
         "digest": digest,
         "wikiFeed": wiki_feed,
+        "todos": todos,
     })
 }

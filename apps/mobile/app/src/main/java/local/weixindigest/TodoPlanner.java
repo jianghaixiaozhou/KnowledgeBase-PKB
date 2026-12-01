@@ -617,7 +617,7 @@ final class TodoPlanner {
             if (blockedDisplaySeen.add(disItem.title)) blockedDisplay.add(disItem.title);
         }
         for (EventQueue.TodoItem todayDone : queue.todosForScopeAndTarget(EventQueue.TodoItem.SCOPE_DAILY, today)) {
-            if (EventQueue.TodoItem.STATUS_DONE.equals(todayDone.status)) {
+            if (EventQueue.TodoItem.isCompleted(todayDone.status)) {
                 String n = todayDone.normTitle.isEmpty() ? normalizeTitle(todayDone.title) : todayDone.normTitle;
                 if (!n.isEmpty()) blockedNorms.add(n);
                 if (blockedDisplaySeen.add(todayDone.title)) blockedDisplay.add(todayDone.title);
@@ -675,8 +675,8 @@ final class TodoPlanner {
         int autoDone = 0;
         for (String id : plan.autoCompletedIds) {
             EventQueue.TodoItem target = openById.get(id);
-            if (target != null && EventQueue.TodoItem.STATUS_OPEN.equals(target.status)) {
-                queue.setTodoStatus(id, EventQueue.TodoItem.STATUS_DONE);
+            if (target != null && EventQueue.TodoItem.isActive(target.status)) {
+                queue.setTodoStatus(id, EventQueue.TodoItem.STATUS_COMPLETED);
                 autoDone++;
             }
         }
@@ -694,7 +694,7 @@ final class TodoPlanner {
         int autoUpdated = 0;
         for (UpdatedTodo upd : plan.updatedTodos) {
             EventQueue.TodoItem target = openById.get(upd.id);
-            if (target == null || !EventQueue.TodoItem.STATUS_OPEN.equals(target.status)) continue;
+            if (target == null || !EventQueue.TodoItem.isActive(target.status)) continue;
             if (plan.autoCompletedIds.contains(upd.id) || plan.deletedIds.contains(upd.id)) continue;
             String nextTitle = upd.title.isEmpty() ? target.title : upd.title;
             String nextNote = upd.note.isEmpty() ? target.note : upd.note;

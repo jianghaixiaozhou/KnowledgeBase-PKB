@@ -21,7 +21,7 @@ export interface SmartTodoItem {
   sourcePath?: string
   sourceLabel?: string
   recordDate?: string
-  origin: "kb-rule" | "kb-ai" | "review" | "manual"
+  origin: "kb-rule" | "kb-ai" | "review" | "manual" | "mobile-ai" | "mobile-manual"
   updatedAt: number
 }
 
@@ -273,7 +273,7 @@ function isDisallowedStoredSource(
 export function isValidPersonalTodo(item: SmartTodoItem, projectPath: string): boolean {
   if (!item || typeof item.title !== "string" || item.title.trim().length < 2) return false
   if (item.origin === "review") return false
-  if (item.origin === "manual") {
+  if (item.origin === "manual" || item.origin === "mobile-manual") {
     if (item.sourcePath && isDisallowedStoredSource(item, projectPath)) {
       return false
     }
@@ -543,6 +543,8 @@ function sanitizePersistedItem(raw: unknown, projectPath: string): SmartTodoItem
     recordDate: typeof candidate.recordDate === "string" ? candidate.recordDate : undefined,
     origin:
       candidate.origin === "manual" ||
+      candidate.origin === "mobile-manual" ||
+      candidate.origin === "mobile-ai" ||
       candidate.origin === "kb-ai" ||
       candidate.origin === "kb-rule" ||
       candidate.origin === "review"
@@ -604,7 +606,7 @@ export async function refreshTodosFromKnowledgeBase(params: {
     const key = normalizeTaskKey(item.title)
     if (!key) continue
 
-    if (item.origin === "manual" || item.origin === "kb-ai") {
+    if (item.origin === "manual" || item.origin === "kb-ai" || item.origin === "mobile-manual" || item.origin === "mobile-ai") {
       const refreshed = inferCrossDocStatus(item.title, item.status, docs, todayStr)
       const aged = applyDateAgingToStatus(
         refreshed.status,
@@ -678,7 +680,7 @@ export async function refreshTodosFromKnowledgeBase(params: {
           origin: "kb-rule",
           updatedAt: now,
         })
-      } else if (prev.origin !== "manual" && prev.status !== detected.status) {
+      } else if (prev.origin !== "manual" && prev.origin !== "mobile-manual" && prev.status !== detected.status) {
         byKey.set(key, {
           ...prev,
           status: detected.status,

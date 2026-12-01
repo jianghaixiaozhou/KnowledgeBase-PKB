@@ -400,6 +400,12 @@ fn handle_request(
         (&Method::Get, ["projects", project_id, "lan-sync", "feed"]) => {
             handle_lan_sync_feed(app, project_id)
         }
+        (&Method::Post, ["projects", project_id, "lan-sync", "todos"]) => {
+            handle_lan_sync_todos(app, project_id, body)
+        }
+        (&Method::Get, ["projects", project_id, "lan-sync", "todos"]) => {
+            handle_lan_sync_todos(app, project_id, "{}")
+        }
         (&Method::Get, ["projects", project_id, "graph"]) => handle_graph(app, project_id, query),
         (&Method::Post, ["projects", project_id, "sources", "rescan"]) => {
             handle_rescan(app, project_id)
@@ -2086,6 +2092,34 @@ fn handle_lan_sync_feed(app: &AppHandle, project_id: &str) -> ApiResponse {
     };
     let payload = crate::cloud_sync::engine::build_lan_feed_payload(Path::new(&project.path));
     ok(payload)
+}
+
+fn handle_lan_sync_todos(app: &AppHandle, project_id: &str, body: &str) -> ApiResponse {
+    let project = match resolve_project(app, project_id) {
+        Ok(project) => project,
+        Err(e) => return err(404, e),
+    };
+    let incoming: Vec<crate::cloud_sync::engine::SyncTodoItem> = if body.trim().is_empty() {
+        Vec::new()
+    } else {
+        match serde_json::from_str::<Value>(body) {
+            Ok(Value::Array(arr)) => serde_json::from_value(Value::Array(arr)).unwrap_or_default(),
+            Ok(Value::Object(map)) => map
+                .get("items")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        }
+    };
+    match crate::cloud_sync::engine::merge_today_todos(Path::new(&project.path), incoming) {
+        Ok(merged) => ok(json!({
+            "ok": true,
+            "projectId": project.id,
+            "items": merged,
+        })),
+        Err(e) => err(500, e),
+    }
 }
 
 fn handle_search(app: &AppHandle, project_id: &str, body: &str) -> ApiResponse {

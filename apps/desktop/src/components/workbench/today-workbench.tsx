@@ -616,6 +616,11 @@ export function TodayWorkbench() {
                                 AI 推测
                               </span>
                             )}
+                            {(item.origin === "mobile-ai" || item.origin === "mobile-manual") && (
+                              <span className="rounded bg-emerald-500/12 px-1.5 py-0.2 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
+                                手机同步
+                              </span>
+                            )}
                           </div>
                           <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
                             {item.recordDate && (

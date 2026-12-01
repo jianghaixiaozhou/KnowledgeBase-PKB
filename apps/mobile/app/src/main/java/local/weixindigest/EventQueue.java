@@ -186,12 +186,33 @@ final class EventQueue extends SQLiteOpenHelper {
         static final String SCOPE_DAILY = "daily";
         static final String SCOPE_WEEKLY = "weekly";
 
-        static final String STATUS_OPEN = "open";
-        static final String STATUS_DONE = "done";
-        static final String STATUS_DISMISSED = "dismissed";
+        // 7 canonical statuses shared with ArkMind Desktop
+        static final String STATUS_IN_PROGRESS = "in_progress";
+        static final String STATUS_DELAYED = "delayed";
+        static final String STATUS_INCOMPLETE = "incomplete";
+        static final String STATUS_NOT_STARTED = "not_started";
+        static final String STATUS_PENDING_CONFIRM = "pending_confirm";
+        static final String STATUS_COMPLETED = "completed";
+        static final String STATUS_CLOSED_UNNECESSARY = "closed_unnecessary";
+
+        // Legacy aliases kept for backward compatibility
+        static final String STATUS_OPEN = STATUS_NOT_STARTED;
+        static final String STATUS_DONE = STATUS_COMPLETED;
+        static final String STATUS_DISMISSED = STATUS_CLOSED_UNNECESSARY;
+
+        static final String[] ALL_STATUSES = new String[]{
+                STATUS_IN_PROGRESS,
+                STATUS_DELAYED,
+                STATUS_INCOMPLETE,
+                STATUS_NOT_STARTED,
+                STATUS_PENDING_CONFIRM,
+                STATUS_COMPLETED,
+                STATUS_CLOSED_UNNECESSARY
+        };
 
         static final String ORIGIN_AI = "ai";
         static final String ORIGIN_MANUAL = "manual";
+        static final String ORIGIN_DESKTOP = "desktop";
 
         final String id;
         final String scope;
@@ -226,7 +247,11 @@ final class EventQueue extends SQLiteOpenHelper {
             this.normTitle = normTitle == null ? "" : normTitle;
             this.note = note == null ? "" : note;
             this.status = normalizeStatus(status);
-            this.origin = ORIGIN_MANUAL.equals(origin) ? ORIGIN_MANUAL : ORIGIN_AI;
+            if (ORIGIN_MANUAL.equals(origin) || ORIGIN_DESKTOP.equals(origin)) {
+                this.origin = origin;
+            } else {
+                this.origin = ORIGIN_AI;
+            }
             this.sourceDays = sourceDays == null ? "" : sourceDays;
             this.createdAtMs = createdAtMs;
             this.updatedAtMs = updatedAtMs;
@@ -234,9 +259,83 @@ final class EventQueue extends SQLiteOpenHelper {
         }
 
         static String normalizeStatus(String raw) {
-            if (STATUS_DONE.equals(raw)) return STATUS_DONE;
-            if (STATUS_DISMISSED.equals(raw)) return STATUS_DISMISSED;
-            return STATUS_OPEN;
+            if (raw == null) return STATUS_NOT_STARTED;
+            String s = raw.trim().toLowerCase(Locale.ROOT);
+            if (STATUS_COMPLETED.equals(s) || "done".equals(s) || "已完成".equals(s)) {
+                return STATUS_COMPLETED;
+            }
+            if (STATUS_CLOSED_UNNECESSARY.equals(s) || "dismissed".equals(s)
+                    || "已结束（非必要）".equals(s) || "已结束(非必要)".equals(s)) {
+                return STATUS_CLOSED_UNNECESSARY;
+            }
+            if (STATUS_IN_PROGRESS.equals(s) || "进行中".equals(s)) {
+                return STATUS_IN_PROGRESS;
+            }
+            if (STATUS_DELAYED.equals(s) || "已延迟".equals(s) || "overdue".equals(s)) {
+                return STATUS_DELAYED;
+            }
+            if (STATUS_INCOMPLETE.equals(s) || "未完成".equals(s) || "unfinished".equals(s)) {
+                return STATUS_INCOMPLETE;
+            }
+            if (STATUS_PENDING_CONFIRM.equals(s) || "待确定".equals(s) || "待确认".equals(s)) {
+                return STATUS_PENDING_CONFIRM;
+            }
+            return STATUS_NOT_STARTED;
+        }
+
+        static boolean isCompleted(String status) {
+            return STATUS_COMPLETED.equals(normalizeStatus(status));
+        }
+
+        static boolean isClosed(String status) {
+            return STATUS_CLOSED_UNNECESSARY.equals(normalizeStatus(status));
+        }
+
+        static boolean isTerminal(String status) {
+            String n = normalizeStatus(status);
+            return STATUS_COMPLETED.equals(n) || STATUS_CLOSED_UNNECESSARY.equals(n);
+        }
+
+        static boolean isActive(String status) {
+            return !isTerminal(status);
+        }
+
+        static int statusOrder(String status) {
+            String n = normalizeStatus(status);
+            if (STATUS_IN_PROGRESS.equals(n)) return 0;
+            if (STATUS_DELAYED.equals(n)) return 1;
+            if (STATUS_INCOMPLETE.equals(n)) return 2;
+            if (STATUS_NOT_STARTED.equals(n)) return 3;
+            if (STATUS_PENDING_CONFIRM.equals(n)) return 4;
+            if (STATUS_COMPLETED.equals(n)) return 5;
+            return 6;
+        }
+
+        static String statusLabel(String status) {
+            String n = normalizeStatus(status);
+            if (STATUS_IN_PROGRESS.equals(n)) return "进行中";
+            if (STATUS_DELAYED.equals(n)) return "已延迟";
+            if (STATUS_INCOMPLETE.equals(n)) return "未完成";
+            if (STATUS_PENDING_CONFIRM.equals(n)) return "待确定";
+            if (STATUS_COMPLETED.equals(n)) return "已完成";
+            if (STATUS_CLOSED_UNNECESSARY.equals(n)) return "已结束（非必要）";
+            return "未开始";
+        }
+
+        static String statusShortLabel(String status) {
+            String n = normalizeStatus(status);
+            if (STATUS_CLOSED_UNNECESSARY.equals(n)) return "已结束(非必要)";
+            return statusLabel(n);
+        }
+
+        static String markdownCheckboxMark(String status) {
+            String n = normalizeStatus(status);
+            if (STATUS_COMPLETED.equals(n)) return "x";
+            if (STATUS_CLOSED_UNNECESSARY.equals(n)) return "-";
+            if (STATUS_IN_PROGRESS.equals(n)) return "/";
+            if (STATUS_DELAYED.equals(n)) return "!";
+            if (STATUS_PENDING_CONFIRM.equals(n)) return "?";
+            return " ";
         }
     }
 
@@ -1232,61 +1331,171 @@ final class EventQueue extends SQLiteOpenHelper {
         try (Cursor c = getReadableDatabase().rawQuery(
                 "SELECT id, scope, target_key, title, norm_title, note, status, origin, source_days, "
                         + "created_at_ms, updated_at_ms, completed_at_ms "
-                        + "FROM todo_items WHERE scope=? AND target_key=? AND status != ? "
-                        + "ORDER BY CASE WHEN status='open' THEN 0 ELSE 1 END ASC, created_at_ms ASC",
-                new String[]{scope, targetKey, TodoItem.STATUS_DISMISSED})) {
+                        + "FROM todo_items WHERE scope=? AND target_key=? "
+                        + "ORDER BY updated_at_ms DESC",
+                new String[]{scope, targetKey})) {
             while (c.moveToNext()) {
                 result.add(readTodoRow(c));
             }
         }
+        java.util.Collections.sort(result, new java.util.Comparator<TodoItem>() {
+            @Override
+            public int compare(TodoItem a, TodoItem b) {
+                int oa = TodoItem.statusOrder(a.status);
+                int ob = TodoItem.statusOrder(b.status);
+                if (oa != ob) return oa - ob;
+                return Long.compare(b.updatedAtMs, a.updatedAtMs);
+            }
+        });
         return result;
     }
 
     List<TodoItem> openTodosForScopeAndTarget(String scope, String targetKey) {
         List<TodoItem> result = new ArrayList<TodoItem>();
-        try (Cursor c = getReadableDatabase().rawQuery(
-                "SELECT id, scope, target_key, title, norm_title, note, status, origin, source_days, "
-                        + "created_at_ms, updated_at_ms, completed_at_ms "
-                        + "FROM todo_items WHERE scope=? AND target_key=? AND status=? "
-                        + "ORDER BY created_at_ms ASC",
-                new String[]{scope, targetKey, TodoItem.STATUS_OPEN})) {
-            while (c.moveToNext()) {
-                result.add(readTodoRow(c));
+        for (TodoItem item : todosForScopeAndTarget(scope, targetKey)) {
+            if (TodoItem.isActive(item.status)) {
+                result.add(item);
             }
         }
         return result;
     }
 
     List<TodoItem> recentTodosByStatus(String status, long minUpdatedMs) {
+        String canonical = TodoItem.normalizeStatus(status);
         List<TodoItem> result = new ArrayList<TodoItem>();
         try (Cursor c = getReadableDatabase().rawQuery(
                 "SELECT id, scope, target_key, title, norm_title, note, status, origin, source_days, "
                         + "created_at_ms, updated_at_ms, completed_at_ms "
-                        + "FROM todo_items WHERE status=? AND updated_at_ms >= ? "
+                        + "FROM todo_items WHERE updated_at_ms >= ? "
                         + "ORDER BY updated_at_ms DESC",
-                new String[]{status, String.valueOf(minUpdatedMs)})) {
+                new String[]{String.valueOf(minUpdatedMs)})) {
             while (c.moveToNext()) {
-                result.add(readTodoRow(c));
+                TodoItem it = readTodoRow(c);
+                if (canonical.equals(it.status)) {
+                    result.add(it);
+                }
             }
         }
         return result;
     }
 
-    int countTodosForDay(String day, String statusFilterOrNull) {
-        if (statusFilterOrNull == null) {
-            try (Cursor c = getReadableDatabase().rawQuery(
-                    "SELECT count(*) FROM todo_items WHERE scope=? AND target_key=? AND status != ?",
-                    new String[]{TodoItem.SCOPE_DAILY, day, TodoItem.STATUS_DISMISSED})) {
-                c.moveToFirst();
-                return c.getInt(0);
+    List<TodoItem> listAllTodosForSync(long minUpdatedMs) {
+        List<TodoItem> result = new ArrayList<TodoItem>();
+        try (Cursor c = getReadableDatabase().rawQuery(
+                "SELECT id, scope, target_key, title, norm_title, note, status, origin, source_days, "
+                        + "created_at_ms, updated_at_ms, completed_at_ms "
+                        + "FROM todo_items WHERE updated_at_ms >= ? "
+                        + "ORDER BY updated_at_ms DESC LIMIT 80",
+                new String[]{String.valueOf(minUpdatedMs)})) {
+            while (c.moveToNext()) {
+                result.add(readTodoRow(c));
             }
         }
-        try (Cursor c = getReadableDatabase().rawQuery(
-                "SELECT count(*) FROM todo_items WHERE scope=? AND target_key=? AND status=?",
-                new String[]{TodoItem.SCOPE_DAILY, day, statusFilterOrNull})) {
-            c.moveToFirst();
-            return c.getInt(0);
+        java.util.Collections.sort(result, new java.util.Comparator<TodoItem>() {
+            @Override
+            public int compare(TodoItem a, TodoItem b) {
+                int oa = TodoItem.statusOrder(a.status);
+                int ob = TodoItem.statusOrder(b.status);
+                if (oa != ob) return oa - ob;
+                return Long.compare(b.updatedAtMs, a.updatedAtMs);
+            }
+        });
+        return result;
+    }
+
+    void upsertSyncedTodo(
+            String id,
+            String targetDay,
+            String title,
+            String normTitle,
+            String note,
+            String status,
+            String origin,
+            String sourceDays,
+            long updatedAtMs) {
+        String safeTitle = title == null ? "" : title.trim();
+        if (safeTitle.length() < 2) return;
+        String safeNorm = (normTitle == null || normTitle.isEmpty())
+                ? TodoPlanner.normalizeTitle(safeTitle) : normTitle;
+        String safeStatus = TodoItem.normalizeStatus(status);
+        String safeDay = (targetDay == null || targetDay.trim().isEmpty())
+                ? SyncScheduler.todayDay(System.currentTimeMillis()) : targetDay.trim();
+        String safeNote = note == null ? "" : note.trim();
+        String safeOrigin = TodoItem.ORIGIN_MANUAL.equals(origin)
+                ? TodoItem.ORIGIN_MANUAL
+                : (TodoItem.ORIGIN_DESKTOP.equals(origin) ? TodoItem.ORIGIN_DESKTOP : TodoItem.ORIGIN_AI);
+        String safeSrcDays = sourceDays == null ? "" : sourceDays.trim();
+        long ts = updatedAtMs > 0L ? updatedAtMs : System.currentTimeMillis();
+
+        TodoItem existing = null;
+        if (id != null && !id.trim().isEmpty()) {
+            try (Cursor c = getReadableDatabase().rawQuery(
+                    "SELECT id, scope, target_key, title, norm_title, note, status, origin, source_days, "
+                            + "created_at_ms, updated_at_ms, completed_at_ms "
+                            + "FROM todo_items WHERE id=? LIMIT 1",
+                    new String[]{id.trim()})) {
+                if (c.moveToFirst()) existing = readTodoRow(c);
+            }
         }
+        if (existing == null && !safeNorm.isEmpty()) {
+            try (Cursor c = getReadableDatabase().rawQuery(
+                    "SELECT id, scope, target_key, title, norm_title, note, status, origin, source_days, "
+                            + "created_at_ms, updated_at_ms, completed_at_ms "
+                            + "FROM todo_items WHERE norm_title=? ORDER BY updated_at_ms DESC LIMIT 1",
+                    new String[]{safeNorm})) {
+                if (c.moveToFirst()) existing = readTodoRow(c);
+            }
+        }
+
+        if (existing != null) {
+            if (ts <= existing.updatedAtMs && safeStatus.equals(existing.status)) {
+                return;
+            }
+            if (ts < existing.updatedAtMs) {
+                return;
+            }
+            ContentValues cv = new ContentValues();
+            cv.put("title", safeTitle);
+            cv.put("norm_title", safeNorm);
+            if (!safeNote.isEmpty()) cv.put("note", safeNote);
+            cv.put("status", safeStatus);
+            cv.put("updated_at_ms", ts);
+            cv.put("completed_at_ms", TodoItem.isCompleted(safeStatus) ? ts : 0L);
+            getWritableDatabase().update("todo_items", cv, "id=?", new String[]{existing.id});
+            return;
+        }
+
+        String newId = (id != null && !id.trim().isEmpty()) ? id.trim() : UUID.randomUUID().toString();
+        ContentValues row = new ContentValues();
+        row.put("id", newId);
+        row.put("scope", TodoItem.SCOPE_DAILY);
+        row.put("target_key", safeDay);
+        row.put("title", safeTitle);
+        row.put("norm_title", safeNorm);
+        row.put("note", safeNote);
+        row.put("status", safeStatus);
+        row.put("origin", safeOrigin);
+        row.put("source_days", safeSrcDays);
+        row.put("created_at_ms", ts);
+        row.put("updated_at_ms", ts);
+        row.put("completed_at_ms", TodoItem.isCompleted(safeStatus) ? ts : 0L);
+        getWritableDatabase().insertWithOnConflict("todo_items", null, row, SQLiteDatabase.CONFLICT_REPLACE);
+    }
+
+    int countTodosForDay(String day, String statusFilterOrNull) {
+        List<TodoItem> items = todosForScopeAndTarget(TodoItem.SCOPE_DAILY, day);
+        int count = 0;
+        if (statusFilterOrNull == null) {
+            for (TodoItem it : items) {
+                if (!TodoItem.isClosed(it.status)) count++;
+            }
+            return count;
+        }
+        String canonical = TodoItem.normalizeStatus(statusFilterOrNull);
+        for (TodoItem it : items) {
+            if (canonical.equals(it.status)) count++;
+        }
+        return count;
     }
 
     int totalTodoCount() {

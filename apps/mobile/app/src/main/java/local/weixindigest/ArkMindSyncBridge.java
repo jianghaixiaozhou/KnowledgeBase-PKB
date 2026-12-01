@@ -294,6 +294,201 @@ final class ArkMindSyncBridge {
         }
     }
 
+
+    static final class TodoSyncResult {
+        final boolean ok;
+        final String channelLabel;
+        final int syncedCount;
+        final String message;
+
+        TodoSyncResult(boolean ok, String channelLabel, int syncedCount, String message) {
+            this.ok = ok;
+            this.channelLabel = channelLabel;
+            this.syncedCount = syncedCount;
+            this.message = message;
+        }
+    }
+
+    private static JSONArray buildLocalTodosPayload(Context ctx) {
+        long cutoff = System.currentTimeMillis() - 60L * 24L * 3600L * 1000L;
+        List<EventQueue.TodoItem> local = EventQueue.get(ctx.getApplicationContext()).listAllTodosForSync(cutoff);
+        JSONArray arr = new JSONArray();
+        for (EventQueue.TodoItem it : local) {
+            try {
+                JSONObject o = new JSONObject();
+                o.put("id", it.id);
+                o.put("title", it.title);
+                o.put("status", EventQueue.TodoItem.normalizeStatus(it.status));
+                if (!it.note.isEmpty()) o.put("evidence", it.note);
+                if (!it.targetKey.isEmpty() && it.targetKey.matches("\\d{4}-\\d{2}-\\d{2}")) {
+                    o.put("recordDate", it.targetKey);
+                }
+                String origin = EventQueue.TodoItem.ORIGIN_MANUAL.equals(it.origin)
+                        ? "mobile-manual"
+                        : (EventQueue.TodoItem.ORIGIN_DESKTOP.equals(it.origin) ? "kb-rule" : "mobile-ai");
+                o.put("origin", origin);
+                o.put("updatedAt", it.updatedAtMs > 0L ? it.updatedAtMs : System.currentTimeMillis());
+                arr.put(o);
+            } catch (Exception ignored) {
+            }
+        }
+        return arr;
+    }
+
+    private static int applyMergedTodosFromDesktop(Context ctx, JSONArray items) {
+        if (items == null) return 0;
+        EventQueue queue = EventQueue.get(ctx.getApplicationContext());
+        String today = SyncScheduler.todayDay(System.currentTimeMillis());
+        int count = 0;
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject o = items.optJSONObject(i);
+            if (o == null) continue;
+            String title = o.optString("title", "").trim();
+            if (title.length() < 2) continue;
+            String id = o.optString("id", "");
+            String status = EventQueue.TodoItem.normalizeStatus(o.optString("status", ""));
+            String evidence = o.optString("evidence", "");
+            String recordDate = o.optString("recordDate", "").trim();
+            String targetDay = recordDate.matches("\\d{4}-\\d{2}-\\d{2}") ? recordDate : today;
+            String srcLabel = o.optString("sourceLabel", "").trim();
+            String originRaw = o.optString("origin", "");
+            String origin = ("manual".equals(originRaw) || "mobile-manual".equals(originRaw))
+                    ? EventQueue.TodoItem.ORIGIN_MANUAL
+                    : EventQueue.TodoItem.ORIGIN_DESKTOP;
+            long updatedAt = o.optLong("updatedAt", System.currentTimeMillis());
+            queue.upsertSyncedTodo(
+                    id,
+                    targetDay,
+                    title,
+                    TodoPlanner.normalizeTitle(title),
+                    evidence,
+                    status,
+                    origin,
+                    srcLabel,
+                    updatedAt);
+            count++;
+        }
+        return count;
+    }
+
+    private static TodoSyncResult trySyncTodosViaLan(Context ctx, AppConfig cfg, JSONArray localItems) {
+        if (!cfg.hasDesktopApi()) return null;
+        try {
+            String baseUrl = cfg.getDesktopApiUrl();
+            String cleanBase = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
+            URL url = new URL(cleanBase + "/api/v1/projects/current/lan-sync/todos");
+            java.net.HttpURLConnection conn = (java.net.HttpURLConnection) url.openConnection();
+            try {
+                conn.setConnectTimeout(3000);
+                conn.setReadTimeout(8000);
+                conn.setRequestMethod("POST");
+                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                String tok = cfg.getDesktopApiToken();
+                if (!tok.isEmpty()) {
+                    conn.setRequestProperty("Authorization", "Bearer " + tok);
+                }
+                conn.setDoOutput(true);
+                JSONObject req = new JSONObject();
+                req.put("items", localItems);
+                byte[] payload = req.toString().getBytes(StandardCharsets.UTF_8);
+                java.io.OutputStream os = conn.getOutputStream();
+                os.write(payload);
+                os.close();
+
+                if (conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) return null;
+                java.io.InputStream is = conn.getInputStream();
+                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = is.read(buf)) >= 0) baos.write(buf, 0, n);
+                is.close();
+                JSONObject resp = new JSONObject(new String(baos.toByteArray(), StandardCharsets.UTF_8));
+                JSONArray merged = resp.optJSONArray("items");
+                int nApplied = applyMergedTodosFromDesktop(ctx, merged);
+                return new TodoSyncResult(
+                        true,
+                        "局域网直连",
+                        nApplied,
+                        "已通过局域网直连与电脑端双向对齐 " + nApplied + " 条 7 状态待办");
+            } finally {
+                conn.disconnect();
+            }
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static JSONArray mergeJsonTodoArraysLww(JSONArray localItems, JSONArray remoteItems) {
+        java.util.LinkedHashMap<String, JSONObject> byKey = new java.util.LinkedHashMap<String, JSONObject>();
+        JSONArray[] lists = new JSONArray[]{remoteItems, localItems};
+        for (JSONArray list : lists) {
+            if (list == null) continue;
+            for (int i = 0; i < list.length(); i++) {
+                JSONObject o = list.optJSONObject(i);
+                if (o == null) continue;
+                String title = o.optString("title", "").trim();
+                if (title.length() < 2) continue;
+                String key = TodoPlanner.normalizeTitle(title);
+                if (key.isEmpty()) continue;
+                JSONObject prev = byKey.get(key);
+                if (prev == null || o.optLong("updatedAt", 0L) >= prev.optLong("updatedAt", 0L)) {
+                    byKey.put(key, o);
+                }
+            }
+        }
+        JSONArray out = new JSONArray();
+        for (JSONObject v : byKey.values()) {
+            out.put(v);
+        }
+        return out;
+    }
+
+    static TodoSyncResult syncTodos(Context ctx) {
+        AppConfig cfg = AppConfig.get(ctx.getApplicationContext());
+        JSONArray localItems = buildLocalTodosPayload(ctx);
+
+        // Tier 1: Direct LAN bidirectional sync with ArkMind Desktop
+        TodoSyncResult lan = trySyncTodosViaLan(ctx, cfg, localItems);
+        if (lan != null && lan.ok) {
+            return lan;
+        }
+
+        // Tier 2: WebDAV / Jianguoyun fallback via ArkMind/feed/todos.json
+        if (!cfg.hasWebdav()) {
+            return new TodoSyncResult(
+                    false,
+                    "未配置",
+                    0,
+                    cfg.hasDesktopApi()
+                            ? "桌面端局域网直连未响应，且未配置云盘回退账号"
+                            : "请先在「设置 → 同步与云盘」配置局域网直连或坚果云账号");
+        }
+        try {
+            String feedBase = resolveFeedBaseUrl(ctx);
+            String auth = WebDavClient.basicAuthHeader(cfg.getWebdavUser(), cfg.getWebdavPass());
+            URL todosUrl = new URL(feedBase + "todos.json");
+            JSONArray remoteItems = new JSONArray();
+            try {
+                String raw = WebDavClient.downloadText(todosUrl, auth);
+                if (raw != null && !raw.trim().isEmpty()) {
+                    remoteItems = new JSONArray(raw.trim());
+                }
+            } catch (Exception ignored) {
+                // First sync before todos.json exists on cloud
+            }
+            JSONArray merged = mergeJsonTodoArraysLww(localItems, remoteItems);
+            int nApplied = applyMergedTodosFromDesktop(ctx, merged);
+            WebDavClient.uploadJson(todosUrl, cfg.getWebdavUser(), cfg.getWebdavPass(), merged.toString());
+            return new TodoSyncResult(
+                    true,
+                    "坚果云双向同步",
+                    nApplied,
+                    "已通过坚果云与电脑端双向对齐 " + nApplied + " 条 7 状态待办");
+        } catch (Exception e) {
+            return new TodoSyncResult(false, "坚果云", 0, "双端同步待办失败：" + WebDavClient.explain(e));
+        }
+    }
+
     static FeedSyncResult fetchDesktopKnowledgeFeed(Context ctx) {
         AppConfig cfg = AppConfig.get(ctx);
         FeedSyncResult lanRes = tryFetchDesktopFeedViaLan(ctx, cfg);

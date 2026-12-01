@@ -5,10 +5,12 @@ import type { LlmConfig } from "@/stores/wiki-store"
 import type { FileNode } from "@/types/wiki"
 
 export type TodoStatus =
-  | "not_started"
   | "in_progress"
-  | "completed"
+  | "delayed"
+  | "incomplete"
+  | "not_started"
   | "pending_confirm"
+  | "completed"
   | "closed_unnecessary"
 
 export interface SmartTodoItem {
@@ -18,6 +20,7 @@ export interface SmartTodoItem {
   evidence?: string
   sourcePath?: string
   sourceLabel?: string
+  recordDate?: string
   origin: "kb-rule" | "kb-ai" | "review" | "manual"
   updatedAt: number
 }
@@ -26,17 +29,29 @@ export const TODO_STATUS_META: Record<
   TodoStatus,
   { label: string; shortLabel: string; badgeClass: string; dotClass: string }
 > = {
-  not_started: {
-    label: "未开始",
-    shortLabel: "未开始",
-    badgeClass: "bg-slate-500/10 text-slate-700 border-slate-500/25 dark:text-slate-300",
-    dotClass: "bg-slate-400",
-  },
   in_progress: {
     label: "进行中",
     shortLabel: "进行中",
     badgeClass: "bg-indigo-500/12 text-indigo-700 border-indigo-500/30 dark:text-indigo-300",
     dotClass: "bg-indigo-500",
+  },
+  delayed: {
+    label: "已延迟",
+    shortLabel: "已延迟",
+    badgeClass: "bg-rose-500/12 text-rose-700 border-rose-500/30 dark:text-rose-300",
+    dotClass: "bg-rose-500",
+  },
+  incomplete: {
+    label: "未完成",
+    shortLabel: "未完成",
+    badgeClass: "bg-orange-500/12 text-orange-700 border-orange-500/30 dark:text-orange-300",
+    dotClass: "bg-orange-500",
+  },
+  not_started: {
+    label: "未开始",
+    shortLabel: "未开始",
+    badgeClass: "bg-slate-500/10 text-slate-700 border-slate-500/25 dark:text-slate-300",
+    dotClass: "bg-slate-400",
   },
   pending_confirm: {
     label: "待确定",
@@ -59,12 +74,37 @@ export const TODO_STATUS_META: Record<
 }
 
 export const ALL_TODO_STATUSES: TodoStatus[] = [
-  "not_started",
   "in_progress",
+  "delayed",
+  "incomplete",
+  "not_started",
   "pending_confirm",
   "completed",
   "closed_unnecessary",
 ]
+
+const TODO_STATUS_SET = new Set<TodoStatus>(ALL_TODO_STATUSES)
+
+const TODO_STATUS_ORDER: Record<TodoStatus, number> = {
+  in_progress: 0,
+  delayed: 1,
+  incomplete: 2,
+  not_started: 3,
+  pending_confirm: 4,
+  completed: 5,
+  closed_unnecessary: 6,
+}
+
+const EXCLUDED_FILENAMES = new Set([
+  "log.md",
+  "index.md",
+  "attention-digest.md",
+  "changelog.md",
+  "readme.md",
+])
+
+const KB_MAINTENANCE_PATTERN =
+  /知识库维护|知识库整理|整理知识库|知识治理|动态治理|wiki\s*(?:页面|整理|维护|补全|更新|同步|建链|索引)|回链|反链|双向链接|立实体页|建实体页|实体页|补全实体|孤立页|二次摄入|重新摄入|知识摄入|文档摄入|待摄入|摄入日志|抓取滞后|快照校验|重建索引|索引重建|审阅队列|待审核|待审建议|知识缺口|标签治理|图谱治理|图谱整理|注意力摘要|attention-digest|log\.md|index\.md|frontmatter|wikilink|backlink|orphan\s*page|re-?ingest|sag\s*索引|auto-?pilot|自动治理|自动建链|消化审核|补全草稿/i
 
 interface FlatMdFile {
   name: string
@@ -75,9 +115,176 @@ interface FlatMdFile {
 interface ScannedDoc {
   file: FlatMdFile
   content: string
+  recordDate?: string
 }
 
-function flattenMarkdownFiles(nodes: FileNode[], projectRoot: string): FlatMdFile[] {
+export function getLocalTodayDateStr(now = new Date()): string {
+  const y = now.getFullYear()
+  const m = String(now.getMonth() + 1).padStart(2, "0")
+  const d = String(now.getDate()).padStart(2, "0")
+  return `${y}-${m}-${d}`
+}
+
+function pad2(n: number): string {
+  return String(n).padStart(2, "0")
+}
+
+function isValidYmd(year: number, month: number, day: number): boolean {
+  if (year < 2000 || year > 2099 || month < 1 || month > 12 || day < 1 || day > 31) {
+    return false
+  }
+  const dt = new Date(Date.UTC(year, month - 1, day))
+  return (
+    dt.getUTCFullYear() === year &&
+    dt.getUTCMonth() === month - 1 &&
+    dt.getUTCDate() === day
+  )
+}
+
+function diffCalendarDays(fromYmd: string, toYmd: string): number | null {
+  const a = fromYmd.match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  const b = toYmd.match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  if (!a || !b) return null
+  const fromMs = Date.UTC(Number(a[1]), Number(a[2]) - 1, Number(a[3]))
+  const toMs = Date.UTC(Number(b[1]), Number(b[2]) - 1, Number(b[3]))
+  return Math.round((toMs - fromMs) / 86_400_000)
+}
+
+function extractDateFromText(text: string): string | undefined {
+  const sepMatch = text.match(/(?:^|[^\d])(20\d{2})[-_/.年](\d{1,2})[-_/.月](\d{1,2})(?:日|[^\d]|$)/)
+  if (sepMatch) {
+    const y = Number(sepMatch[1])
+    const m = Number(sepMatch[2])
+    const d = Number(sepMatch[3])
+    if (isValidYmd(y, m, d)) {
+      return `${y}-${pad2(m)}-${pad2(d)}`
+    }
+  }
+  const compactMatch = text.match(/(?:^|[^\d])(20\d{2})(\d{2})(\d{2})(?:[^\d]|$)/)
+  if (compactMatch) {
+    const y = Number(compactMatch[1])
+    const m = Number(compactMatch[2])
+    const d = Number(compactMatch[3])
+    if (isValidYmd(y, m, d)) {
+      return `${y}-${pad2(m)}-${pad2(d)}`
+    }
+  }
+  return undefined
+}
+
+function extractFrontmatterDate(md: string): string | undefined {
+  const trimmed = md.trimStart()
+  if (!trimmed.startsWith("---")) return undefined
+  const endIdx = trimmed.indexOf("\n---", 3)
+  if (endIdx === -1) return undefined
+  const fm = trimmed.slice(3, endIdx)
+  for (const line of fm.split(/\r?\n/)) {
+    if (/^\s*(?:date|created|created_at|updated|updated_at|日期)\s*:/i.test(line)) {
+      const found = extractDateFromText(line)
+      if (found) return found
+    }
+  }
+  return undefined
+}
+
+function extractDocRecordDate(file: FlatMdFile, content: string): string | undefined {
+  const fromPath = extractDateFromText(file.name) ?? extractDateFromText(file.relPath)
+  if (fromPath) return fromPath
+  const fromFm = extractFrontmatterDate(content)
+  if (fromFm) return fromFm
+  const headLines = stripFrontmatter(content).split(/\r?\n/).slice(0, 8).join("\n")
+  return extractDateFromText(headLines)
+}
+
+function extractDeadlineFromLine(line: string, fallbackYear: number): string | undefined {
+  const cue = line.match(
+    /(?:截止|ddl|deadline|due|不晚于|最晚|前完成)[:：\s]*([^\s,，。；;）)\]]+)/i,
+  )
+  if (!cue) return undefined
+  const raw = cue[1]
+  const full = extractDateFromText(raw)
+  if (full) return full
+  const mdMatch = raw.match(/^(\d{1,2})[-/.月](\d{1,2})日?$/)
+  if (mdMatch) {
+    const m = Number(mdMatch[1])
+    const d = Number(mdMatch[2])
+    if (isValidYmd(fallbackYear, m, d)) {
+      return `${fallbackYear}-${pad2(m)}-${pad2(d)}`
+    }
+  }
+  return undefined
+}
+
+export function isAllowedPersonalSourcePath(relPath: string): boolean {
+  const norm = normalizePath(relPath).replace(/^\/+/, "").toLowerCase()
+  if (!norm.startsWith("raw/sources/")) return false
+  if (!norm.endsWith(".md")) return false
+  const segments = norm.split("/")
+  const fileName = segments[segments.length - 1] ?? ""
+  if (EXCLUDED_FILENAMES.has(fileName)) return false
+  if (
+    segments.includes("wiki") ||
+    segments.includes(".llm-wiki") ||
+    norm.includes("attention-digest")
+  ) {
+    return false
+  }
+  return true
+}
+
+export function isKbMaintenanceText(text?: string): boolean {
+  if (!text) return false
+  return KB_MAINTENANCE_PATTERN.test(text)
+}
+
+function toProjectRelPath(absOrRelPath: string, projectPath: string): string {
+  const norm = normalizePath(absOrRelPath)
+  const normRoot = normalizePath(projectPath).replace(/\/$/, "")
+  if (norm.startsWith(`${normRoot}/`)) {
+    return norm.slice(normRoot.length + 1)
+  }
+  return norm.replace(/^\/+/, "")
+}
+
+function isDisallowedStoredSource(
+  item: Pick<SmartTodoItem, "sourcePath" | "sourceLabel">,
+  projectPath: string,
+): boolean {
+  const label = (item.sourceLabel ?? "").trim().toLowerCase()
+  if (
+    label === "log" ||
+    label === "log.md" ||
+    label === "index" ||
+    label === "index.md" ||
+    label === "attention-digest" ||
+    label === "attention-digest.md"
+  ) {
+    return true
+  }
+  if (item.sourcePath) {
+    const rel = toProjectRelPath(item.sourcePath, projectPath)
+    if (!isAllowedPersonalSourcePath(rel)) {
+      return true
+    }
+  }
+  return false
+}
+
+export function isValidPersonalTodo(item: SmartTodoItem, projectPath: string): boolean {
+  if (!item || typeof item.title !== "string" || item.title.trim().length < 2) return false
+  if (item.origin === "review") return false
+  if (item.origin === "manual") {
+    if (item.sourcePath && isDisallowedStoredSource(item, projectPath)) {
+      return false
+    }
+    return true
+  }
+  if (isDisallowedStoredSource(item, projectPath)) return false
+  if (isKbMaintenanceText(item.title) || isKbMaintenanceText(item.evidence)) return false
+  return true
+}
+
+function flattenPersonalSourceFiles(nodes: FileNode[], projectRoot: string): FlatMdFile[] {
   const normRoot = normalizePath(projectRoot).replace(/\/$/, "")
   const out: FlatMdFile[] = []
   const walk = (list: FileNode[]) => {
@@ -87,7 +294,9 @@ function flattenMarkdownFiles(nodes: FileNode[], projectRoot: string): FlatMdFil
       } else if (!node.is_dir && node.name.toLowerCase().endsWith(".md")) {
         const norm = normalizePath(node.path)
         const rel = norm.startsWith(`${normRoot}/`) ? norm.slice(normRoot.length + 1) : node.name
-        out.push({ name: node.name, path: node.path, relPath: rel })
+        if (isAllowedPersonalSourcePath(rel)) {
+          out.push({ name: node.name, path: node.path, relPath: rel })
+        }
       }
     }
   }
@@ -110,77 +319,148 @@ function normalizeTaskKey(title: string): string {
     .slice(0, 48)
 }
 
-function detectStatusFromLine(line: string, checkboxMark?: string): { status: TodoStatus; reason: string } {
+function applyDateAgingToStatus(
+  status: TodoStatus,
+  recordDate: string | undefined,
+  todayStr: string,
+  baseReason: string,
+): { status: TodoStatus; reason: string } {
+  if (status !== "not_started" || !recordDate) {
+    return { status, reason: baseReason }
+  }
+  const age = diffCalendarDays(recordDate, todayStr)
+  if (age !== null && age >= 3) {
+    return {
+      status: "delayed",
+      reason: `记录于 ${recordDate}（已逾 ${age} 天未闭环），自动归类为「已延迟」`,
+    }
+  }
+  if (age !== null && age >= 1) {
+    return {
+      status: "incomplete",
+      reason: `往日（${recordDate}）未闭环事项，自动归类为「未完成」`,
+    }
+  }
+  return { status, reason: baseReason }
+}
+
+function detectStatusFromLine(
+  line: string,
+  options: { checkboxMark?: string; recordDate?: string; todayStr: string },
+): { status: TodoStatus; reason: string } {
+  const { checkboxMark, recordDate, todayStr } = options
   const lower = line.toLowerCase()
 
   if (checkboxMark) {
     const m = checkboxMark.toLowerCase()
-    if (m === "x") return { status: "completed", reason: "知识库中已勾选完成" }
-    if (m === "/") return { status: "in_progress", reason: "知识库标记为进行中" }
-    if (m === "-") return { status: "closed_unnecessary", reason: "知识库标记为取消/结束" }
-    if (m === "?") return { status: "pending_confirm", reason: "知识库标记为待确定" }
+    if (m === "x") return { status: "completed", reason: "个人记录中已勾选完成" }
+    if (m === "-") return { status: "closed_unnecessary", reason: "个人记录标记为取消/非必要" }
+    if (m === "?") return { status: "pending_confirm", reason: "个人记录标记为待确定" }
+    if (m === "!" || m === ">") return { status: "delayed", reason: "个人记录标记为已延迟" }
+    if (m === "/") return { status: "in_progress", reason: "个人记录标记为进行中" }
   }
 
   if (
-    /已取消|不再需要|非必要|无需处理|已放弃|暂缓|已结束|作废|cancelled|canceled|obsolete|wontfix/.test(
+    /已取消|不再需要|非必要|无需处理|已放弃|已结束|作废|不做了|无需再|cancelled|canceled|obsolete|wontfix/.test(
       lower,
     )
   ) {
-    return { status: "closed_unnecessary", reason: "文档语义显示已结束或非必要" }
+    return { status: "closed_unnecessary", reason: "记录语义显示已结束或非必要" }
   }
-  if (/已完成|已解决|已上线|已发布|已搞定|已闭环|done\b|completed|finished|resolved/.test(lower)) {
-    return { status: "completed", reason: "文档语义显示已完成" }
+  if (
+    /已完成|已解决|已上线|已发布|已搞定|已闭环|已提交|已发送|已处理|已确认完成|\bdone\b|completed|finished|resolved/.test(
+      lower,
+    )
+  ) {
+    return { status: "completed", reason: "记录语义显示已完成" }
   }
-  if (/待确定|待确认|待讨论|待评估|待沟通|是否需要|待定|需确认|\btbd\b|pending/.test(lower)) {
-    return { status: "pending_confirm", reason: "文档语义显示尚待确认" }
+  if (
+    /已延迟|已延期|延期|推迟|延后|逾期|超时|滞后|拖延|暂缓|顺延|卡住|受阻|blocked|delayed|overdue|postponed|deferred/.test(
+      lower,
+    )
+  ) {
+    return { status: "delayed", reason: "记录语义显示已延迟或顺延" }
   }
-  if (/进行中|推进中|开发中|处理中|正在做|跟进中|in progress|\bwip\b/.test(lower)) {
-    return { status: "in_progress", reason: "文档语义显示正在推进" }
+  if (
+    /未完成|没完成|还没完成|未闭环|遗留|未搞定|尚未完成|未提交|未处理|incomplete|unfinished|uncompleted/.test(
+      lower,
+    )
+  ) {
+    return { status: "incomplete", reason: "记录语义显示尚未完成" }
+  }
+  if (
+    /待确定|待确认|待讨论|待评估|待沟通|是否需要|待定|需确认|待拍板|待回复|\btbd\b|pending/.test(
+      lower,
+    )
+  ) {
+    return { status: "pending_confirm", reason: "记录语义显示尚待确认" }
+  }
+  if (
+    /进行中|推进中|开发中|处理中|正在做|跟进中|筹备中|对接中|起草中|in progress|\bwip\b/.test(
+      lower,
+    )
+  ) {
+    return { status: "in_progress", reason: "记录语义显示正在推进" }
   }
 
-  return { status: "not_started", reason: "从知识库文档中提取的待办项" }
+  const todayYear = Number(todayStr.slice(0, 4)) || new Date().getFullYear()
+  const deadline = extractDeadlineFromLine(line, todayYear)
+  if (deadline) {
+    const overdueDays = diffCalendarDays(deadline, todayStr)
+    if (overdueDays !== null && overdueDays >= 1) {
+      return {
+        status: "delayed",
+        reason: `已超过截止日期（${deadline}），自动判定为「已延迟」`,
+      }
+    }
+  }
+
+  return applyDateAgingToStatus("not_started", recordDate, todayStr, "从个人记录中提取的待办项")
 }
 
 function cleanTodoTitle(raw: string): string {
   return raw
-    .replace(/^[-*+]\s+\[[ xX/\-?]\]\s*/, "")
-    .replace(/^(?:TODO|todo|待办|下一步|Action|行动项|待确认|进行中)[:：]\s*/i, "")
+    .replace(/^[-*+]\s+\[[ xX/\-?!>]\]\s*/, "")
+    .replace(
+      /^(?:TODO|todo|待办|下一步|Action|行动项|待确认|待确定|进行中|已延迟|未完成)[:：]\s*/i,
+      "",
+    )
     .replace(/\*\*/g, "")
     .replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, target, alias) => alias || target)
     .trim()
 }
 
-function scoreFilePriority(file: FlatMdFile): number {
+function scorePersonalFilePriority(file: FlatMdFile): number {
   const lower = file.relPath.toLowerCase()
   let score = 0
   if (lower.includes("日报") || lower.includes("daily")) score += 50
   if (lower.includes("todo") || lower.includes("待办") || lower.includes("计划")) score += 45
-  if (lower.startsWith("raw/sources/")) score += 20
-  if (lower.startsWith("wiki/extracted/")) score -= 10
-  else if (lower.startsWith("wiki/")) score += 5
-  if (/\d{4}[-_]\d{2}[-_]\d{2}/.test(file.name)) score += 30
-  if (lower.endsWith("index.md") || lower.endsWith("log.md")) score -= 30
+  if (extractDateFromText(file.name) || extractDateFromText(file.relPath)) score += 30
   return score
 }
 
-async function scanRecentKnowledgeDocs(
+async function scanPersonalSourceDocs(
   projectPath: string,
   fileTree: FileNode[],
-  maxFiles = 20,
+  maxFiles = 24,
 ): Promise<ScannedDoc[]> {
-  const allMd = flattenMarkdownFiles(fileTree, projectPath)
-  const prioritized = [...allMd]
+  const personalMd = flattenPersonalSourceFiles(fileTree, projectPath)
+  const prioritized = [...personalMd]
     .sort((a, b) => {
-      const diff = scoreFilePriority(b) - scoreFilePriority(a)
+      const dateA = extractDateFromText(a.name) ?? extractDateFromText(a.relPath) ?? ""
+      const dateB = extractDateFromText(b.name) ?? extractDateFromText(b.relPath) ?? ""
+      if (dateA !== dateB) return dateB.localeCompare(dateA)
+      const diff = scorePersonalFilePriority(b) - scorePersonalFilePriority(a)
       if (diff !== 0) return diff
       return b.name.localeCompare(a.name, "zh-CN")
     })
     .slice(0, maxFiles)
 
   const settled = await Promise.allSettled(
-    prioritized.map(async (file) => {
+    prioritized.map(async (file): Promise<ScannedDoc> => {
       const content = await readFile(file.path)
-      return { file, content }
+      const recordDate = extractDocRecordDate(file, content)
+      return { file, content, recordDate }
     }),
   )
 
@@ -193,11 +473,17 @@ function inferCrossDocStatus(
   title: string,
   currentStatus: TodoStatus,
   docs: ScannedDoc[],
-): { status: TodoStatus; evidence?: string; sourcePath?: string; sourceLabel?: string } {
+  todayStr: string,
+): {
+  status: TodoStatus
+  evidence?: string
+  sourcePath?: string
+  sourceLabel?: string
+  recordDate?: string
+} {
   const key = normalizeTaskKey(title)
   if (key.length < 3) return { status: currentStatus }
 
-  // Extract 1-2 meaningful keyword fragments from title to match cross-document updates
   const fragments = title
     .replace(/[\s\-_.,，。！？!?:：;；()（）[\]【】"'`]+/g, " ")
     .split(" ")
@@ -216,14 +502,20 @@ function inferCrossDocStatus(
         (fragments.length >= 2 && fragments.every((f) => line.includes(f)))
       if (!matched) continue
 
-      const cb = line.match(/^[-*+]\s+\[([ xX/\-?])\]/)
-      const detected = detectStatusFromLine(line, cb?.[1])
+      const cb = line.match(/^[-*+]\s+\[([ xX/\-?!>])\]/)
+      const detected = detectStatusFromLine(line, {
+        checkboxMark: cb?.[1],
+        recordDate: doc.recordDate,
+        todayStr,
+      })
       if (detected.status !== "not_started") {
+        const label = doc.file.name.replace(/\.md$/i, "")
         return {
           status: detected.status,
-          evidence: `依据《${doc.file.name.replace(/\.md$/i, "")}》刷新为「${TODO_STATUS_META[detected.status].label}」`,
+          evidence: `依据《${label}》刷新为「${TODO_STATUS_META[detected.status].label}」`,
           sourcePath: doc.file.path,
-          sourceLabel: doc.file.name.replace(/\.md$/i, ""),
+          sourceLabel: label,
+          recordDate: doc.recordDate,
         }
       }
     }
@@ -233,15 +525,48 @@ function inferCrossDocStatus(
 
 const PERSIST_REL = ".llm-wiki/today-todos.json"
 
+function sanitizePersistedItem(raw: unknown, projectPath: string): SmartTodoItem | null {
+  if (!raw || typeof raw !== "object") return null
+  const candidate = raw as Partial<SmartTodoItem>
+  if (typeof candidate.title !== "string" || candidate.title.trim().length < 2) return null
+  const status: TodoStatus =
+    candidate.status && TODO_STATUS_SET.has(candidate.status)
+      ? candidate.status
+      : normalizeLlmStatus(String(candidate.status ?? ""))
+  const item: SmartTodoItem = {
+    id: typeof candidate.id === "string" && candidate.id ? candidate.id : `todo-${normalizeTaskKey(candidate.title)}`,
+    title: candidate.title.trim(),
+    status,
+    evidence: typeof candidate.evidence === "string" ? candidate.evidence : undefined,
+    sourcePath: typeof candidate.sourcePath === "string" ? candidate.sourcePath : undefined,
+    sourceLabel: typeof candidate.sourceLabel === "string" ? candidate.sourceLabel : undefined,
+    recordDate: typeof candidate.recordDate === "string" ? candidate.recordDate : undefined,
+    origin:
+      candidate.origin === "manual" ||
+      candidate.origin === "kb-ai" ||
+      candidate.origin === "kb-rule" ||
+      candidate.origin === "review"
+        ? candidate.origin
+        : "kb-rule",
+    updatedAt: typeof candidate.updatedAt === "number" ? candidate.updatedAt : Date.now(),
+  }
+  if (!isValidPersonalTodo(item, projectPath)) return null
+  return item
+}
+
 export async function loadPersistedTodos(projectPath: string): Promise<SmartTodoItem[]> {
   try {
     const raw = await readFile(`${normalizePath(projectPath).replace(/\/$/, "")}/${PERSIST_REL}`)
     const parsed = JSON.parse(raw) as unknown
     if (!Array.isArray(parsed)) return []
-    return parsed.filter(
-      (x): x is SmartTodoItem =>
-        Boolean(x) && typeof x === "object" && typeof (x as SmartTodoItem).title === "string" && (x as SmartTodoItem).origin !== "review",
-    )
+    const cleaned = parsed
+      .map((entry) => sanitizePersistedItem(entry, projectPath))
+      .filter((x): x is SmartTodoItem => x !== null)
+    // Automatically clean up legacy log.md / wiki / KB-maintenance items persisted on disk
+    if (cleaned.length !== parsed.length) {
+      await savePersistedTodos(projectPath, cleaned)
+    }
+    return cleaned
   } catch {
     return []
   }
@@ -267,31 +592,51 @@ export async function refreshTodosFromKnowledgeBase(params: {
   existingTodos: SmartTodoItem[]
 }): Promise<SmartTodoItem[]> {
   const { projectPath, fileTree, existingTodos } = params
-  const docs = await scanRecentKnowledgeDocs(projectPath, fileTree, 20)
+  const docs = await scanPersonalSourceDocs(projectPath, fileTree, 24)
   const now = Date.now()
+  const todayStr = getLocalTodayDateStr()
   const byKey = new Map<string, SmartTodoItem>()
 
-  // 1. Preserve existing personal manual / AI todos and refresh their status against latest KB docs
+  // 1. Preserve valid personal todos (purging any legacy wiki/log/KB-maintenance items)
+  //    and refresh status against latest raw/sources/** records + calendar date
   for (const item of existingTodos) {
-    if (item.origin === "review") continue
+    if (!isValidPersonalTodo(item, projectPath)) continue
     const key = normalizeTaskKey(item.title)
     if (!key) continue
+
     if (item.origin === "manual" || item.origin === "kb-ai") {
-      const refreshed = inferCrossDocStatus(item.title, item.status, docs)
+      const refreshed = inferCrossDocStatus(item.title, item.status, docs, todayStr)
+      const aged = applyDateAgingToStatus(
+        refreshed.status,
+        refreshed.recordDate ?? item.recordDate,
+        todayStr,
+        refreshed.evidence ?? item.evidence ?? "",
+      )
       byKey.set(key, {
         ...item,
-        status: refreshed.status,
-        evidence: refreshed.evidence ?? item.evidence,
+        status: aged.status,
+        evidence: aged.reason || item.evidence,
         sourcePath: refreshed.sourcePath ?? item.sourcePath,
         sourceLabel: refreshed.sourceLabel ?? item.sourceLabel,
+        recordDate: refreshed.recordDate ?? item.recordDate,
         updatedAt: now,
       })
     } else {
-      byKey.set(key, item)
+      const aged = applyDateAgingToStatus(
+        item.status,
+        item.recordDate,
+        todayStr,
+        item.evidence ?? "",
+      )
+      byKey.set(key, {
+        ...item,
+        status: aged.status,
+        evidence: aged.reason || item.evidence,
+      })
     }
   }
 
-  // 2. Scan recent knowledge base docs for explicit checkboxes & task cues
+  // 2. Scan raw/sources/** personal docs for explicit checkboxes & personal task cues
   for (const doc of docs) {
     const body = stripFrontmatter(doc.content)
     const label = doc.file.name.replace(/\.md$/i, "")
@@ -299,10 +644,10 @@ export async function refreshTodosFromKnowledgeBase(params: {
       const line = rawLine.trim()
       if (!line || line.length < 4) continue
 
-      const cbMatch = line.match(/^[-*+]\s+\[([ xX/\-?])\]\s+(.+)$/)
+      const cbMatch = line.match(/^[-*+]\s+\[([ xX/\-?!>])\]\s+(.+)$/)
       const cueMatch =
         !cbMatch &&
-        /^(?:[-*+]\s+)?(?:TODO|待办|下一步|Action|行动项|待确认|待确定|进行中)[:：]\s*(.+)$/i.test(
+        /^(?:[-*+]\s+)?(?:TODO|待办|下一步|Action|行动项|待确认|待确定|进行中|已延迟|未完成)[:：]\s*(.+)$/i.test(
           line,
         )
 
@@ -310,10 +655,16 @@ export async function refreshTodosFromKnowledgeBase(params: {
 
       const title = cleanTodoTitle(cbMatch ? cbMatch[2] : line)
       if (title.length < 2 || title.length > 140) continue
+      if (isKbMaintenanceText(title) || isKbMaintenanceText(line)) continue
+
       const key = normalizeTaskKey(title)
       if (!key) continue
 
-      const detected = detectStatusFromLine(line, cbMatch?.[1])
+      const detected = detectStatusFromLine(line, {
+        checkboxMark: cbMatch?.[1],
+        recordDate: doc.recordDate,
+        todayStr,
+      })
       const prev = byKey.get(key)
       if (!prev) {
         byKey.set(key, {
@@ -323,43 +674,56 @@ export async function refreshTodosFromKnowledgeBase(params: {
           evidence: `${detected.reason}（来源：${label}）`,
           sourcePath: doc.file.path,
           sourceLabel: label,
+          recordDate: doc.recordDate,
           origin: "kb-rule",
           updatedAt: now,
         })
       } else if (prev.origin !== "manual" && prev.status !== detected.status) {
-        // Newer/higher-priority doc updates status
         byKey.set(key, {
           ...prev,
           status: detected.status,
           evidence: `依据《${label}》更新为「${TODO_STATUS_META[detected.status].label}」`,
           sourcePath: doc.file.path,
           sourceLabel: label,
+          recordDate: doc.recordDate ?? prev.recordDate,
           updatedAt: now,
         })
       }
     }
   }
 
-
-
-  // Sort: in_progress -> not_started -> pending_confirm -> completed -> closed_unnecessary
-  const order: Record<TodoStatus, number> = {
-    in_progress: 0,
-    not_started: 1,
-    pending_confirm: 2,
-    completed: 3,
-    closed_unnecessary: 4,
-  }
   return [...byKey.values()]
-    .sort((a, b) => order[a.status] - order[b.status] || b.updatedAt - a.updatedAt)
-    .slice(0, 30)
+    .sort((a, b) => TODO_STATUS_ORDER[a.status] - TODO_STATUS_ORDER[b.status] || b.updatedAt - a.updatedAt)
+    .slice(0, 40)
 }
 
 function normalizeLlmStatus(raw: string): TodoStatus {
   const s = (raw || "").trim().toLowerCase()
   if (s === "completed" || s.includes("已完成") || s === "done") return "completed"
   if (s === "in_progress" || s.includes("进行中") || s.includes("推进")) return "in_progress"
-  if (s === "pending_confirm" || s.includes("待确定") || s.includes("待确认")) return "pending_confirm"
+  if (
+    s === "delayed" ||
+    s.includes("已延迟") ||
+    s.includes("延迟") ||
+    s.includes("延期") ||
+    s.includes("逾期") ||
+    s.includes("推迟") ||
+    s === "overdue"
+  ) {
+    return "delayed"
+  }
+  if (
+    s === "incomplete" ||
+    s.includes("未完成") ||
+    s.includes("未闭环") ||
+    s.includes("遗留") ||
+    s === "unfinished"
+  ) {
+    return "incomplete"
+  }
+  if (s === "pending_confirm" || s.includes("待确定") || s.includes("待确认")) {
+    return "pending_confirm"
+  }
   if (
     s === "closed_unnecessary" ||
     s.includes("已结束") ||
@@ -378,37 +742,44 @@ export async function inferTodosWithLlm(params: {
   existingTodos: SmartTodoItem[]
 }): Promise<SmartTodoItem[]> {
   const { projectPath, fileTree, llmConfig, existingTodos } = params
-  const docs = await scanRecentKnowledgeDocs(projectPath, fileTree, 10)
+  const validExisting = existingTodos.filter((item) => isValidPersonalTodo(item, projectPath))
+  const docs = await scanPersonalSourceDocs(projectPath, fileTree, 12)
   if (docs.length === 0) {
-    return existingTodos
+    return validExisting
   }
 
   const contextBlocks = docs
     .map((d) => {
       const snippet = stripFrontmatter(d.content).slice(0, 900)
-      return `### 文件：${d.file.relPath}\n${snippet}`
+      const dateTag = d.recordDate ? `（记录日期：${d.recordDate}）` : ""
+      return `### 文件：${d.file.relPath}${dateTag}\n${snippet}`
     })
     .join("\n\n")
 
-  const existingSummary = existingTodos
+  const existingSummary = validExisting
     .slice(0, 15)
     .map((t) => `- [${TODO_STATUS_META[t.status].label}] ${t.title}`)
     .join("\n")
 
-  const todayStr = new Date().toISOString().slice(0, 10)
+  const todayStr = getLocalTodayDateStr()
   const prompt = [
-    `今天是 ${todayStr}。请根据下方文档内容与现有待办，推测【用户个人】今日在工作与生活中需要处理的具体待办事项，并结合最新记录实时判断每项待办的状态。`,
-    `重要约束：只输出用户个人的工作/生活行动项（如项目推进、沟通联系、会议跟进、提交材料、个人安排等），绝不要生成任何关于知识库维护、Wiki 补全、文档整理、审阅队列或标签治理类的任务。`,
-    `状态必须严格从以下 5 种中选其一：`,
-    `- not_started（未开始）`,
-    `- in_progress（进行中）`,
-    `- completed（已完成）`,
-    `- pending_confirm（待确定）`,
-    `- closed_unnecessary（已结束（非必要））`,
+    `今天是 ${todayStr}。请仅根据下方 raw/sources/** 下的个人记录与现有待办，推测【本人（姚福景）】在个人工作与生活中需要处理的具体待办事项，并结合记录日期与最新语义实时判断状态。`,
+    `严格范围与禁令（必须遵守）：`,
+    `1. 只输出本人（姚福景）的个人工作与生活行动项（如项目推进、沟通联系、会议跟进、材料提交、审批汇报、个人日程、生活采购/缴费/健康/家庭事务等）。`,
+    `2. 严禁生成任何知识库维护或整理类任务，包括但不限于：Wiki 补全、回链/反链、立实体页、二次摄入、抓取滞后、快照校验、索引重建、log.md/index.md/attention-digest 维护、审阅队列、标签或图谱治理。`,
+    `3. 若个人记录中没有真实的工作或生活待办，请直接返回空数组 []，绝不要编造或凑数。`,
+    `状态必须严格从以下 7 种中选其一：`,
+    `- in_progress（进行中）：正在推进或持续处理中的事项`,
+    `- delayed（已延迟）：已过截止时间、明确推迟/延期/受阻，或较早往日（3 天及以上）仍未闭环的事项`,
+    `- incomplete（未完成）：近期往日（如昨日/前日）记录中提及但尚未闭环的事项`,
+    `- not_started（未开始）：今日新增或尚未启动的事项`,
+    `- pending_confirm（待确定）：尚需确认、讨论、评估或等待他人回复的事项`,
+    `- completed（已完成）：最新记录已明确表明完成、解决、提交或闭环的事项`,
+    `- closed_unnecessary（已结束（非必要））：已取消、放弃、过期无需再做或明确非必要的事项`,
     `请仅输出一个合法的 JSON 数组，不要输出多余说明，格式如下：`,
-    `[{"title":"待办内容","status":"in_progress","evidence":"一句简短判断依据","sourceRelPath":"对应相对路径（可选）"}]`,
-    existingSummary ? `\n## 当前已有待办\n${existingSummary}` : "",
-    `\n## 知识库近期文档片段\n${contextBlocks}`,
+    `[{"title":"待办内容","status":"in_progress","evidence":"一句简短判断依据","sourceRelPath":"raw/sources/...（可选）"}]`,
+    existingSummary ? `\n## 当前已有个人待办\n${existingSummary}` : "",
+    `\n## 近期个人记录（仅限 raw/sources/**）\n${contextBlocks}`,
   ]
     .filter(Boolean)
     .join("\n")
@@ -421,7 +792,7 @@ export async function inferTodosWithLlm(params: {
         {
           role: "system",
           content:
-            "你是 ArkMind 个人知识库智能待办管家。只输出严格合法的 JSON 数组，不要包含 Markdown 代码块之外的闲聊。",
+            "你是姚福景的个人工作与生活待办助手。只提取真实的个人工作与生活待办，严禁生成任何知识库/Wiki整理、回链、实体页、二次摄入、抓取滞后或快照校验类任务。只输出严格合法的 JSON 数组，不要包含多余闲聊。",
         },
         { role: "user", content: prompt },
       ],
@@ -448,48 +819,62 @@ export async function inferTodosWithLlm(params: {
 
   const now = Date.now()
   const normRoot = normalizePath(projectPath).replace(/\/$/, "")
-  const docByRel = new Map(docs.map((d) => [d.file.relPath, d.file]))
+  const docByRel = new Map(docs.map((d) => [normalizePath(d.file.relPath), d]))
   const merged = new Map<string, SmartTodoItem>()
 
-  for (const item of existingTodos) {
+  for (const item of validExisting) {
     merged.set(normalizeTaskKey(item.title), item)
   }
 
   for (const row of parsed) {
     const title = (row.title ?? "").trim()
+    const evidence = (row.evidence ?? "").trim()
     if (title.length < 2) continue
+    if (isKbMaintenanceText(title) || isKbMaintenanceText(evidence)) continue
+
+    const rel = normalizePath((row.sourceRelPath ?? "").trim()).replace(/^\/+/, "")
+    if (rel && !isAllowedPersonalSourcePath(rel)) {
+      // Reject any AI item citing wiki/, log.md, index.md, attention-digest.md, etc.
+      continue
+    }
+
     const key = normalizeTaskKey(title)
     if (!key) continue
-    const status = normalizeLlmStatus(row.status ?? "")
-    const rel = (row.sourceRelPath ?? "").trim().replace(/^\/+/, "")
-    const matchedDoc = docByRel.get(rel)
-    const sourcePath = matchedDoc ? matchedDoc.path : rel ? `${normRoot}/${rel}` : undefined
+
+    const matchedDoc = rel ? docByRel.get(rel) : undefined
+    const rawStatus = normalizeLlmStatus(row.status ?? "")
+    const aged = applyDateAgingToStatus(
+      rawStatus,
+      matchedDoc?.recordDate,
+      todayStr,
+      evidence || `AI 依据个人记录判断为「${TODO_STATUS_META[rawStatus].label}」`,
+    )
+
+    const sourcePath = matchedDoc
+      ? matchedDoc.file.path
+      : rel
+        ? `${normRoot}/${rel}`
+        : undefined
     const sourceLabel = matchedDoc
-      ? matchedDoc.name.replace(/\.md$/i, "")
+      ? matchedDoc.file.name.replace(/\.md$/i, "")
       : rel
         ? rel.split("/").pop()?.replace(/\.md$/i, "")
-        : "知识库推测"
+        : "个人记录推测"
 
     merged.set(key, {
       id: `ai-${key}`,
       title,
-      status,
-      evidence: (row.evidence ?? "").trim() || `AI 依据知识库判断为「${TODO_STATUS_META[status].label}」`,
+      status: aged.status,
+      evidence: aged.reason,
       sourcePath,
       sourceLabel,
+      recordDate: matchedDoc?.recordDate,
       origin: "kb-ai",
       updatedAt: now,
     })
   }
 
-  const order: Record<TodoStatus, number> = {
-    in_progress: 0,
-    not_started: 1,
-    pending_confirm: 2,
-    completed: 3,
-    closed_unnecessary: 4,
-  }
   return [...merged.values()]
-    .sort((a, b) => order[a.status] - order[b.status] || b.updatedAt - a.updatedAt)
-    .slice(0, 30)
+    .sort((a, b) => TODO_STATUS_ORDER[a.status] - TODO_STATUS_ORDER[b.status] || b.updatedAt - a.updatedAt)
+    .slice(0, 40)
 }

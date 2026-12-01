@@ -24,6 +24,7 @@ import { hasUsableLlm } from "@/lib/has-usable-llm"
 import {
   ALL_TODO_STATUSES,
   TODO_STATUS_META,
+  getLocalTodayDateStr,
   inferTodosWithLlm,
   loadPersistedTodos,
   refreshTodosFromKnowledgeBase,
@@ -150,7 +151,7 @@ export function TodayWorkbench() {
         setTodos(next)
         await savePersistedTodos(project.path, next)
         if (!silent) {
-          showNotice(`已根据知识库实时刷新 ${next.length} 项待办状态`)
+          showNotice(`已根据个人记录实时刷新 ${next.length} 项待办状态`)
         }
       } catch (err) {
         if (!silent) showNotice(`刷新待办失败：${String(err)}`)
@@ -181,7 +182,7 @@ export function TodayWorkbench() {
       })
       setTodos(next)
       await savePersistedTodos(project.path, next)
-      showNotice(`AI 已结合知识库推测并校验 ${next.length} 项今日待办`)
+      showNotice(`AI 已结合个人记录推测并校验 ${next.length} 项今日待办`)
     } catch (err) {
       showNotice(`AI 推测失败：${String(err)}`)
     } finally {
@@ -205,7 +206,8 @@ export function TodayWorkbench() {
       id: `manual-${Date.now()}`,
       title,
       status: "not_started",
-      evidence: "手动添加 · 将随知识库更新自动追踪状态",
+      evidence: "手动添加 · 将随个人记录更新自动追踪状态",
+      recordDate: getLocalTodayDateStr(),
       origin: "manual",
       updatedAt: Date.now(),
     }
@@ -284,14 +286,18 @@ export function TodayWorkbench() {
 
   const statusCounts = useMemo(() => {
     const counts: Record<TodoStatus, number> = {
-      not_started: 0,
       in_progress: 0,
+      delayed: 0,
+      incomplete: 0,
+      not_started: 0,
       pending_confirm: 0,
       completed: 0,
       closed_unnecessary: 0,
     }
     for (const item of todos) {
-      counts[item.status] += 1
+      if (item.status in counts) {
+        counts[item.status] += 1
+      }
     }
     return counts
   }, [todos])
@@ -352,7 +358,11 @@ export function TodayWorkbench() {
   }
 
   const activeTodoCount =
-    statusCounts.not_started + statusCounts.in_progress + statusCounts.pending_confirm
+    statusCounts.in_progress +
+    statusCounts.delayed +
+    statusCounts.incomplete +
+    statusCounts.not_started +
+    statusCounts.pending_confirm
 
   return (
     <div className="h-full overflow-y-auto bg-background">
@@ -478,7 +488,7 @@ export function TodayWorkbench() {
 
         {/* Main 2-Column Workbench */}
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-          {/* LEFT COLUMN: Knowledge-Base Inferred Smart Todos with 5 Live Statuses */}
+          {/* LEFT COLUMN: Personal Smart Todos (raw/sources/** only) with 7 Live Statuses */}
           <div className="flex flex-col gap-5 lg:col-span-7">
             <section className="rounded-2xl border border-border/80 bg-card p-5 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -489,7 +499,7 @@ export function TodayWorkbench() {
                   <div>
                     <h2 className="text-sm font-semibold text-foreground">今日待办</h2>
                     <p className="text-[11px] text-muted-foreground">
-                      基于个人记录推测你的当日工作与生活待办，并实时刷新状态
+                      仅扫描 raw/sources 个人记录，按日期与语义自动维护 7 种个人工作与生活待办状态
                     </p>
                   </div>
                 </div>
@@ -499,7 +509,7 @@ export function TodayWorkbench() {
                     onClick={() => void runLocalTodoRefresh(false)}
                     disabled={refreshingTodos}
                     className="flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground/85 transition-colors hover:border-primary/40 hover:text-primary disabled:opacity-50"
-                    title="扫描知识库最新内容并刷新待办状态"
+                    title="扫描 raw/sources 个人记录并按日期与语义刷新 7 种待办状态"
                   >
                     <RefreshCw className={`h-3 w-3 ${refreshingTodos ? "animate-spin" : ""}`} />
                     <span>刷新状态</span>
@@ -509,7 +519,7 @@ export function TodayWorkbench() {
                     onClick={handleAiInferTodos}
                     disabled={inferringAiTodos}
                     className="flex items-center gap-1 rounded-lg bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary transition-colors hover:bg-primary/18 disabled:opacity-50"
-                    title="调用大模型结合知识库深度推测今日待办与最新进展"
+                    title="调用大模型结合 raw/sources 个人记录推测本人工作与生活待办"
                   >
                     <Wand2 className={`h-3 w-3 ${inferringAiTodos ? "animate-pulse" : ""}`} />
                     <span>{inferringAiTodos ? "AI 推测中..." : "AI 推测与校验"}</span>
@@ -517,7 +527,7 @@ export function TodayWorkbench() {
                 </div>
               </div>
 
-              {/* 5-State Filter Bar */}
+              {/* 7-State Filter Bar */}
               <div className="mt-4 flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
@@ -564,7 +574,7 @@ export function TodayWorkbench() {
                       void handleAddManualTodo()
                     }
                   }}
-                  placeholder="补充一条今日待办（回车添加，后续也会随知识库更新自动追踪状态）..."
+                  placeholder="补充一条个人待办（回车添加，后续将随 raw/sources 个人记录自动追踪状态）..."
                   className="min-w-0 flex-1 rounded-xl border border-border/80 bg-background/80 px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary/50 focus:outline-none"
                 />
                 <button
@@ -608,6 +618,11 @@ export function TodayWorkbench() {
                             )}
                           </div>
                           <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                            {item.recordDate && (
+                              <span className="shrink-0 rounded bg-muted/80 px-1.5 py-0.2 text-[10px] font-medium text-muted-foreground">
+                                {item.recordDate}
+                              </span>
+                            )}
                             {item.evidence && <span className="truncate">{item.evidence}</span>}
                             {item.sourcePath && item.sourceLabel && (
                               <button

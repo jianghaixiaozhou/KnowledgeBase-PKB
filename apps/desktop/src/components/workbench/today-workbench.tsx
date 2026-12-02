@@ -44,6 +44,7 @@ import {
 } from "@/lib/sag-index"
 import { getCloudSyncStatus, runCloudSyncNow, type CloudSyncStatus } from "@/lib/cloud-sync"
 import { normalizePath } from "@/lib/path-utils"
+import { TiltCard } from "@/components/ui/tilt-card"
 import type { FileNode } from "@/types/wiki"
 
 interface FlatFileItem {
@@ -379,7 +380,7 @@ export function TodayWorkbench() {
     statusCounts.pending_confirm
 
   return (
-    <div className="h-full overflow-y-auto bg-background">
+    <div className="canvas-25d h-full overflow-y-auto">
       <div className="mx-auto flex max-w-6xl flex-col gap-5 px-6 py-6">
         {/* Top Greeting & Quick Action Header */}
         <div className="flex flex-wrap items-end justify-between gap-4">
@@ -410,7 +411,7 @@ export function TodayWorkbench() {
             <button
               type="button"
               onClick={() => setActiveView("chat")}
-              className="flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-2 text-xs font-medium text-primary-foreground shadow-xs transition-opacity hover:opacity-92"
+              className="btn-25d-primary flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-2 text-xs font-medium text-primary-foreground"
             >
               <MessageSquare className="h-3.5 w-3.5" />
               <span>向 AI 提问</span>
@@ -418,7 +419,7 @@ export function TodayWorkbench() {
             <button
               type="button"
               onClick={() => setActiveView("wiki")}
-              className="flex items-center gap-1.5 rounded-xl border border-border bg-card px-3 py-2 text-xs font-medium text-foreground/85 transition-colors hover:border-primary/40 hover:text-primary"
+              className="btn-25d-secondary flex items-center gap-1.5 rounded-xl border border-border px-3 py-2 text-xs font-medium text-foreground/85 hover:border-primary/40 hover:text-primary"
             >
               <BookOpen className="h-3.5 w-3.5" />
               <span>浏览知识库</span>
@@ -427,7 +428,7 @@ export function TodayWorkbench() {
               type="button"
               onClick={handleSyncCloudNow}
               disabled={syncingCloud}
-              className="flex items-center gap-1.5 rounded-xl border border-border bg-card px-3 py-2 text-xs font-medium text-foreground/85 transition-colors hover:border-primary/40 hover:text-primary disabled:opacity-50"
+              className="btn-25d-secondary flex items-center gap-1.5 rounded-xl border border-border px-3 py-2 text-xs font-medium text-foreground/85 hover:border-primary/40 hover:text-primary disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${syncingCloud ? "animate-spin" : ""}`} />
               <span>{cloudStatus?.enabled ? "同步云端" : "同步设置"}</span>
@@ -437,24 +438,24 @@ export function TodayWorkbench() {
 
         {/* Compact KPI Strip */}
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <button
+          <TiltCard
             type="button"
             onClick={() => setStatusFilter("active")}
-            className="flex items-center justify-between rounded-2xl border border-border/80 bg-card px-4 py-3 text-left transition-all hover:border-primary/35 hover:shadow-xs"
+            className="surface-25d-tile flex items-center justify-between rounded-2xl px-4 py-3.5 text-left"
           >
             <div>
               <div className="text-[11px] font-medium text-muted-foreground">待处理今日待办</div>
               <div className="mt-0.5 text-xl font-semibold text-foreground">{activeTodoCount}</div>
             </div>
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-primary/8 text-primary">
+            <div className="icon-well-25d flex h-9 w-9 items-center justify-center rounded-xl bg-primary/8 text-primary">
               <ListChecks className="h-4 w-4" />
             </div>
-          </button>
+          </TiltCard>
 
-          <button
+          <TiltCard
             type="button"
             onClick={() => setActiveView("wiki")}
-            className="flex items-center justify-between rounded-2xl border border-border/80 bg-card px-4 py-3 text-left transition-all hover:border-primary/35 hover:shadow-xs"
+            className="surface-25d-tile flex items-center justify-between rounded-2xl px-4 py-3.5 text-left"
           >
             <div>
               <div className="text-[11px] font-medium text-muted-foreground">Wiki 页面</div>
@@ -462,15 +463,15 @@ export function TodayWorkbench() {
                 {sagStatus?.wikiCount ?? wikiFiles.length}
               </div>
             </div>
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+            <div className="icon-well-25d flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
               <FileText className="h-4 w-4" />
             </div>
-          </button>
+          </TiltCard>
 
-          <button
+          <TiltCard
             type="button"
             onClick={() => setActiveView("sources")}
-            className="flex items-center justify-between rounded-2xl border border-border/80 bg-card px-4 py-3 text-left transition-all hover:border-primary/35 hover:shadow-xs"
+            className="surface-25d-tile flex items-center justify-between rounded-2xl px-4 py-3.5 text-left"
           >
             <div>
               <div className="text-[11px] font-medium text-muted-foreground">已接入资料</div>
@@ -478,15 +479,15 @@ export function TodayWorkbench() {
                 {sagStatus?.sourceCount ?? 0}
               </div>
             </div>
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400">
+            <div className="icon-well-25d flex h-9 w-9 items-center justify-center rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400">
               <Inbox className="h-4 w-4" />
             </div>
-          </button>
+          </TiltCard>
 
-          <button
+          <TiltCard
             type="button"
             onClick={() => setActiveView("review")}
-            className="flex items-center justify-between rounded-2xl border border-border/80 bg-card px-4 py-3 text-left transition-all hover:border-primary/35 hover:shadow-xs"
+            className="surface-25d-tile flex items-center justify-between rounded-2xl px-4 py-3.5 text-left"
           >
             <div>
               <div className="text-[11px] font-medium text-muted-foreground">待审核事项</div>
@@ -494,20 +495,20 @@ export function TodayWorkbench() {
                 {pendingReviews.length}
               </div>
             </div>
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-indigo-500/10 text-primary">
+            <div className="icon-well-25d flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-500/10 text-primary">
               <AlertCircle className="h-4 w-4" />
             </div>
-          </button>
+          </TiltCard>
         </div>
 
         {/* Main 2-Column Workbench */}
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
           {/* LEFT COLUMN: Personal Smart Todos (raw/sources/** only) with 7 Live Statuses */}
           <div className="flex flex-col gap-5 lg:col-span-7">
-            <section className="rounded-2xl border border-border/80 bg-card p-5 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+            <section className="surface-25d rounded-2xl p-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                  <span className="icon-well-25d flex h-8 w-8 items-center justify-center rounded-xl bg-primary/10 text-primary">
                     <ListChecks className="h-4 w-4" />
                   </span>
                   <div>
@@ -522,7 +523,7 @@ export function TodayWorkbench() {
                     type="button"
                     onClick={() => void runLocalTodoRefresh(false)}
                     disabled={refreshingTodos}
-                    className="flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground/85 transition-colors hover:border-primary/40 hover:text-primary disabled:opacity-50"
+                    className="btn-25d-secondary flex items-center gap-1 rounded-lg border border-border px-2.5 py-1 text-xs font-medium text-foreground/85 hover:border-primary/40 hover:text-primary disabled:opacity-50"
                     title="扫描 raw/sources 个人记录并按日期与语义刷新 7 种待办状态"
                   >
                     <RefreshCw className={`h-3 w-3 ${refreshingTodos ? "animate-spin" : ""}`} />
@@ -557,7 +558,7 @@ export function TodayWorkbench() {
                 <button
                   type="button"
                   onClick={() => setStatusFilter("active")}
-                  className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                  className={`pill-25d rounded-full px-2.5 py-1 text-[11px] font-medium ${
                     statusFilter === "active"
                       ? "bg-foreground text-background"
                       : "bg-muted/70 text-muted-foreground hover:text-foreground"
@@ -568,7 +569,7 @@ export function TodayWorkbench() {
                 <button
                   type="button"
                   onClick={() => setStatusFilter("all")}
-                  className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                  className={`pill-25d rounded-full px-2.5 py-1 text-[11px] font-medium ${
                     statusFilter === "all"
                       ? "bg-foreground text-background"
                       : "bg-muted/70 text-muted-foreground hover:text-foreground"
@@ -584,7 +585,7 @@ export function TodayWorkbench() {
                       key={st}
                       type="button"
                       onClick={() => setStatusFilter(st)}
-                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                      className={`pill-25d inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium ${
                         active
                           ? meta.badgeClass
                           : "border-transparent bg-muted/60 text-muted-foreground hover:text-foreground"
@@ -611,13 +612,13 @@ export function TodayWorkbench() {
                     }
                   }}
                   placeholder="补充一条个人待办（回车添加，后续将随 raw/sources 个人记录自动追踪状态）..."
-                  className="min-w-0 flex-1 rounded-xl border border-border/80 bg-background/80 px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary/50 focus:outline-none"
+                  className="inset-25d min-w-0 flex-1 rounded-xl px-3.5 py-2 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary/50 focus:outline-none"
                 />
                 <button
                   type="button"
                   onClick={() => void handleAddManualTodo()}
                   disabled={!newTodoText.trim()}
-                  className="flex h-8 shrink-0 items-center gap-1 rounded-xl border border-border bg-card px-3 text-xs font-medium text-foreground/85 transition-colors hover:border-primary/40 hover:text-primary disabled:opacity-45"
+                  className="btn-25d-secondary flex h-8 shrink-0 items-center gap-1 rounded-xl border border-border px-3 text-xs font-medium text-foreground/85 hover:border-primary/40 hover:text-primary disabled:opacity-45"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   <span>添加</span>
@@ -634,7 +635,7 @@ export function TodayWorkbench() {
                     return (
                       <div
                         key={item.id}
-                        className="group flex items-start justify-between gap-3 rounded-xl border border-border/70 bg-background/70 px-3.5 py-2.5 transition-colors hover:border-primary/30"
+                        className="row-25d group flex items-start justify-between gap-3 rounded-xl border border-border/80 px-3.5 py-2.5 hover:border-primary/35"
                       >
                         <div className="min-w-0 flex-1 space-y-1">
                           <div className="flex flex-wrap items-center gap-2">
@@ -729,10 +730,10 @@ export function TodayWorkbench() {
           {/* RIGHT COLUMN: Dynamic Governance Attention Status + Recently Active Wiki */}
           <div className="flex flex-col gap-5 lg:col-span-5">
             {/* Dynamic Governance & Attention Status */}
-            <section className="rounded-2xl border border-border/80 bg-card p-5 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+            <section className="surface-25d rounded-2xl p-5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-500/12 text-primary">
+                  <span className="icon-well-25d flex h-8 w-8 items-center justify-center rounded-xl bg-indigo-500/12 text-primary">
                     <ShieldCheck className="h-4 w-4" />
                   </span>
                   <div>
@@ -746,7 +747,7 @@ export function TodayWorkbench() {
                   type="button"
                   onClick={handleRunGovernance}
                   disabled={runningGovernance}
-                  className="flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground/85 transition-colors hover:border-primary/40 hover:text-primary disabled:opacity-50"
+                  className="btn-25d-secondary flex items-center gap-1 rounded-lg border border-border px-2.5 py-1 text-xs font-medium text-foreground/85 hover:border-primary/40 hover:text-primary disabled:opacity-50"
                 >
                   {runningGovernance ? (
                     <RefreshCw className="h-3 w-3 animate-spin" />
@@ -757,7 +758,7 @@ export function TodayWorkbench() {
                 </button>
               </div>
 
-              <div className="mt-4 flex items-center justify-between rounded-xl border border-border/70 bg-background/70 px-3.5 py-2.5">
+              <div className="inset-25d mt-4 flex items-center justify-between rounded-xl px-3.5 py-2.5">
                 <div className="flex items-center gap-2">
                   <span
                     className={`h-2 w-2 rounded-full ${
@@ -781,7 +782,7 @@ export function TodayWorkbench() {
                 <button
                   type="button"
                   onClick={() => setActiveView("lint")}
-                  className="rounded-xl border border-border/70 bg-background/60 p-2.5 text-center transition-colors hover:border-primary/35"
+                  className="row-25d rounded-xl border border-border/80 p-2.5 text-center hover:border-primary/35"
                 >
                   <div className="text-base font-semibold text-foreground">
                     {attentionReport?.knowledgeGaps.length ?? 0}
@@ -791,7 +792,7 @@ export function TodayWorkbench() {
                 <button
                   type="button"
                   onClick={() => setActiveView("lint")}
-                  className="rounded-xl border border-border/70 bg-background/60 p-2.5 text-center transition-colors hover:border-primary/35"
+                  className="row-25d rounded-xl border border-border/80 p-2.5 text-center hover:border-primary/35"
                 >
                   <div className="flex items-center justify-center gap-1 text-base font-semibold text-foreground">
                     <Link2 className="h-3.5 w-3.5 text-primary/70" />
@@ -802,7 +803,7 @@ export function TodayWorkbench() {
                 <button
                   type="button"
                   onClick={() => setActiveView("review")}
-                  className="rounded-xl border border-border/70 bg-background/60 p-2.5 text-center transition-colors hover:border-primary/35"
+                  className="row-25d rounded-xl border border-border/80 p-2.5 text-center hover:border-primary/35"
                 >
                   <div className="text-base font-semibold text-amber-600 dark:text-amber-400">
                     {pendingReviews.length}
@@ -845,10 +846,10 @@ export function TodayWorkbench() {
             </section>
 
             {/* Recently Active Wiki Pages */}
-            <section className="rounded-2xl border border-border/80 bg-card p-5 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+            <section className="surface-25d rounded-2xl p-5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-500/12 text-emerald-600 dark:text-emerald-400">
+                  <span className="icon-well-25d flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-500/12 text-emerald-600 dark:text-emerald-400">
                     <BookOpen className="h-4 w-4" />
                   </span>
                   <div>

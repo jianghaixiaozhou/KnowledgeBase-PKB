@@ -2,10 +2,13 @@ package local.weixindigest;
 
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -16,16 +19,24 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+/**
+ * ArkMind Mobile 2.5D Tactile Paper Craft Design System.
+ * Uses multi-layer physical bottom lips, top specular bevels, and recessed wells
+ * to give cards, buttons, pills, and inputs genuine Z-axis depth without GPU overhead.
+ */
 final class UiStyle {
-    static final int BG_PAGE = 0xFFFAF8F4;
+    static final int BG_PAGE = 0xFFF7F4EE;
     static final int BG_CARD = 0xFFFFFFFF;
-    static final int BG_SUBTLE = 0xFFF3F0E8;
-    static final int BG_INPUT = 0xFFFAF8F4;
-    static final int BORDER = 0xFFE5E0D5;
-    static final int HAIRLINE = 0xFFEDE8DF;
+    static final int BG_SUBTLE = 0xFFEEEAE0;
+    static final int BG_INPUT = 0xFFF5F2EA;
+    static final int BORDER = 0xFFE2DCD0;
+    static final int BORDER_LIP = 0xFFD2C9B8;
+    static final int HAIRLINE = 0xFFECE7DD;
 
     static final int PRIMARY = 0xFF3B4FE4;
+    static final int PRIMARY_LIP = 0xFF2534B0;
     static final int PRIMARY_SOFT = 0xFFEEF0FD;
+    static final int PRIMARY_SOFT_LIP = 0xFFC8D0F8;
     static final int PRIMARY_BORDER = 0xFFD2D8FA;
     static final int PRIMARY_TEXT = 0xFF2B3CC7;
     static final int PRIMARY_RIPPLE = 0x1A3B4FE4;
@@ -64,6 +75,22 @@ final class UiStyle {
                 TypedValue.COMPLEX_UNIT_DIP, value, ctx.getResources().getDisplayMetrics()));
     }
 
+    static int darkenColor(int color, float factor) {
+        int a = Color.alpha(color);
+        int r = Math.max(0, Math.min(255, Math.round(Color.red(color) * factor)));
+        int g = Math.max(0, Math.min(255, Math.round(Color.green(color) * factor)));
+        int b = Math.max(0, Math.min(255, Math.round(Color.blue(color) * factor)));
+        return Color.argb(a, r, g, b);
+    }
+
+    static int lightenColor(int color, float ratio) {
+        int a = Color.alpha(color);
+        int r = Math.round(Color.red(color) + (255 - Color.red(color)) * ratio);
+        int g = Math.round(Color.green(color) + (255 - Color.green(color)) * ratio);
+        int b = Math.round(Color.blue(color) + (255 - Color.blue(color)) * ratio);
+        return Color.argb(a, Math.min(255, r), Math.min(255, g), Math.min(255, b));
+    }
+
     static Drawable rounded(Context ctx, int fillColor, int strokeColor, int strokeDp, int radiusDp) {
         GradientDrawable d = new GradientDrawable();
         d.setColor(fillColor);
@@ -72,6 +99,111 @@ final class UiStyle {
             d.setStroke(dp(ctx, strokeDp), strokeColor);
         }
         return d;
+    }
+
+    /**
+     * Builds a raised 2.5D tactile paper surface with a physical bottom thickness lip,
+     * crisp border, and subtle top specular highlight bevel.
+     */
+    static Drawable tactile25dSurface(
+            Context ctx,
+            int fillColor,
+            int lipColor,
+            int strokeColor,
+            int lipDp,
+            int radiusDp) {
+        int rad = dp(ctx, radiusDp);
+        int lipPx = dp(ctx, lipDp);
+        int strokePx = dp(ctx, 1);
+
+        // Layer 0: physical bottom thickness lip
+        GradientDrawable lip = new GradientDrawable();
+        lip.setColor(lipColor);
+        lip.setCornerRadius(rad);
+
+        // Layer 1: top face with vertical subtle paper-light gradient + border
+        GradientDrawable face = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{lightenColor(fillColor, 0.25f), fillColor});
+        face.setCornerRadius(rad);
+        if (strokeColor != 0) {
+            face.setStroke(strokePx, strokeColor);
+        }
+
+        LayerDrawable ld = new LayerDrawable(new Drawable[]{lip, face});
+        ld.setLayerInset(0, 0, lipPx, 0, 0);
+        ld.setLayerInset(1, 0, 0, 0, lipPx);
+        return ld;
+    }
+
+    /**
+     * Builds an interactive 2.5D keycap button drawable that visibly presses down
+     * (collapsing its physical bottom lip) when touched.
+     */
+    static Drawable tactile25dButton(
+            Context ctx,
+            int fillColor,
+            int lipColor,
+            int strokeColor,
+            int lipDp,
+            int radiusDp,
+            int rippleColor) {
+        int rad = dp(ctx, radiusDp);
+        int lipPx = dp(ctx, lipDp);
+        int pressedLipPx = Math.max(1, dp(ctx, 1));
+        int strokePx = dp(ctx, 1);
+
+        // Unpressed raised state
+        Drawable raised = tactile25dSurface(ctx, fillColor, lipColor, strokeColor, lipDp, radiusDp);
+
+        // Pressed depressed state (shifted down by lipPx - pressedLipPx)
+        GradientDrawable pLip = new GradientDrawable();
+        pLip.setColor(lipColor);
+        pLip.setCornerRadius(rad);
+
+        GradientDrawable pFace = new GradientDrawable();
+        pFace.setColor(darkenColor(fillColor, 0.96f));
+        pFace.setCornerRadius(rad);
+        if (strokeColor != 0) {
+            pFace.setStroke(strokePx, strokeColor);
+        }
+
+        LayerDrawable pressed = new LayerDrawable(new Drawable[]{pLip, pFace});
+        int shift = Math.max(0, lipPx - pressedLipPx);
+        pressed.setLayerInset(0, 0, lipPx, 0, 0);
+        pressed.setLayerInset(1, 0, shift, 0, pressedLipPx);
+
+        StateListDrawable states = new StateListDrawable();
+        states.addState(new int[]{android.R.attr.state_pressed}, pressed);
+        states.addState(new int[]{}, raised);
+
+        GradientDrawable mask = new GradientDrawable();
+        mask.setColor(0xFFFFFFFF);
+        mask.setCornerRadius(rad);
+        return new RippleDrawable(ColorStateList.valueOf(rippleColor), states, mask);
+    }
+
+    /**
+     * Builds a recessed 2.5D paper well (sunken surface with top inner shadow rim)
+     * for inputs, segmented tracks, and empty states.
+     */
+    static Drawable recessedWell(Context ctx, int fillColor, int shadowRimColor, int radiusDp) {
+        int rad = dp(ctx, radiusDp);
+        int rimPx = dp(ctx, 2);
+
+        GradientDrawable rim = new GradientDrawable();
+        rim.setColor(shadowRimColor);
+        rim.setCornerRadius(rad);
+
+        GradientDrawable inner = new GradientDrawable();
+        inner.setColor(fillColor);
+        inner.setCornerRadius(rad);
+        inner.setStroke(dp(ctx, 1), BORDER);
+
+        LayerDrawable ld = new LayerDrawable(new Drawable[]{rim, inner});
+        ld.setLayerInset(0, 0, 0, 0, 0);
+        ld.setLayerInset(1, 0, rimPx, 0, 0);
+        return ld;
     }
 
     static Drawable rippleRounded(
@@ -86,10 +218,10 @@ final class UiStyle {
     static LinearLayout createCard(Context ctx) {
         LinearLayout card = new LinearLayout(ctx);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(rounded(ctx, BG_CARD, BORDER, 1, 18));
+        card.setBackground(tactile25dSurface(ctx, BG_CARD, BORDER_LIP, BORDER, 3, 18));
         int p = dp(ctx, 16);
-        card.setPadding(p, p, p, p);
-        card.setElevation(0f);
+        card.setPadding(p, p, p, p + dp(ctx, 2));
+        card.setElevation(dp(ctx, 3));
         return card;
     }
 
@@ -129,11 +261,12 @@ final class UiStyle {
         b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
         b.setTypeface(Typeface.DEFAULT_BOLD);
         b.setTextColor(0xFFFFFFFF);
-        b.setBackground(rippleRounded(ctx, PRIMARY, 0, 0, 13, 0x2EFFFFFF));
+        b.setBackground(tactile25dButton(ctx, PRIMARY, PRIMARY_LIP, 0, 3, 13, 0x2EFFFFFF));
         b.setStateListAnimator(null);
-        b.setMinHeight(dp(ctx, 46));
-        b.setMinimumHeight(dp(ctx, 46));
-        b.setPadding(dp(ctx, 14), dp(ctx, 10), dp(ctx, 14), dp(ctx, 10));
+        b.setElevation(dp(ctx, 2));
+        b.setMinHeight(dp(ctx, 48));
+        b.setMinimumHeight(dp(ctx, 48));
+        b.setPadding(dp(ctx, 14), dp(ctx, 9), dp(ctx, 14), dp(ctx, 12));
         return b;
     }
 
@@ -146,11 +279,12 @@ final class UiStyle {
         b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         b.setTypeface(Typeface.DEFAULT_BOLD);
         b.setTextColor(PRIMARY_TEXT);
-        b.setBackground(rippleRounded(ctx, PRIMARY_SOFT, 0, 0, 13, PRIMARY_RIPPLE));
+        b.setBackground(tactile25dButton(
+                ctx, PRIMARY_SOFT, PRIMARY_SOFT_LIP, PRIMARY_BORDER, 3, 13, PRIMARY_RIPPLE));
         b.setStateListAnimator(null);
-        b.setMinHeight(dp(ctx, 44));
-        b.setMinimumHeight(dp(ctx, 44));
-        b.setPadding(dp(ctx, 12), dp(ctx, 9), dp(ctx, 12), dp(ctx, 9));
+        b.setMinHeight(dp(ctx, 46));
+        b.setMinimumHeight(dp(ctx, 46));
+        b.setPadding(dp(ctx, 12), dp(ctx, 8), dp(ctx, 12), dp(ctx, 11));
         return b;
     }
 
@@ -163,11 +297,12 @@ final class UiStyle {
         b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         b.setTypeface(Typeface.DEFAULT_BOLD);
         b.setTextColor(TEXT_PRIMARY);
-        b.setBackground(rippleRounded(ctx, BG_CARD, BORDER, 1, 13, PRIMARY_RIPPLE));
+        b.setBackground(tactile25dButton(
+                ctx, BG_CARD, BORDER_LIP, BORDER, 3, 13, PRIMARY_RIPPLE));
         b.setStateListAnimator(null);
-        b.setMinHeight(dp(ctx, 44));
-        b.setMinimumHeight(dp(ctx, 44));
-        b.setPadding(dp(ctx, 12), dp(ctx, 9), dp(ctx, 12), dp(ctx, 9));
+        b.setMinHeight(dp(ctx, 46));
+        b.setMinimumHeight(dp(ctx, 46));
+        b.setPadding(dp(ctx, 12), dp(ctx, 8), dp(ctx, 12), dp(ctx, 11));
         return b;
     }
 
@@ -180,13 +315,14 @@ final class UiStyle {
         b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         b.setTypeface(Typeface.DEFAULT_BOLD);
         b.setTextColor(TEXT_SECONDARY);
-        b.setBackground(rippleRounded(ctx, BG_SUBTLE, 0, 0, 16, PRIMARY_RIPPLE));
+        b.setBackground(tactile25dButton(
+                ctx, BG_CARD, BORDER_LIP, BORDER, 2, 16, PRIMARY_RIPPLE));
         b.setStateListAnimator(null);
-        b.setMinHeight(dp(ctx, 30));
-        b.setMinimumHeight(dp(ctx, 30));
+        b.setMinHeight(dp(ctx, 32));
+        b.setMinimumHeight(dp(ctx, 32));
         b.setMinWidth(0);
         b.setMinimumWidth(0);
-        b.setPadding(dp(ctx, 11), dp(ctx, 4), dp(ctx, 11), dp(ctx, 4));
+        b.setPadding(dp(ctx, 11), dp(ctx, 4), dp(ctx, 11), dp(ctx, 6));
         return b;
     }
 
@@ -196,8 +332,9 @@ final class UiStyle {
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         tv.setTextColor(textColor);
-        tv.setBackground(rounded(ctx, bgColor, 0, 0, 20));
-        tv.setPadding(dp(ctx, 10), dp(ctx, 4), dp(ctx, 10), dp(ctx, 4));
+        int lipColor = Color.alpha(bgColor) < 200 ? BORDER_LIP : darkenColor(bgColor, 0.86f);
+        tv.setBackground(tactile25dSurface(ctx, bgColor, lipColor, 0, 2, 20));
+        tv.setPadding(dp(ctx, 10), dp(ctx, 4), dp(ctx, 10), dp(ctx, 6));
         tv.setMaxLines(1);
         tv.setEllipsize(TextUtils.TruncateAt.END);
         return tv;
@@ -207,9 +344,9 @@ final class UiStyle {
         LinearLayout box = new LinearLayout(ctx);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER_HORIZONTAL);
-        box.setBackground(rounded(ctx, BG_SUBTLE, 0, 0, 12));
+        box.setBackground(recessedWell(ctx, BG_SUBTLE, BORDER_LIP, 14));
         int p = dp(ctx, 16);
-        box.setPadding(p, p, p, p);
+        box.setPadding(p, p + dp(ctx, 2), p, p);
 
         TextView titleTv = new TextView(ctx);
         titleTv.setText(title);
@@ -262,8 +399,8 @@ final class UiStyle {
         et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
         et.setTextColor(TEXT_PRIMARY);
         et.setHintTextColor(TEXT_MUTED);
-        et.setBackground(rounded(ctx, BG_INPUT, BORDER, 1, 11));
-        et.setPadding(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 10));
+        et.setBackground(recessedWell(ctx, BG_INPUT, BORDER_LIP, 12));
+        et.setPadding(dp(ctx, 12), dp(ctx, 11), dp(ctx, 12), dp(ctx, 10));
         et.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
         LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -274,7 +411,7 @@ final class UiStyle {
     static LinearLayout.LayoutParams cardParams(Context ctx) {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.setMargins(0, 0, 0, dp(ctx, 12));
+        lp.setMargins(0, 0, 0, dp(ctx, 13));
         return lp;
     }
 
@@ -284,16 +421,17 @@ final class UiStyle {
         et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
         et.setTextColor(TEXT_PRIMARY);
         et.setHintTextColor(TEXT_MUTED);
-        et.setBackground(rounded(ctx, BG_INPUT, BORDER, 1, 12));
-        et.setPadding(dp(ctx, 14), dp(ctx, 11), dp(ctx, 14), dp(ctx, 11));
+        et.setBackground(recessedWell(ctx, BG_INPUT, BORDER_LIP, 12));
+        et.setPadding(dp(ctx, 14), dp(ctx, 12), dp(ctx, 14), dp(ctx, 11));
         return et;
     }
 
     static LinearLayout createDialogCard(Context ctx, String titleText, String badgeText) {
         LinearLayout card = new LinearLayout(ctx);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(rounded(ctx, BG_CARD, BORDER, 1, 20));
-        card.setPadding(dp(ctx, 20), dp(ctx, 18), dp(ctx, 20), dp(ctx, 18));
+        card.setBackground(tactile25dSurface(ctx, BG_CARD, BORDER_LIP, BORDER, 4, 20));
+        card.setPadding(dp(ctx, 20), dp(ctx, 18), dp(ctx, 20), dp(ctx, 20));
+        card.setElevation(dp(ctx, 6));
 
         LinearLayout header = new LinearLayout(ctx);
         header.setOrientation(LinearLayout.HORIZONTAL);
@@ -306,12 +444,7 @@ final class UiStyle {
         header.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         if (badgeText != null && !badgeText.isEmpty()) {
-            TextView badge = new TextView(ctx);
-            badge.setText(badgeText);
-            badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
-            badge.setTextColor(PRIMARY_TEXT);
-            badge.setBackground(rounded(ctx, PRIMARY_SOFT, PRIMARY_BORDER, 1, 10));
-            badge.setPadding(dp(ctx, 8), dp(ctx, 3), dp(ctx, 8), dp(ctx, 3));
+            TextView badge = createPillBadge(ctx, badgeText, PRIMARY_SOFT, PRIMARY_TEXT);
             header.addView(badge);
         }
         LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(

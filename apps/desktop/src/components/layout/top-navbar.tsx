@@ -206,10 +206,10 @@ export function TopNavbar() {
   return (
     <TooltipProvider delay={280}>
       {/* Compact Single-Row 44px Top Navigation Bar (saves 44px vertical space) */}
-      <header className="flex h-11 shrink-0 select-none items-center justify-between gap-2 border-b border-border bg-card/95 px-3 backdrop-blur-xs">
+      <header className="nav-25d flex h-11 shrink-0 select-none items-center justify-between gap-2 border-b border-border bg-card/95 px-3 backdrop-blur-xs">
         {/* Left: Primary Tabs + Active Group Sub-Tabs inline on a single row */}
         <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto">
-          <nav className="flex shrink-0 items-center gap-0.5 rounded-lg bg-muted/65 p-0.5 ring-1 ring-border/50">
+          <nav className="inset-25d flex shrink-0 items-center gap-0.5 rounded-lg p-0.5">
             {primaryTabs.map(({ id, label, defaultView, icon: Icon, badge }) => {
               const isActive = primaryGroup === id
               return (

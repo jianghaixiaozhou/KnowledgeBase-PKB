@@ -591,8 +591,8 @@ public final class SetupActivity extends Activity {
     private LinearLayout createSegmentedTrack() {
         LinearLayout track = new LinearLayout(this);
         track.setOrientation(LinearLayout.HORIZONTAL);
-        track.setBackground(UiStyle.rounded(this, UiStyle.BG_SUBTLE, 0, 0, 13));
-        track.setPadding(dp(3), dp(3), dp(3), dp(3));
+        track.setBackground(UiStyle.recessedWell(this, UiStyle.BG_SUBTLE, UiStyle.BORDER_LIP, 14));
+        track.setPadding(dp(4), dp(5), dp(4), dp(4));
         return track;
     }
 
@@ -601,11 +601,14 @@ public final class SetupActivity extends Activity {
             boolean active = e.getKey().equals(activeKey);
             TextView tv = e.getValue();
             if (active) {
-                tv.setBackground(UiStyle.rounded(this, UiStyle.BG_CARD, UiStyle.HAIRLINE, 1, 10));
+                tv.setBackground(UiStyle.tactile25dSurface(
+                        this, UiStyle.BG_CARD, UiStyle.BORDER_LIP, UiStyle.BORDER, 2, 10));
+                tv.setElevation(dp(2));
                 tv.setTextColor(UiStyle.PRIMARY);
                 tv.setTypeface(Typeface.DEFAULT_BOLD);
             } else {
                 tv.setBackgroundColor(0x00000000);
+                tv.setElevation(0f);
                 tv.setTextColor(UiStyle.TEXT_SECONDARY);
                 tv.setTypeface(Typeface.DEFAULT);
             }
@@ -657,9 +660,10 @@ public final class SetupActivity extends Activity {
         LinearLayout tile = new LinearLayout(this);
         tile.setOrientation(LinearLayout.VERTICAL);
         tile.setGravity(Gravity.CENTER);
-        tile.setBackground(UiStyle.rippleRounded(
-                this, bgColor, 0, 0, 14, UiStyle.PRIMARY_RIPPLE));
-        tile.setPadding(dp(6), dp(11), dp(6), dp(11));
+        tile.setBackground(UiStyle.tactile25dButton(
+                this, bgColor, UiStyle.darkenColor(bgColor, 0.87f), UiStyle.darkenColor(bgColor, 0.92f), 3, 15, UiStyle.PRIMARY_RIPPLE));
+        tile.setElevation(dp(2));
+        tile.setPadding(dp(6), dp(11), dp(6), dp(13));
         tile.setOnClickListener(listener);
 
         TextView val = new TextView(this);
@@ -5780,7 +5784,8 @@ public final class SetupActivity extends Activity {
 
     private void runSyncTodosWithDesktop(final boolean silent) {
         if (!silent) {
-            setBusy(true, "正在与电脑端双向同步 7 状态待办...");
+            setBusy(true);
+            Toast.makeText(this, "正在与电脑端双向同步 7 状态待办...", Toast.LENGTH_SHORT).show();
         }
         new Thread(new Runnable() {
             @Override
@@ -5791,7 +5796,7 @@ public final class SetupActivity extends Activity {
                     @Override
                     public void run() {
                         if (!silent) {
-                            setBusy(false, null);
+                            setBusy(false);
                             Toast.makeText(SetupActivity.this, res.message, Toast.LENGTH_LONG).show();
                         }
                         if (res.ok) {

@@ -834,7 +834,7 @@ fn normalize_todo_key(title: &str) -> String {
                         | '【'
                         | '】'
                         | '"'
-                        | '''
+                        | '\''
                         | '`'
                 )
         })
@@ -896,7 +896,7 @@ fn is_disallowed_sync_todo(item: &SyncTodoItem) -> bool {
         return true;
     }
     if let Some(sp) = item.source_path.as_deref() {
-        let norm = sp.replace('\', "/").to_lowercase();
+        let norm = sp.replace('\\', "/").to_lowercase();
         if norm.contains("/wiki/")
             || norm.starts_with("wiki/")
             || norm.ends_with("/log.md")

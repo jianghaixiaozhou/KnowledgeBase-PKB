@@ -45,6 +45,8 @@ import {
 import { getCloudSyncStatus, runCloudSyncNow, type CloudSyncStatus } from "@/lib/cloud-sync"
 import { normalizePath } from "@/lib/path-utils"
 import { TiltCard } from "@/components/ui/tilt-card"
+import { ArkMind3dDesk, type Desk3dTarget } from "@/components/workbench/arkmind-3d-desk"
+import { ArkMind3dGraphPreview } from "@/components/workbench/arkmind-3d-graph-preview"
 import type { FileNode } from "@/types/wiki"
 
 interface FlatFileItem {
@@ -379,6 +381,16 @@ export function TodayWorkbench() {
     statusCounts.not_started +
     statusCounts.pending_confirm
 
+  const handle3dDeskSelect = (target: Desk3dTarget) => {
+    if (target === "wiki") setActiveView("wiki")
+    else if (target === "chat") setActiveView("chat")
+    else if (target === "sources") setActiveView("sources")
+    else if (target === "todos") {
+      setStatusFilter("active")
+      document.getElementById("today-todos-section")?.scrollIntoView({ behavior: "smooth", block: "start" })
+    }
+  }
+
   return (
     <div className="canvas-25d h-full overflow-y-auto">
       <div className="mx-auto flex max-w-6xl flex-col gap-5 px-6 py-6">
@@ -435,6 +447,15 @@ export function TodayWorkbench() {
             </button>
           </div>
         </div>
+
+        {/* Real-Time Interactive 3D Miniature Knowledge Study (Three.js WebGL) */}
+        <ArkMind3dDesk
+          wikiCount={sagStatus?.wikiCount ?? wikiFiles.length}
+          activeTodoCount={activeTodoCount}
+          sourceCount={sagStatus?.sourceCount ?? 0}
+          syncing={syncingCloud}
+          onSelectTarget={handle3dDeskSelect}
+        />
 
         {/* Compact KPI Strip */}
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -505,7 +526,7 @@ export function TodayWorkbench() {
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
           {/* LEFT COLUMN: Personal Smart Todos (raw/sources/** only) with 7 Live Statuses */}
           <div className="flex flex-col gap-5 lg:col-span-7">
-            <section className="surface-25d rounded-2xl p-5">
+            <section id="today-todos-section" className="surface-25d rounded-2xl p-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <span className="icon-well-25d flex h-8 w-8 items-center justify-center rounded-xl bg-primary/10 text-primary">
@@ -729,6 +750,14 @@ export function TodayWorkbench() {
 
           {/* RIGHT COLUMN: Dynamic Governance Attention Status + Recently Active Wiki */}
           <div className="flex flex-col gap-5 lg:col-span-5">
+            {/* Interactive 3D Constellation Knowledge Graph Preview */}
+            <ArkMind3dGraphPreview
+              nodes={[
+                ...activeWikiList.map((w) => ({ label: w.title, weight: w.heat ?? 1 })),
+                ...(attentionReport?.hotTopics ?? []).map((t) => ({ label: t.term, weight: t.count })),
+              ]}
+              onOpenFullGraph={() => setActiveView("graph")}
+            />
             {/* Dynamic Governance & Attention Status */}
             <section className="surface-25d rounded-2xl p-5">
               <div className="flex items-center justify-between gap-2">

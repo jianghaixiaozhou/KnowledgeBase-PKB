@@ -711,7 +711,7 @@ public final class SetupActivity extends Activity {
     private TextView buildOverviewTile(
             LinearLayout row,
             String label,
-            int iconResId,
+            String iconDrawableName,
             int accentColor,
             int bgColor,
             boolean addRightMargin,
@@ -725,12 +725,15 @@ public final class SetupActivity extends Activity {
         tile.setPadding(dp(10), dp(12), dp(10), dp(14));
         tile.setOnClickListener(listener);
 
-        android.widget.ImageView iconIv = new android.widget.ImageView(this);
-        iconIv.setImageResource(iconResId);
-        iconIv.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
-        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(50), dp(50));
-        ilp.setMargins(0, 0, 0, dp(4));
-        tile.addView(iconIv, ilp);
+        int iconResId = getResources().getIdentifier(iconDrawableName, "drawable", getPackageName());
+        if (iconResId != 0) {
+            android.widget.ImageView iconIv = new android.widget.ImageView(this);
+            iconIv.setImageResource(iconResId);
+            iconIv.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(50), dp(50));
+            ilp.setMargins(0, 0, 0, dp(4));
+            tile.addView(iconIv, ilp);
+        }
 
         TextView val = new TextView(this);
         val.setText("0");
@@ -883,7 +886,7 @@ public final class SetupActivity extends Activity {
         mlp1.setMargins(0, dp(12), 0, dp(10));
 
         todayMsgMetricVal = buildOverviewTile(
-                metricsRow1, "消息", R.drawable.ic_3d_msg, UiStyle.ACCENT_MSG, UiStyle.ACCENT_MSG_BG, true,
+                metricsRow1, "消息", "ic_3d_msg", UiStyle.ACCENT_MSG, UiStyle.ACCENT_MSG_BG, true,
                 new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
@@ -891,7 +894,7 @@ public final class SetupActivity extends Activity {
                     }
                 });
         todayPhotoMetricVal = buildOverviewTile(
-                metricsRow1, "小计", R.drawable.ic_3d_photo, UiStyle.ACCENT_PHOTO, UiStyle.ACCENT_PHOTO_BG, false,
+                metricsRow1, "小计", "ic_3d_photo", UiStyle.ACCENT_PHOTO, UiStyle.ACCENT_PHOTO_BG, false,
                 new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
@@ -908,7 +911,7 @@ public final class SetupActivity extends Activity {
         mlp2.setMargins(0, 0, 0, dp(12));
 
         todayMealMetricVal = buildOverviewTile(
-                metricsRow2, "饮食", R.drawable.ic_3d_meal, UiStyle.ACCENT_MEAL, UiStyle.ACCENT_MEAL_BG, true,
+                metricsRow2, "饮食", "ic_3d_meal", UiStyle.ACCENT_MEAL, UiStyle.ACCENT_MEAL_BG, true,
                 new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
@@ -917,7 +920,7 @@ public final class SetupActivity extends Activity {
                     }
                 });
         todayTodoMetricVal = buildOverviewTile(
-                metricsRow2, "待办", R.drawable.ic_3d_todo, UiStyle.ACCENT_TODO, UiStyle.ACCENT_TODO_BG, false,
+                metricsRow2, "待办", "ic_3d_todo", UiStyle.ACCENT_TODO, UiStyle.ACCENT_TODO_BG, false,
                 new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {

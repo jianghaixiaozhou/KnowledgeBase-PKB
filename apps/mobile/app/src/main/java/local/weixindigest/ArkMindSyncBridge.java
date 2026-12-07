@@ -902,14 +902,120 @@ final class ArkMindSyncBridge {
         return new LiveSearchResult("离线缓存快照（电脑端未在线）", false, 0L, fallback);
     }
 
+    private static QaResult tryDirectDesktopAgentChat(AppConfig cfg, String question) {
+        String baseUrl = cfg.getDesktopApiUrl();
+        if (baseUrl == null || baseUrl.trim().isEmpty()) return null;
+        long t0 = System.currentTimeMillis();
+        try {
+            String cleanBase = baseUrl.trim();
+            if (cleanBase.endsWith("/")) cleanBase = cleanBase.substring(0, cleanBase.length() - 1);
+            URL url = new URL(cleanBase + "/api/v1/projects/current/chat");
+            java.net.HttpURLConnection conn = (java.net.HttpURLConnection) url.openConnection();
+            try {
+                conn.setConnectTimeout(3000);
+                conn.setReadTimeout(65000);
+                conn.setRequestMethod("POST");
+                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                String tok = cfg.getDesktopApiToken();
+                if (tok != null && !tok.isEmpty()) {
+                    conn.setRequestProperty("Authorization", "Bearer " + tok);
+                }
+                conn.setDoOutput(true);
+
+                JSONObject tools = new JSONObject();
+                tools.put("wiki", true);
+                tools.put("web", false);
+                tools.put("anytxt", false);
+                tools.put("allowWikiWrite", false);
+
+                JSONObject reqBody = new JSONObject();
+                reqBody.put("message", question);
+                reqBody.put("mode", "standard");
+                reqBody.put("stream", false);
+                reqBody.put("historyExplicit", true);
+                reqBody.put("history", new JSONArray());
+                reqBody.put("tools", tools);
+                reqBody.put("topK", 8);
+                reqBody.put("includeContent", true);
+
+                byte[] payload = reqBody.toString().getBytes(StandardCharsets.UTF_8);
+                java.io.OutputStream os = conn.getOutputStream();
+                os.write(payload);
+                os.close();
+
+                int code = conn.getResponseCode();
+                if (code < 200 || code >= 300) return null;
+                java.io.InputStream is = conn.getInputStream();
+                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = is.read(buf)) >= 0) baos.write(buf, 0, n);
+                is.close();
+
+                JSONObject root = new JSONObject(new String(baos.toByteArray(), StandardCharsets.UTF_8));
+                if (!root.optBoolean("ok", false)) return null;
+
+                String answer = "";
+                JSONObject msgObj = root.optJSONObject("message");
+                if (msgObj != null) {
+                    answer = msgObj.optString("content", "").trim();
+                } else {
+                    answer = root.optString("message", "").trim();
+                }
+                if (answer.isEmpty()) return null;
+
+                List<LiveSearchHit> refs = new ArrayList<LiveSearchHit>();
+                JSONArray refArr = root.optJSONArray("references");
+                if (refArr != null) {
+                    for (int i = 0; i < refArr.length(); i++) {
+                        JSONObject r = refArr.optJSONObject(i);
+                        if (r == null) continue;
+                        String title = r.optString("title", "");
+                        String path = r.optString("path", "");
+                        String snippet = r.optString("snippet", "");
+                        if (!title.isEmpty() || !path.isEmpty()) {
+                            refs.add(new LiveSearchHit(
+                                    title.isEmpty() ? path : title,
+                                    path,
+                                    r.optString("heading", ""),
+                                    r.optInt("startLine", 0),
+                                    r.optInt("endLine", 0),
+                                    snippet,
+                                    snippet));
+                        }
+                    }
+                }
+                long elapsed = System.currentTimeMillis() - t0;
+                LiveSearchResult searchInfo = new LiveSearchResult(
+                        "局域网直连电脑端 Agent（免配手机模型 · 只读查库）", true, elapsed, refs);
+                return new QaResult(answer, searchInfo);
+            } finally {
+                conn.disconnect();
+            }
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
     static QaResult askKnowledgeBaseLive(Context ctx, String question) throws Exception {
         String q = question == null ? "" : question.trim();
         if (q.isEmpty()) {
             throw new IllegalArgumentException("请先输入你想查询的问题");
         }
         AppConfig cfg = AppConfig.get(ctx.getApplicationContext());
+
+        // Tier 0: Same-LAN Direct Desktop Agent Chat (/api/v1/projects/current/chat)
+        // Reuses Desktop's full hybrid search + SAG2 graph + LLM routing (no mobile API key needed!)
+        QaResult desktopAgentRes = tryDirectDesktopAgentChat(cfg, q);
+        if (desktopAgentRes != null) {
+            return desktopAgentRes;
+        }
+
         if (!cfg.isLlmEnabled() || !cfg.hasLlmCredentials()) {
-            throw new IllegalStateException("请先在「设置 → 模型配置」填写大模型 API 后再使用 AI 问答");
+            throw new IllegalStateException(
+                    cfg.hasDesktopApi()
+                            ? "电脑端局域网直连未响应，且手机端未配置回退大模型 API（请在设置中配置或确认电脑端已开启）"
+                            : "请先在「设置 → 同步与云盘」配对电脑端局域网直连，或在「设置 → 模型配置」填写大模型 API");
         }
 
         LiveSearchResult live = searchDesktopLive(ctx, q, 8);

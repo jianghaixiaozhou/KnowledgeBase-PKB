@@ -689,6 +689,8 @@ public final class SetupActivity extends Activity {
         ws.setDomStorageEnabled(false);
         ws.setAllowFileAccess(true);
         ws.setAllowFileAccessFromFileURLs(true);
+        ws.setUseWideViewPort(true);
+        ws.setLoadWithOverviewMode(true);
         wv.addJavascriptInterface(new ArkMind3dBridge(), "ArkMindNative");
         wv.setOnTouchListener(new View.OnTouchListener() {
             @Override
@@ -706,7 +708,7 @@ public final class SetupActivity extends Activity {
         home3dDeskWebView = wv;
 
         card.addView(wv, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(208)));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(228)));
         return card;
     }
 

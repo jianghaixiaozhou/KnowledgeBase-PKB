@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use futures::FutureExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tiny_http::{Header, Method, Response, Server, StatusCode};
 use uuid::Uuid;
 use walkdir::WalkDir;
@@ -2076,11 +2076,14 @@ fn handle_lan_sync_daily(app: &AppHandle, project_id: &str, body: &str) -> ApiRe
         organize_by_ym,
         markdown,
     ) {
-        Ok(rel_path) => ok(json!({
-            "ok": true,
-            "projectId": project.id,
-            "path": rel_path,
-        })),
+        Ok(rel_path) => {
+            let _ = app.emit("arkmind:todos-updated", json!({ "projectId": project.id, "source": "lan-daily" }));
+            ok(json!({
+                "ok": true,
+                "projectId": project.id,
+                "path": rel_path,
+            }))
+        }
         Err(e) => err(400, e),
     }
 }
@@ -2113,11 +2116,14 @@ fn handle_lan_sync_todos(app: &AppHandle, project_id: &str, body: &str) -> ApiRe
         }
     };
     match crate::cloud_sync::engine::merge_today_todos(Path::new(&project.path), incoming) {
-        Ok(merged) => ok(json!({
-            "ok": true,
-            "projectId": project.id,
-            "items": merged,
-        })),
+        Ok(merged) => {
+            let _ = app.emit("arkmind:todos-updated", json!({ "projectId": project.id, "source": "lan-todos" }));
+            ok(json!({
+                "ok": true,
+                "projectId": project.id,
+                "items": merged,
+            }))
+        }
         Err(e) => err(500, e),
     }
 }

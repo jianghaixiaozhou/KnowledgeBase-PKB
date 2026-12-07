@@ -56,3 +56,9 @@ pub fn cloud_sync_get_lan_ips() -> Vec<String> {
     }
     ips
 }
+
+#[tauri::command]
+pub async fn cloud_sync_todos_now(project_path: String) -> Result<usize, String> {
+    let merged = engine::sync_todos_only(Path::new(&project_path)).await?;
+    Ok(merged.iter().filter(|it| !it.deleted).count())
+}

@@ -778,6 +778,53 @@ pub fn receive_lan_daily_markdown(
     Ok(rel_sub)
 }
 
+/// Fast bidirectional sync for personal todos ONLY (`{remote_feed_dir}/todos.json`).
+/// Safe to call right after any local todo edit/check/delete for near-instant cross-device sync.
+pub async fn sync_todos_only(project_path: &Path) -> Result<Vec<SyncTodoItem>, String> {
+    let cfg = load_config(project_path);
+    if !cfg.enabled || cfg.webdav_url.trim().is_empty() || cfg.username.trim().is_empty() {
+        return Ok(load_today_todos(project_path));
+    }
+    let client = webdav::build_client()?;
+    let _ = webdav::ensure_dir_recursive(
+        &client,
+        &cfg.webdav_url,
+        &cfg.remote_feed_dir,
+        &cfg.username,
+        &cfg.password,
+    )
+    .await;
+    let remote_todos_url = webdav::join_webdav_url(
+        &cfg.webdav_url,
+        &format!("{}/todos.json", cfg.remote_feed_dir),
+        false,
+    );
+    let remote_items: Vec<SyncTodoItem> = match webdav::get_text(
+        &client,
+        &remote_todos_url,
+        &cfg.username,
+        &cfg.password,
+    )
+    .await
+    {
+        Ok((raw_json, _)) => serde_json::from_str::<Vec<SyncTodoItem>>(&raw_json).unwrap_or_default(),
+        Err(_) => Vec::new(),
+    };
+    let merged = merge_today_todos(project_path, remote_items)?;
+    if let Ok(serialized) = serde_json::to_string_pretty(&merged) {
+        let _ = webdav::put_text(
+            &client,
+            &remote_todos_url,
+            &cfg.username,
+            &cfg.password,
+            &serialized,
+            "application/json; charset=utf-8",
+        )
+        .await;
+    }
+    Ok(merged)
+}
+
 /// Build the desktop knowledge feed payload (governance digest + wiki-feed snapshot)
 /// for direct LAN pull by ArkMind Mobile.
 const TODAY_TODOS_REL_PATH: &str = ".llm-wiki/today-todos.json";
@@ -802,6 +849,8 @@ pub struct SyncTodoItem {
     pub origin: String,
     #[serde(default)]
     pub updated_at: i64,
+    #[serde(default)]
+    pub deleted: bool,
 }
 
 fn normalize_todo_key(title: &str) -> String {

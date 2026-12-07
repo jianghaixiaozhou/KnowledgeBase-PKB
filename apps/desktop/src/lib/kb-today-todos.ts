@@ -23,6 +23,7 @@ export interface SmartTodoItem {
   recordDate?: string
   origin: "kb-rule" | "kb-ai" | "review" | "manual" | "mobile-ai" | "mobile-manual"
   updatedAt: number
+  deleted?: boolean
 }
 
 export const TODO_STATUS_META: Record<
@@ -630,6 +631,7 @@ function sanitizePersistedItem(raw: unknown, projectPath: string): SmartTodoItem
         ? candidate.origin
         : "kb-rule",
     updatedAt: typeof candidate.updatedAt === "number" ? candidate.updatedAt : Date.now(),
+    deleted: Boolean(candidate.deleted),
   }
   if (!isValidPersonalTodo(item, projectPath)) return null
   return item
@@ -745,6 +747,7 @@ export async function refreshTodosFromKnowledgeBase(params: {
         todayStr,
       })
       const prev = byKey.get(key)
+      if (prev?.deleted) continue
       if (!prev) {
         byKey.set(key, {
           id: `kb-${key}`,
@@ -775,12 +778,17 @@ export async function refreshTodosFromKnowledgeBase(params: {
 }
 
 function pruneTodoList(items: SmartTodoItem[]): SmartTodoItem[] {
-  const sorted = [...items].sort(
-    (a, b) => TODO_STATUS_ORDER[a.status] - TODO_STATUS_ORDER[b.status] || b.updatedAt - a.updatedAt,
-  )
+  const now = Date.now()
+  const THIRTY_DAYS = 30 * 86_400_000
+  const tombstones = items.filter((it) => it.deleted && now - it.updatedAt <= THIRTY_DAYS).slice(0, 30)
+  const visible = items
+    .filter((it) => !it.deleted)
+    .sort(
+      (a, b) => TODO_STATUS_ORDER[a.status] - TODO_STATUS_ORDER[b.status] || b.updatedAt - a.updatedAt,
+    )
   const out: SmartTodoItem[] = []
   let activeAutoCount = 0
-  for (const item of sorted) {
+  for (const item of visible) {
     const isManual = item.origin === "manual" || item.origin === "mobile-manual"
     const isTerminal = item.status === "completed" || item.status === "closed_unnecessary"
     if (!isManual && !isTerminal) {
@@ -790,7 +798,30 @@ function pruneTodoList(items: SmartTodoItem[]): SmartTodoItem[] {
     out.push(item)
     if (out.length >= MAX_TOTAL_TODOS) break
   }
-  return out
+  return [...out, ...tombstones]
+}
+
+export function getVisibleTodos(items: SmartTodoItem[]): SmartTodoItem[] {
+  return items.filter((it) => !it.deleted)
+}
+
+export function markTodoDeleted(items: SmartTodoItem[], id: string): SmartTodoItem[] {
+  const now = Date.now()
+  return items.map((it) => (it.id === id ? { ...it, deleted: true, updatedAt: now } : it))
+}
+
+export function toggleTodoCompleted(items: SmartTodoItem[], id: string): SmartTodoItem[] {
+  const now = Date.now()
+  return items.map((it) => {
+    if (it.id !== id) return it
+    const nextStatus: TodoStatus = it.status === "completed" ? "in_progress" : "completed"
+    return {
+      ...it,
+      status: nextStatus,
+      evidence: nextStatus === "completed" ? "已一键勾选完成" : "已重新打开为进行中",
+      updatedAt: now,
+    }
+  })
 }
 
 export function purgeAutoTodos(items: SmartTodoItem[]): SmartTodoItem[] {

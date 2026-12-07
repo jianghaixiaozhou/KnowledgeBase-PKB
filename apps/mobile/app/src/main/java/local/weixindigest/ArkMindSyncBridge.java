@@ -344,8 +344,12 @@ final class ArkMindSyncBridge {
             JSONObject o = items.optJSONObject(i);
             if (o == null) continue;
             String title = o.optString("title", "").trim();
-            if (title.length() < 2) continue;
             String id = o.optString("id", "");
+            if (o.optBoolean("deleted", false)) {
+                queue.deleteBySyncIdOrTitle(id, TodoPlanner.normalizeTitle(title));
+                continue;
+            }
+            if (title.length() < 2) continue;
             String status = EventQueue.TodoItem.normalizeStatus(o.optString("status", ""));
             String evidence = o.optString("evidence", "");
             String recordDate = o.optString("recordDate", "").trim();

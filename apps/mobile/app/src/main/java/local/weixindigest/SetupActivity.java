@@ -156,6 +156,7 @@ public final class SetupActivity extends Activity {
     private TextView todoGenMetaText;
     private final Map<String, TextView> todoFilterBtns = new LinkedHashMap<String, TextView>();
     private String selectedTodoFilter = "daily";
+    private long lastSilentTodoSyncMs = 0L;
     private String selectedTodoStatusFilter = "active";
     private LinearLayout todoStatusFilterBar;
     private TextView todoScopeHeaderText;
@@ -497,6 +498,7 @@ public final class SetupActivity extends Activity {
     private void switchTab(int index) {
         currentTab = index;
         if (index == 2) {
+            runSyncTodosWithDesktop(true);
             TodoPlanner.triggerDynamicRefreshThrottledAsync(this, new Runnable() {
                 @Override
                 public void run() {
@@ -1896,10 +1898,65 @@ public final class SetupActivity extends Activity {
         todoGenMetaText = UiStyle.createSubtleText(this, "");
         genCard.addView(todoGenMetaText);
 
-        root.addView(genCard, UiStyle.cardParams(this));
-
-        // Card 2: Interactive Todo List
+        // Card 1 (Top): Interactive Todo List with Inline Quick-Add
         LinearLayout listCard = UiStyle.createCard(this);
+
+        LinearLayout quickHeader = new LinearLayout(this);
+        quickHeader.setOrientation(LinearLayout.HORIZONTAL);
+        quickHeader.setGravity(Gravity.CENTER_VERTICAL);
+        TextView todoListTitle = UiStyle.createCardTitle(this, "今日待办");
+        quickHeader.addView(todoListTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button quickSyncBtn = UiStyle.createChipButton(this, "即时同步");
+        quickSyncBtn.setTextColor(UiStyle.PRIMARY_TEXT);
+        quickSyncBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                runSyncTodosWithDesktop(false);
+            }
+        });
+        quickHeader.addView(quickSyncBtn);
+        LinearLayout.LayoutParams qhlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        qhlp.setMargins(0, 0, 0, dp(10));
+        listCard.addView(quickHeader, qhlp);
+
+        // Inline Quick-Add Row (no popup dialog needed)
+        LinearLayout quickAddRow = new LinearLayout(this);
+        quickAddRow.setOrientation(LinearLayout.HORIZONTAL);
+        quickAddRow.setGravity(Gravity.CENTER_VERTICAL);
+        final EditText quickTodoInput = UiStyle.createStyledInput(this, "快速记一条待办，立即同步到电脑…");
+        quickTodoInput.setSingleLine(true);
+        LinearLayout.LayoutParams qilp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        qilp.setMargins(0, 0, dp(8), 0);
+        quickAddRow.addView(quickTodoInput, qilp);
+        Button quickAddBtn = UiStyle.createPrimaryButton(this, "添加");
+        quickAddBtn.setMinHeight(dp(42));
+        quickAddBtn.setMinimumHeight(dp(42));
+        quickAddBtn.setPadding(dp(14), dp(6), dp(14), dp(8));
+        quickAddBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                String title = quickTodoInput.getText().toString().trim();
+                if (title.isEmpty()) return;
+                String today = SyncScheduler.todayDay(System.currentTimeMillis());
+                String scope = "weekly".equals(selectedTodoFilter)
+                        ? EventQueue.TodoItem.SCOPE_WEEKLY : EventQueue.TodoItem.SCOPE_DAILY;
+                String targetKey = EventQueue.TodoItem.SCOPE_WEEKLY.equals(scope)
+                        ? SyncScheduler.weekStartDay(today) : today;
+                EventQueue.get(SetupActivity.this).addTodo(
+                        scope, targetKey, title, TodoPlanner.normalizeTitle(title),
+                        "手机快捷添加 · 双端同步", EventQueue.TodoItem.ORIGIN_MANUAL, today);
+                quickTodoInput.setText("");
+                refreshStatus();
+                runSyncTodosWithDesktop(true);
+                refreshTodayDigestAsync("已添加待办并同步到电脑");
+            }
+        });
+        quickAddRow.addView(quickAddBtn);
+        LinearLayout.LayoutParams qarlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        qarlp.setMargins(0, 0, 0, dp(10));
+        listCard.addView(quickAddRow, qarlp);
         LinearLayout segRow = createSegmentedTrack();
         String[][] filters = new String[][]{
                 {"daily", "当日待办"},
@@ -1946,6 +2003,7 @@ public final class SetupActivity extends Activity {
         listCard.addView(todoListContainer);
 
         root.addView(listCard, UiStyle.cardParams(this));
+        root.addView(genCard, UiStyle.cardParams(this));
 
         return wrapScroll(root);
     }
@@ -3055,6 +3113,11 @@ public final class SetupActivity extends Activity {
             }
         }
         refreshStatus();
+        long nowResume = System.currentTimeMillis();
+        if (nowResume - lastSilentTodoSyncMs > 15_000L) {
+            lastSilentTodoSyncMs = nowResume;
+            runSyncTodosWithDesktop(true);
+        }
         maybeCheckUpdateSilently();
         StepTracker.sampleThrottledAsync(this);
         maybeRefreshTodayWeatherSilently();
@@ -3902,7 +3965,8 @@ public final class SetupActivity extends Activity {
                             queue.updateTodo(existing.id, title, norm, note);
                         }
                         refreshStatus();
-                        refreshTodayDigestAsync("已保存待办并同步今日日报");
+                        runSyncTodosWithDesktop(true);
+                        refreshTodayDigestAsync("已保存待办并同步电脑");
                     }
                 })
                 .setNegativeButton("取消", null)
@@ -5896,6 +5960,7 @@ public final class SetupActivity extends Activity {
         EventQueue queue = EventQueue.get(this);
         long now = System.currentTimeMillis();
         String today = SyncScheduler.todayDay(now);
+        queue.applyAutoDateAging(today);
         String weekKey = SyncScheduler.weekStartDay(today);
         long cutoff14 = now - 14L * 24L * 3600L * 1000L;
         long cutoff30 = now - 30L * 24L * 3600L * 1000L;
@@ -6009,6 +6074,24 @@ public final class SetupActivity extends Activity {
             LinearLayout top = new LinearLayout(this);
             top.setOrientation(LinearLayout.HORIZONTAL);
             top.setGravity(Gravity.TOP);
+
+            CheckBox quickCb = new CheckBox(this);
+            quickCb.setOnCheckedChangeListener(null);
+            quickCb.setChecked(EventQueue.TodoItem.isCompleted(item.status));
+            quickCb.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+                @Override
+                public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                    EventQueue.get(SetupActivity.this).setTodoStatus(
+                            item.id,
+                            isChecked
+                                    ? EventQueue.TodoItem.STATUS_COMPLETED
+                                    : EventQueue.TodoItem.STATUS_IN_PROGRESS);
+                    refreshStatus();
+                    runSyncTodosWithDesktop(true);
+                    refreshTodayDigestAsync(isChecked ? "已完成并同步电脑" : "已恢复为进行中并同步");
+                }
+            });
+            top.addView(quickCb);
 
             TextView statusPill = UiStyle.createPillBadge(
                     this,

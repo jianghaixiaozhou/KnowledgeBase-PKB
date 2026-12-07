@@ -1322,6 +1322,55 @@ final class EventQueue extends SQLiteOpenHelper {
         getWritableDatabase().update("todo_items", cv, "id=?", new String[]{id});
     }
 
+    void deleteBySyncIdOrTitle(String id, String normTitle) {
+        if (id != null && !id.trim().isEmpty()) {
+            getWritableDatabase().delete("todo_items", "id=?", new String[]{id.trim()});
+        }
+        if (normTitle != null && !normTitle.trim().isEmpty()) {
+            getWritableDatabase().delete("todo_items", "norm_title=?", new String[]{normTitle.trim()});
+        }
+    }
+
+    void applyAutoDateAging(String todayYmd) {
+        if (todayYmd == null || !todayYmd.matches("\\d{4}-\\d{2}-\\d{2}")) return;
+        try {
+            java.text.SimpleDateFormat sdf = new java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US);
+            java.util.Date todayDt = sdf.parse(todayYmd);
+            if (todayDt == null) return;
+            long todayMs = todayDt.getTime();
+            long now = System.currentTimeMillis();
+            List<TodoItem> candidates = new ArrayList<TodoItem>();
+            try (Cursor c = getReadableDatabase().rawQuery(
+                    "SELECT id, scope, target_key, title, norm_title, note, status, origin, source_days, "
+                            + "created_at_ms, updated_at_ms, completed_at_ms "
+                            + "FROM todo_items WHERE status IN ('not_started', 'open', 'incomplete')",
+                    null)) {
+                while (c.moveToNext()) {
+                    candidates.add(readTodoRow(c));
+                }
+            }
+            for (TodoItem it : candidates) {
+                if (it.targetKey == null || !it.targetKey.matches("\\d{4}-\\d{2}-\\d{2}")) continue;
+                java.util.Date recDt = sdf.parse(it.targetKey);
+                if (recDt == null) continue;
+                long ageDays = (todayMs - recDt.getTime()) / 86_400_000L;
+                String nextStatus = null;
+                if (ageDays >= 3L && !TodoItem.STATUS_DELAYED.equals(it.status)) {
+                    nextStatus = TodoItem.STATUS_DELAYED;
+                } else if (ageDays >= 1L && ageDays < 3L && TodoItem.STATUS_NOT_STARTED.equals(it.status)) {
+                    nextStatus = TodoItem.STATUS_INCOMPLETE;
+                }
+                if (nextStatus != null) {
+                    ContentValues cv = new ContentValues();
+                    cv.put("status", nextStatus);
+                    cv.put("updated_at_ms", now);
+                    getWritableDatabase().update("todo_items", cv, "id=?", new String[]{it.id});
+                }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
     void deleteTodoPermanent(String id) {
         getWritableDatabase().delete("todo_items", "id=?", new String[]{id});
     }

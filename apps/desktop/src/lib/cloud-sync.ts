@@ -81,3 +81,7 @@ export async function exportCloudSyncPairingUri(projectPath: string): Promise<st
 export async function getLanIps(): Promise<string[]> {
   return invoke<string[]>("cloud_sync_get_lan_ips")
 }
+
+export async function syncTodosNow(projectPath: string): Promise<number> {
+  return invoke<number>("cloud_sync_todos_now", { projectPath })
+}

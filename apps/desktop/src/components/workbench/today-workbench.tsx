@@ -17,7 +17,11 @@ import {
   Plus,
   Trash2,
   Wand2,
+  CheckCircle2,
+  Circle,
+  Pencil,
 } from "lucide-react"
+import { listen } from "@tauri-apps/api/event"
 import { useWikiStore } from "@/stores/wiki-store"
 import { useReviewStore } from "@/stores/review-store"
 import { hasUsableLlm } from "@/lib/has-usable-llm"
@@ -26,9 +30,11 @@ import {
   TODO_STATUS_META,
   getLocalTodayDateStr,
   inferTodosWithLlm,
+  getVisibleTodos,
   loadPersistedTodos,
-  purgeAutoTodos,
+  markTodoDeleted,
   refreshTodosFromKnowledgeBase,
+  toggleTodoCompleted,
   savePersistedTodos,
   type SmartTodoItem,
   type TodoStatus,
@@ -42,7 +48,7 @@ import {
   type AutoPilotStatus,
   type SagIndexStatus,
 } from "@/lib/sag-index"
-import { getCloudSyncStatus, runCloudSyncNow, type CloudSyncStatus } from "@/lib/cloud-sync"
+import { getCloudSyncStatus, runCloudSyncNow, syncTodosNow, type CloudSyncStatus } from "@/lib/cloud-sync"
 import { normalizePath } from "@/lib/path-utils"
 import { TiltCard } from "@/components/ui/tilt-card"
 import { ArkMind3dDesk, type Desk3dTarget } from "@/components/workbench/arkmind-3d-desk"
@@ -107,6 +113,9 @@ export function TodayWorkbench() {
   const [todos, setTodos] = useState<SmartTodoItem[]>([])
   const [statusFilter, setStatusFilter] = useState<TodoStatus | "active" | "all">("active")
   const [newTodoText, setNewTodoText] = useState("")
+  const [editingTodoId, setEditingTodoId] = useState<string | null>(null)
+  const [editingTodoText, setEditingTodoText] = useState("")
+  const [lastTodoSyncLabel, setLastTodoSyncLabel] = useState<string>("")
   const [refreshingTodos, setRefreshingTodos] = useState(false)
   const [inferringAiTodos, setInferringAiTodos] = useState(false)
 
@@ -140,12 +149,37 @@ export function TodayWorkbench() {
     setTimeout(() => setFeedbackMsg(null), 3500)
   }, [])
 
-  // Auto-load & refresh smart todos from the Knowledge Base whenever project/fileTree/dataVersion changes
+  const formatClockNow = () => {
+    const d = new Date()
+    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`
+  }
+
+  const pushTodoSyncSilently = useCallback(
+    async (projectPath: string) => {
+      try {
+        await syncTodosNow(projectPath)
+        setLastTodoSyncLabel(`已同步 ${formatClockNow()}`)
+      } catch {
+        // non-fatal when offline or cloud sync disabled
+      }
+    },
+    [],
+  )
+
+  // Auto-load, cloud-sync & dynamically refresh smart todos
   const runLocalTodoRefresh = useCallback(
-    async (silent = false) => {
+    async (silent = false, withCloudSync = true) => {
       if (!project?.path) return
       setRefreshingTodos(true)
       try {
+        if (withCloudSync) {
+          try {
+            await syncTodosNow(project.path)
+            setLastTodoSyncLabel(`已同步 ${formatClockNow()}`)
+          } catch {
+            // fallback to local
+          }
+        }
         const persisted = await loadPersistedTodos(project.path)
         const next = await refreshTodosFromKnowledgeBase({
           projectPath: project.path,
@@ -155,7 +189,7 @@ export function TodayWorkbench() {
         setTodos(next)
         await savePersistedTodos(project.path, next)
         if (!silent) {
-          showNotice(`已根据个人记录实时刷新 ${next.length} 项待办状态`)
+          showNotice(`已同步并实时刷新 ${getVisibleTodos(next).length} 项个人待办`)
         }
       } catch (err) {
         if (!silent) showNotice(`刷新待办失败：${String(err)}`)
@@ -167,8 +201,40 @@ export function TodayWorkbench() {
   )
 
   useEffect(() => {
-    void runLocalTodoRefresh(true)
+    void runLocalTodoRefresh(true, true)
   }, [runLocalTodoRefresh, dataVersion])
+
+  // Real-time listener: instant refresh when Mobile pushes LAN todo/daily update, window regains focus, or 90s tick
+  useEffect(() => {
+    if (!project?.path) return
+    let unlisten: (() => void) | null = null
+    void listen("arkmind:todos-updated", () => {
+      setLastTodoSyncLabel(`手机实时同步 ${formatClockNow()}`)
+      void runLocalTodoRefresh(true, false)
+    }).then((fn) => {
+      unlisten = fn
+    })
+
+    const onFocus = () => {
+      if (!document.hidden) {
+        void runLocalTodoRefresh(true, true)
+      }
+    }
+    window.addEventListener("focus", onFocus)
+    document.addEventListener("visibilitychange", onFocus)
+    const timer = window.setInterval(() => {
+      if (!document.hidden) {
+        void runLocalTodoRefresh(true, true)
+      }
+    }, 90_000)
+
+    return () => {
+      unlisten?.()
+      window.removeEventListener("focus", onFocus)
+      document.removeEventListener("visibilitychange", onFocus)
+      window.clearInterval(timer)
+    }
+  }, [project?.path, runLocalTodoRefresh])
 
   const handleAiInferTodos = async () => {
     if (!project?.path || inferringAiTodos) return
@@ -194,13 +260,32 @@ export function TodayWorkbench() {
     }
   }
 
-  const handleChangeTodoStatus = async (id: string, status: TodoStatus) => {
+  const persistAndSyncTodos = async (next: SmartTodoItem[]) => {
     if (!project?.path) return
+    setTodos(next)
+    await savePersistedTodos(project.path, next)
+    void pushTodoSyncSilently(project.path)
+  }
+
+  const handleToggleTodoDone = async (id: string) => {
+    await persistAndSyncTodos(toggleTodoCompleted(todos, id))
+  }
+
+  const handleChangeTodoStatus = async (id: string, status: TodoStatus) => {
     const next = todos.map((item) =>
       item.id === id ? { ...item, status, updatedAt: Date.now() } : item,
     )
-    setTodos(next)
-    await savePersistedTodos(project.path, next)
+    await persistAndSyncTodos(next)
+  }
+
+  const handleSaveInlineEdit = async (id: string) => {
+    const trimmed = editingTodoText.trim()
+    setEditingTodoId(null)
+    if (!trimmed) return
+    const next = todos.map((item) =>
+      item.id === id ? { ...item, title: trimmed, updatedAt: Date.now() } : item,
+    )
+    await persistAndSyncTodos(next)
   }
 
   const handleAddManualTodo = async () => {
@@ -210,30 +295,28 @@ export function TodayWorkbench() {
       id: `manual-${Date.now()}`,
       title,
       status: "not_started",
-      evidence: "手动添加 · 将随个人记录更新自动追踪状态",
+      evidence: "手动添加 · 双端实时同步",
       recordDate: getLocalTodayDateStr(),
       origin: "manual",
       updatedAt: Date.now(),
     }
-    const next = [item, ...todos]
-    setTodos(next)
     setNewTodoText("")
-    await savePersistedTodos(project.path, next)
+    await persistAndSyncTodos([item, ...todos])
   }
 
   const handleDeleteTodo = async (id: string) => {
-    if (!project?.path) return
-    const next = todos.filter((t) => t.id !== id)
-    setTodos(next)
-    await savePersistedTodos(project.path, next)
+    await persistAndSyncTodos(markTodoDeleted(todos, id))
   }
 
   const handlePurgeAutoTodos = async () => {
-    if (!project?.path) return
-    const next = purgeAutoTodos(todos)
-    setTodos(next)
-    await savePersistedTodos(project.path, next)
-    showNotice(`已清空自动抓取项，保留 ${next.length} 条手动待办`)
+    const now = Date.now()
+    const next = todos.map((it) =>
+      it.origin === "manual" || it.origin === "mobile-manual"
+        ? it
+        : { ...it, deleted: true, updatedAt: now },
+    )
+    await persistAndSyncTodos(next)
+    showNotice(`已清空自动抓取项，保留 ${getVisibleTodos(next).length} 条手动待办`)
   }
 
   // Load SAG attention governance, Auto-Pilot, index stats, and cloud sync status
@@ -296,6 +379,8 @@ export function TodayWorkbench() {
     }
   }
 
+  const visibleTodos = useMemo(() => getVisibleTodos(todos), [todos])
+
   const statusCounts = useMemo(() => {
     const counts: Record<TodoStatus, number> = {
       in_progress: 0,
@@ -306,23 +391,23 @@ export function TodayWorkbench() {
       completed: 0,
       closed_unnecessary: 0,
     }
-    for (const item of todos) {
+    for (const item of visibleTodos) {
       if (item.status in counts) {
         counts[item.status] += 1
       }
     }
     return counts
-  }, [todos])
+  }, [visibleTodos])
 
   const filteredTodos = useMemo(() => {
-    if (statusFilter === "all") return todos
+    if (statusFilter === "all") return visibleTodos
     if (statusFilter === "active") {
-      return todos.filter(
+      return visibleTodos.filter(
         (t) => t.status !== "completed" && t.status !== "closed_unnecessary",
       )
     }
-    return todos.filter((t) => t.status === statusFilter)
-  }, [todos, statusFilter])
+    return visibleTodos.filter((t) => t.status === statusFilter)
+  }, [visibleTodos, statusFilter])
 
   // Build recently active wiki pages
   const activeWikiList = useMemo(() => {
@@ -533,7 +618,7 @@ export function TodayWorkbench() {
                     <ListChecks className="h-4 w-4" />
                   </span>
                   <div>
-                    <h2 className="text-sm font-semibold text-foreground">今日待办</h2>
+                    <div className="flex items-center gap-2"><h2 className="text-sm font-semibold text-foreground">今日待办</h2>{lastTodoSyncLabel && (<span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">{lastTodoSyncLabel}</span>)}</div>
                     <p className="text-[11px] text-muted-foreground">
                       仅精选近 14 天个人日报/计划中真正需要办理的事项（宁缺毋滥）
                     </p>
@@ -550,7 +635,7 @@ export function TodayWorkbench() {
                     <RefreshCw className={`h-3 w-3 ${refreshingTodos ? "animate-spin" : ""}`} />
                     <span>刷新状态</span>
                   </button>
-                  {todos.some((t) => t.origin !== "manual" && t.origin !== "mobile-manual") && (
+                  {visibleTodos.some((t) => t.origin !== "manual" && t.origin !== "mobile-manual") && (
                     <button
                       type="button"
                       onClick={() => void handlePurgeAutoTodos()}
@@ -596,7 +681,7 @@ export function TodayWorkbench() {
                       : "bg-muted/70 text-muted-foreground hover:text-foreground"
                   }`}
                 >
-                  全部 ({todos.length})
+                  全部 ({visibleTodos.length})
                 </button>
                 {ALL_TODO_STATUSES.map((st) => {
                   const meta = TODO_STATUS_META[st]
@@ -658,17 +743,49 @@ export function TodayWorkbench() {
                         key={item.id}
                         className="row-25d group flex items-start justify-between gap-3 rounded-xl border border-border/80 px-3.5 py-2.5 hover:border-primary/35"
                       >
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleTodoDone(item.id)}
+                          className="mt-0.5 shrink-0 text-muted-foreground transition-colors hover:text-emerald-600"
+                          title={item.status === "completed" ? "点击恢复为进行中" : "一键勾选完成"}
+                        >
+                          {item.status === "completed" ? (
+                            <CheckCircle2 className="h-4.5 w-4.5 text-emerald-600 dark:text-emerald-400" />
+                          ) : (
+                            <Circle className="h-4.5 w-4.5" />
+                          )}
+                        </button>
                         <div className="min-w-0 flex-1 space-y-1">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span
-                              className={`text-xs font-medium leading-snug ${
-                                mutedText
-                                  ? "text-muted-foreground line-through"
-                                  : "text-foreground"
-                              }`}
-                            >
-                              {item.title}
-                            </span>
+                            {editingTodoId === item.id ? (
+                              <input
+                                type="text"
+                                autoFocus
+                                value={editingTodoText}
+                                onChange={(e) => setEditingTodoText(e.target.value)}
+                                onBlur={() => void handleSaveInlineEdit(item.id)}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") void handleSaveInlineEdit(item.id)
+                                  if (e.key === "Escape") setEditingTodoId(null)
+                                }}
+                                className="inset-25d min-w-[160px] flex-1 rounded-lg px-2 py-0.5 text-xs text-foreground focus:outline-none"
+                              />
+                            ) : (
+                              <span
+                                onClick={() => {
+                                  setEditingTodoId(item.id)
+                                  setEditingTodoText(item.title)
+                                }}
+                                title="点击直接编辑标题"
+                                className={`cursor-text text-xs font-medium leading-snug hover:text-primary ${
+                                  mutedText
+                                    ? "text-muted-foreground line-through"
+                                    : "text-foreground"
+                                }`}
+                              >
+                                {item.title}
+                              </span>
+                            )}
                             {item.origin === "kb-ai" && (
                               <span className="rounded bg-primary/10 px-1.5 py-0.2 text-[10px] font-medium text-primary">
                                 AI 推测
@@ -721,6 +838,17 @@ export function TodayWorkbench() {
                           </select>
                           <button
                             type="button"
+                            onClick={() => {
+                              setEditingTodoId(item.id)
+                              setEditingTodoText(item.title)
+                            }}
+                            className="flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground/60 opacity-0 transition-opacity hover:bg-primary/10 hover:text-primary group-hover:opacity-100"
+                            title="编辑标题"
+                          >
+                            <Pencil className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => void handleDeleteTodo(item.id)}
                             className="flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground/60 opacity-0 transition-opacity hover:bg-destructive/10 hover:text-destructive group-hover:opacity-100"
                             title="移除该待办"
@@ -735,7 +863,7 @@ export function TodayWorkbench() {
                   <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-border bg-background/50 px-4 py-10 text-center">
                     <ListChecks className="h-7 w-7 text-muted-foreground/60" />
                     <p className="mt-2 text-xs font-medium text-foreground/85">
-                      {todos.length === 0
+                      {visibleTodos.length === 0
                         ? "暂无今日个人待办"
                         : "当前状态筛选下暂无待办事项"}
                     </p>

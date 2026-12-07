@@ -664,6 +664,7 @@ pub fn run() {
             commands::cloud_sync_cmd::cloud_sync_status,
             commands::cloud_sync_cmd::cloud_sync_test_connection,
             commands::cloud_sync_cmd::cloud_sync_run_now,
+            commands::cloud_sync_cmd::cloud_sync_todos_now,
             commands::cloud_sync_cmd::cloud_sync_export_pairing_uri,
             commands::cloud_sync_cmd::cloud_sync_get_lan_ips,
             commands::sag_index_cmd::sag_index_status,

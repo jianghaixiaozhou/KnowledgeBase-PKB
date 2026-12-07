@@ -125,10 +125,16 @@ export function LlmProviderSection() {
     persist(state.providerConfigs, next).catch(() => {})
   }
 
-  async function updateTaskRouting(task: "chat" | "ingest", value: string) {
+  async function updateTaskRouting(task: "chat" | "ingest" | "verify" | "orchestrate", value: string) {
+    const keyMap = {
+      chat: "chatPresetId",
+      ingest: "ingestPresetId",
+      verify: "verifyPresetId",
+      orchestrate: "orchestratePresetId",
+    } as const
     const next = {
       ...taskModelRouting,
-      [task === "chat" ? "chatPresetId" : "ingestPresetId"]: value || null,
+      [keyMap[task]]: value || null,
     }
     setTaskModelRouting(next)
     const { saveTaskModelRouting } = await import("@/lib/project-store")
@@ -169,6 +175,8 @@ export function LlmProviderSection() {
     const nextRouting = {
       chatPresetId: state.taskModelRouting.chatPresetId === id ? null : state.taskModelRouting.chatPresetId,
       ingestPresetId: state.taskModelRouting.ingestPresetId === id ? null : state.taskModelRouting.ingestPresetId,
+      verifyPresetId: state.taskModelRouting.verifyPresetId === id ? null : (state.taskModelRouting.verifyPresetId ?? null),
+      orchestratePresetId: state.taskModelRouting.orchestratePresetId === id ? null : (state.taskModelRouting.orchestratePresetId ?? null),
     }
     setCustomLlmPresets(nextPresets)
     setProviderConfigs(nextConfigs)
@@ -275,6 +283,26 @@ export function LlmProviderSection() {
             console.error("Failed to save ingest model routing:", error)
           })}
           fallbackLabel={t("settings.sections.llm.taskRouting.activeDefault")}
+          presets={presets}
+        />
+        <TaskModelSelect
+          id="verify-task-model"
+          label="事实核对与轻量抽取（推荐快/省模型）"
+          value={taskModelRouting.verifyPresetId ?? ""}
+          onChange={(value) => void updateTaskRouting("verify", value).catch((error) => {
+            console.error("Failed to save verify model routing:", error)
+          })}
+          fallbackLabel="跟随摄入模型 / 全局默认"
+          presets={presets}
+        />
+        <TaskModelSelect
+          id="orchestrate-task-model"
+          label="深度编排与冲突仲裁（推荐强推理模型）"
+          value={taskModelRouting.orchestratePresetId ?? ""}
+          onChange={(value) => void updateTaskRouting("orchestrate", value).catch((error) => {
+            console.error("Failed to save orchestrate model routing:", error)
+          })}
+          fallbackLabel="跟随问答模型 / 全局默认"
           presets={presets}
         />
         <p className="text-xs text-muted-foreground sm:col-span-2">

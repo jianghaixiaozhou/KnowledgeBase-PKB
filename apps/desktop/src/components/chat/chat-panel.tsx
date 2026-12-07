@@ -487,9 +487,18 @@ export function ChatPanel() {
   const taskModelRouting = useWikiStore((s) => s.taskModelRouting)
   const projectLlmOverride = useWikiStore((s) => s.projectLlmOverride)
   const customLlmPresets = useWikiStore((s) => s.customLlmPresets)
+  const [allowWikiWrite, setAllowWikiWrite] = useState(false)
   const llmConfig = useMemo(
-    () => resolveTaskLlmConfig("chat", baseLlmConfig, providerConfigs, taskModelRouting, projectLlmOverride, customLlmPresets),
-    [baseLlmConfig, providerConfigs, taskModelRouting, projectLlmOverride, customLlmPresets],
+    () =>
+      resolveTaskLlmConfig(
+        agentMode === "deep" ? "orchestrate" : "chat",
+        baseLlmConfig,
+        providerConfigs,
+        taskModelRouting,
+        projectLlmOverride,
+        customLlmPresets,
+      ),
+    [agentMode, baseLlmConfig, providerConfigs, taskModelRouting, projectLlmOverride, customLlmPresets],
   )
   const searchApiConfig = useWikiStore((s) => s.searchApiConfig)
   const anyTxtAvailable = hasConfiguredAnyTxt(searchApiConfig.anyTxt)
@@ -998,6 +1007,7 @@ export function ChatPanel() {
                   wiki: true,
                   web: sendOptions.useWebSearch,
                   anytxt: sendOptions.useAnyTxtSearch,
+                  allowWikiWrite,
                 },
                 topK: sendOptions.agentMode === "deep" ? 8 : 5,
                 includeContent: sendOptions.agentMode === "deep",
@@ -1077,6 +1087,7 @@ export function ChatPanel() {
               wiki: true,
               web: sendOptions.useWebSearch,
               anytxt: sendOptions.useAnyTxtSearch,
+              allowWikiWrite,
             },
             topK: sendOptions.agentMode === "deep" ? 8 : 5,
             includeContent: sendOptions.agentMode === "deep",
@@ -1484,6 +1495,29 @@ export function ChatPanel() {
             )}
           </>
         )}
+
+        <div className="flex items-center justify-between gap-2 px-3 pt-1.5 text-[11px] text-muted-foreground">
+          <button
+            type="button"
+            onClick={() => setAllowWikiWrite((prev) => !prev)}
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-medium transition-colors ${
+              allowWikiWrite
+                ? "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                : "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+            }`}
+            title={
+              allowWikiWrite
+                ? "当前允许 AI 在对话中直接修改 Wiki 文件；点击切回默认只读保护"
+                : "默认只读查库：对话不会直接改写 Wiki，避免未核验结论污染知识库；点击可临时允许写库"
+            }
+          >
+            <span className={`h-1.5 w-1.5 rounded-full ${allowWikiWrite ? "bg-amber-500" : "bg-emerald-500"}`} />
+            <span>{allowWikiWrite ? "允许 AI 写库（已解锁）" : "只读查库保护（默认）"}</span>
+          </button>
+          <span className="truncate opacity-80">
+            {agentMode === "deep" ? "深度模式 · 使用编排/强推理路由" : "日常查库 · 使用轻量问答路由"}
+          </span>
+        </div>
 
         <ChatInput
           onSend={handleSend}

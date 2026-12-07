@@ -124,6 +124,8 @@ export async function loadTaskModelRouting(): Promise<TaskModelRoutingConfig | n
   return {
     chatPresetId: typeof saved.chatPresetId === "string" ? saved.chatPresetId : null,
     ingestPresetId: typeof saved.ingestPresetId === "string" ? saved.ingestPresetId : null,
+    verifyPresetId: typeof saved.verifyPresetId === "string" ? saved.verifyPresetId : null,
+    orchestratePresetId: typeof saved.orchestratePresetId === "string" ? saved.orchestratePresetId : null,
   }
 }
 

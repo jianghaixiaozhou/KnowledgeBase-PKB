@@ -43,6 +43,9 @@ pub struct AgentToolOptions {
     pub web: bool,
     #[serde(default)]
     pub anytxt: bool,
+    /// Defaults to false (read-only Wiki Q&A); user must opt in to allow direct chat edits to wiki/.
+    #[serde(default)]
+    pub allow_wiki_write: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -81,6 +84,7 @@ impl Default for AgentToolOptions {
             wiki: true,
             web: false,
             anytxt: false,
+            allow_wiki_write: false,
         }
     }
 }

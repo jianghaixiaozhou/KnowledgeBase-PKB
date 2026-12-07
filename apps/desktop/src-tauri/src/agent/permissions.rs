@@ -38,6 +38,23 @@ impl PermissionPolicy {
         }
     }
 
+    /// Read-only Wiki chat policy (default for everyday Q&A): allows reading,
+    /// searching, and web lookup, while blocking direct `WriteWiki` mutations so
+    /// unverified chat conclusions cannot pollute the compiled knowledge base.
+    pub fn read_only_chat() -> Self {
+        Self {
+            allowed: vec![
+                AgentCapability::ReadProject,
+                AgentCapability::ReadSource,
+                AgentCapability::SearchWiki,
+                AgentCapability::SearchWeb,
+                AgentCapability::SearchAnyTxt,
+                AgentCapability::Network,
+                AgentCapability::Process,
+            ],
+        }
+    }
+
     pub fn allows(&self, capability: AgentCapability) -> bool {
         self.allowed.contains(&capability)
     }

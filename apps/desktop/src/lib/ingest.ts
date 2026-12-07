@@ -2595,6 +2595,8 @@ export function buildGenerationPrompt(
     "- Preserve structured source data verbatim: copy SQL DDL / CREATE TABLE statements, schema definitions, API signatures, configuration, and tabular data into fenced code blocks (or Markdown tables) in the source summary page instead of paraphrasing them. Exact column names, types, constraints, primary/foreign keys, and indexes must survive ingest — a prose-only summary that drops them loses the structure the user imported the source to keep.",
     "- Follow the analysis recommendations on what to emphasize",
     "- If the analysis found connections to existing pages, add cross-references",
+    "- Temporal provenance & superseding: attach `[source-slug | as-of: YYYY-MM-DD]` to key facts, numbers, dates, and decisions. When the new source updates a prior figure or status, keep the prior value marked as superseded (`~~old~~ -> new [source | as-of: YYYY-MM-DD]`) instead of silently overwriting, and record notable chronological shifts in `wiki/timeline/`.",
+    "- Explicit conflict ledger: when sources contradict each other, NEVER average or silently pick one side — create or update `wiki/conflicts/<slug>.md` quoting both sides with their `[source | as-of]` citations, AND emit a `contradiction` REVIEW block so the user can decide.",
     "",
     "## Review block types",
     "",

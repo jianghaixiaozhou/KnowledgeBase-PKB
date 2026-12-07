@@ -8,6 +8,8 @@ export const GENERATION_WIKI_TYPES = [
   "thesis",
   "methodology",
   "finding",
+  "timeline",
+  "conflict",
 ] as const
 
 const WIKI_TYPE_DIRS: Array<{ dir: string; type: string }> = [
@@ -22,6 +24,8 @@ const WIKI_TYPE_DIRS: Array<{ dir: string; type: string }> = [
   { dir: "playbooks", type: "playbook" },
   { dir: "thesis", type: "thesis" },
   { dir: "methodology", type: "methodology" },
+  { dir: "timeline", type: "timeline" },
+  { dir: "conflicts", type: "conflict" },
 ]
 
 export function inferWikiTypeFromPath(path: string, fileName?: string): string | null {

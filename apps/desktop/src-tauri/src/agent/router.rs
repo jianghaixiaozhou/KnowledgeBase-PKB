@@ -134,7 +134,7 @@ mod tests {
             &AgentToolOptions {
                 wiki: true,
                 web: true,
-                anytxt: false,
+                anytxt: false, allow_wiki_write: false
             },
         );
         assert_eq!(decision.intent, QueryIntent::NeedsExternalSearch);

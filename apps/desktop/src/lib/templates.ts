@@ -14,6 +14,8 @@ const BASE_SCHEMA_TYPES = `| entity | wiki/entities/ | Named things (people, too
 | query | wiki/queries/ | Open questions under active investigation |
 | comparison | wiki/comparisons/ | Side-by-side analysis of related entities |
 | synthesis | wiki/synthesis/ | Cross-cutting summaries and conclusions |
+| timeline | wiki/timeline/ | Chronological milestones, value changes, and superseded history |
+| conflict | wiki/conflicts/ | Unresolved contradictions recorded with both sides verbatim |
 | overview | wiki/ | High-level project summary (one per project) |`
 
 const BASE_NAMING = `- Files: \`kebab-case.md\`
@@ -26,7 +28,7 @@ const BASE_FRONTMATTER = `All pages must include YAML frontmatter:
 
 \`\`\`yaml
 ---
-type: entity | concept | source | query | comparison | synthesis | overview
+type: entity | concept | source | query | comparison | synthesis | timeline | conflict | overview
 title: Human-readable title
 tags: []
 related: []
@@ -60,11 +62,10 @@ const BASE_CROSSREF = `- Use \`[[page-slug]]\` syntax to link between wiki pages
 - Queries link to the sources and concepts they draw on
 - Synthesis pages cite all contributing sources via \`related:\``
 
-const BASE_CONTRADICTION = `When sources contradict each other:
-1. Note the contradiction in the relevant concept or entity page
-2. Create or update a query page to track the open question
-3. Link both sources from the query page
-4. Resolve in a synthesis page once sufficient evidence exists`
+const BASE_CONTRADICTION = `Temporal Provenance, Superseding & Contradictions (Knowledge Wiki Standard):
+1. Attach inline provenance and date to key facts, figures, and decisions: \`[source-slug | as-of: YYYY-MM-DD]\`.
+2. When a newer source updates a figure, deadline, or decision, preserve the evolution chain instead of silently overwriting: record the prior value as superseded (e.g., \`~~old value~~ -> new value (superseded by [new-source | as-of: YYYY-MM-DD])\`) and log key milestones in \`wiki/timeline/\`.
+3. When two sources genuinely contradict each other, NEVER average or silently pick one: create or update \`wiki/conflicts/<topic-slug>.md\` recording BOTH claims verbatim with their \`[source | as-of]\` citations, and emit a \`contradiction\` REVIEW block for user adjudication.`
 
 const researchTemplate: WikiTemplate = {
   id: "research",

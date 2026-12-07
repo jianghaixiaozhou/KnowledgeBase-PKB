@@ -195,7 +195,11 @@ impl AgentRuntime {
             },
         );
         let mut references = Vec::new();
-        let permission_policy = PermissionPolicy::api_default();
+        let permission_policy = if request.tools.allow_wiki_write {
+            PermissionPolicy::api_default()
+        } else {
+            PermissionPolicy::read_only_chat()
+        };
         let router = route_query(message, request.mode, &request.tools);
         let skills = load_project_skills(&self.project_path, &request.skills);
         check_cancel(cancellation.as_ref())?;
@@ -4069,7 +4073,7 @@ mod tests {
                 tools: AgentToolOptions {
                     wiki: true,
                     web: false,
-                    anytxt: false,
+                    anytxt: false, allow_wiki_write: false
                 },
                 top_k: Some(3),
                 include_content: Some(false),
@@ -4111,7 +4115,7 @@ mod tests {
                 tools: AgentToolOptions {
                     wiki: true,
                     web: false,
-                    anytxt: false,
+                    anytxt: false, allow_wiki_write: false
                 },
                 ..Default::default()
             })
@@ -4157,7 +4161,7 @@ mod tests {
                 tools: AgentToolOptions {
                     wiki: true,
                     web: false,
-                    anytxt: false,
+                    anytxt: false, allow_wiki_write: false
                 },
                 top_k: Some(3),
                 include_content: Some(false),
@@ -4277,7 +4281,7 @@ mod tests {
                 tools: AgentToolOptions {
                     wiki: false,
                     web: false,
-                    anytxt: false,
+                    anytxt: false, allow_wiki_write: false
                 },
                 top_k: None,
                 include_content: None,
@@ -4321,7 +4325,7 @@ mod tests {
                 tools: AgentToolOptions {
                     wiki: true,
                     web: true,
-                    anytxt: false,
+                    anytxt: false, allow_wiki_write: false
                 },
                 top_k: Some(3),
                 include_content: Some(false),
@@ -4362,7 +4366,7 @@ mod tests {
                 tools: AgentToolOptions {
                     wiki: true,
                     web: true,
-                    anytxt: false,
+                    anytxt: false, allow_wiki_write: false
                 },
                 top_k: Some(3),
                 include_content: Some(false),
@@ -4485,7 +4489,7 @@ mod tests {
                     tools: AgentToolOptions {
                         wiki: false,
                         web: false,
-                        anytxt: false,
+                        anytxt: false, allow_wiki_write: false
                     },
                     top_k: None,
                     include_content: None,
@@ -4638,7 +4642,7 @@ mod tests {
         let tools = AgentToolOptions {
             wiki: true,
             web: false,
-            anytxt: false,
+            anytxt: false, allow_wiki_write: false
         };
         assert!(should_plan_tools_with_model(
             "你现在有哪些 skill 可以使用？",
@@ -4676,7 +4680,7 @@ mod tests {
             &AgentToolOptions {
                 wiki: false,
                 web: false,
-                anytxt: false,
+                anytxt: false, allow_wiki_write: false
             },
             false,
         ));
@@ -5189,7 +5193,7 @@ mod tests {
             tools: AgentToolOptions {
                 wiki: true,
                 web: false,
-                anytxt: false,
+                anytxt: false, allow_wiki_write: false
             },
             ..AgentChatRequest::default()
         };
@@ -5211,7 +5215,7 @@ mod tests {
             tools: AgentToolOptions {
                 wiki: true,
                 web: true,
-                anytxt: true,
+                anytxt: true, allow_wiki_write: false
             },
             ..AgentChatRequest::default()
         };
@@ -5683,7 +5687,7 @@ mod tests {
         let tools = AgentToolOptions {
             wiki: true,
             web: false,
-            anytxt: false,
+            anytxt: false, allow_wiki_write: false
         };
         assert!(should_fallback_wiki_search(true, &tools, true));
         assert!(!should_fallback_wiki_search(false, &tools, true));
@@ -5693,7 +5697,7 @@ mod tests {
             &AgentToolOptions {
                 wiki: false,
                 web: false,
-                anytxt: false,
+                anytxt: false, allow_wiki_write: false
             },
             true,
         ));

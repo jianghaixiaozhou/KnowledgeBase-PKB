@@ -362,10 +362,14 @@ export interface CustomLlmPreset {
 }
 
 export interface TaskModelRoutingConfig {
-  /** Null keeps chat on the globally active provider preset. */
+  /** Null keeps routine read-only Wiki chat on the globally active provider preset (fast/cheap model recommended). */
   chatPresetId: string | null
-  /** Null keeps ingest on the globally active provider preset. */
+  /** Null keeps batch extraction/ingest on the globally active provider preset (fast/cheap model recommended). */
   ingestPresetId: string | null
+  /** Optional fast/cheap model for fact verification & lightweight checks; falls back to ingestPresetId -> global. */
+  verifyPresetId?: string | null
+  /** Optional strong reasoning model for deep research, orchestration & conflict arbitration; falls back to chatPresetId -> global. */
+  orchestratePresetId?: string | null
 }
 
 export interface ProjectLlmOverride {

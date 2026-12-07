@@ -9,7 +9,7 @@ import type {
 } from "@/stores/wiki-store"
 import { useWikiStore } from "@/stores/wiki-store"
 
-export type LlmTaskKind = "chat" | "ingest"
+export type LlmTaskKind = "chat" | "ingest" | "verify" | "orchestrate"
 
 export function resolveProjectLlmConfig(
   globalConfig: LlmConfig,
@@ -52,7 +52,14 @@ export function resolveTaskLlmConfig(
   customPresets: CustomLlmPreset[] = [],
 ): LlmConfig {
   if (projectOverride?.enabled) return fallback
-  const presetId = task === "chat" ? routing.chatPresetId : routing.ingestPresetId
+  const presetId =
+    task === "chat"
+      ? routing.chatPresetId
+      : task === "ingest"
+        ? routing.ingestPresetId
+        : task === "verify"
+          ? (routing.verifyPresetId ?? routing.ingestPresetId)
+          : (routing.orchestratePresetId ?? routing.chatPresetId)
   if (!presetId) return fallback
   const preset = findLlmPreset(presetId, customPresets)
   if (!preset) return fallback

@@ -245,6 +245,50 @@ export function isAllowedPersonalSourcePath(relPath: string): boolean {
   return hasDateFileName || PERSONAL_LOG_PATH_HINT.test(norm)
 }
 
+export function isAllowedRecentWikiContextPath(relPath: string): boolean {
+  const norm = normalizePath(relPath).replace(/^\/+/, "").toLowerCase()
+  if (!norm.startsWith("wiki/")) return false
+  if (!norm.endsWith(".md")) return false
+  const segments = norm.split("/")
+  const fileName = segments[segments.length - 1] ?? ""
+  if (EXCLUDED_FILENAMES.has(fileName)) return false
+  if (segments.includes(".llm-wiki") || norm.includes("attention-digest")) return false
+  return true
+}
+
+function flattenRecentWikiContextFiles(nodes: FileNode[], projectRoot: string): FlatMdFile[] {
+  const normRoot = normalizePath(projectRoot).replace(/\/$/, "")
+  const out: FlatMdFile[] = []
+  const walk = (list: FileNode[]) => {
+    for (const node of list) {
+      if (node.is_dir && node.children) {
+        walk(node.children)
+      } else if (!node.is_dir && node.name.toLowerCase().endsWith(".md")) {
+        const norm = normalizePath(node.path)
+        const rel = norm.startsWith(`${normRoot}/`) ? norm.slice(normRoot.length + 1) : node.name
+        if (isAllowedRecentWikiContextPath(rel)) {
+          out.push({ name: node.name, path: node.path, relPath: rel })
+        }
+      }
+    }
+  }
+  walk(nodes)
+  return out
+}
+
+export function computeKnowledgeTodoFingerprint(projectPath: string, fileTree: FileNode[]): string {
+  const todayStr = getLocalTodayDateStr()
+  const personal = flattenPersonalSourceFiles(fileTree, projectPath)
+    .map((f) => f.relPath)
+    .sort()
+    .slice(-12)
+  const wiki = flattenRecentWikiContextFiles(fileTree, projectPath)
+    .map((f) => f.relPath)
+    .sort()
+    .slice(-10)
+  return `${todayStr}|p:${personal.length}:${personal.join(",")}|w:${wiki.length}:${wiki.join(",")}`
+}
+
 function isActionableTodoTitle(title: string): boolean {
   const t = title.trim()
   if (t.length < 3 || t.length > 64) return false
@@ -866,6 +910,43 @@ function normalizeLlmStatus(raw: string): TodoStatus {
   return "not_started"
 }
 
+async function scanRecentWikiContextDocs(
+  projectPath: string,
+  fileTree: FileNode[],
+  maxFiles = 4,
+): Promise<ScannedDoc[]> {
+  const wikiFiles = flattenRecentWikiContextFiles(fileTree, projectPath)
+  if (wikiFiles.length === 0) return []
+  const prioritized = [...wikiFiles]
+    .sort((a, b) => {
+      const dateA = extractDateFromText(a.name) ?? extractDateFromText(a.relPath) ?? ""
+      const dateB = extractDateFromText(b.name) ?? extractDateFromText(b.relPath) ?? ""
+      if (dateA !== dateB) return dateB.localeCompare(dateA)
+      const prio = (f: FlatMdFile) => {
+        const l = f.relPath.toLowerCase()
+        if (l.includes("/timeline/")) return 30
+        if (l.includes("/topics/")) return 20
+        if (l.includes("/entities/")) return 15
+        return 10
+      }
+      const d = prio(b) - prio(a)
+      if (d !== 0) return d
+      return b.name.localeCompare(a.name, "zh-CN")
+    })
+    .slice(0, maxFiles)
+
+  const settled = await Promise.allSettled(
+    prioritized.map(async (file): Promise<ScannedDoc> => {
+      const content = await readFile(file.path)
+      const recordDate = extractDocRecordDate(file, content)
+      return { file, content, recordDate }
+    }),
+  )
+  return settled
+    .filter((r): r is PromiseFulfilledResult<ScannedDoc> => r.status === "fulfilled")
+    .map((r) => r.value)
+}
+
 export async function inferTodosWithLlm(params: {
   projectPath: string
   fileTree: FileNode[]
@@ -874,8 +955,12 @@ export async function inferTodosWithLlm(params: {
 }): Promise<SmartTodoItem[]> {
   const { projectPath, fileTree, llmConfig, existingTodos } = params
   const validExisting = existingTodos.filter((item) => isValidPersonalTodo(item, projectPath))
-  const docs = await scanPersonalSourceDocs(projectPath, fileTree, 7)
-  if (docs.length === 0) {
+  const visibleExisting = validExisting.filter((item) => !item.deleted)
+  const [docs, wikiDocs] = await Promise.all([
+    scanPersonalSourceDocs(projectPath, fileTree, 7),
+    scanRecentWikiContextDocs(projectPath, fileTree, 4),
+  ])
+  if (docs.length === 0 && wikiDocs.length === 0) {
     return validExisting
   }
 
@@ -883,34 +968,48 @@ export async function inferTodosWithLlm(params: {
     .map((d) => {
       const snippet = stripRawDumpSections(stripFrontmatter(d.content)).slice(0, 1200)
       const dateTag = d.recordDate ? `（记录日期：${d.recordDate}）` : ""
-      return `### 文件：${d.file.relPath}${dateTag}\n${snippet}`
+      return `### 个人记录：${d.file.relPath}${dateTag}\n${snippet}`
     })
     .join("\n\n")
 
-  const existingSummary = validExisting
-    .slice(0, 15)
-    .map((t) => `- [${TODO_STATUS_META[t.status].label}] ${t.title}`)
+  const wikiContextBlocks = wikiDocs
+    .map((d) => {
+      const snippet = stripFrontmatter(d.content).slice(0, 650)
+      const dateTag = d.recordDate ? `（更新日期：${d.recordDate}）` : ""
+      return `### 知识背景：${d.file.relPath}${dateTag}\n${snippet}`
+    })
+    .join("\n\n")
+
+  const existingSummary = visibleExisting
+    .slice(0, 20)
+    .map(
+      (t) =>
+        `- id=${t.id} | status=${t.status}（${TODO_STATUS_META[t.status].label}） | date=${t.recordDate ?? "未知"} | title=${t.title}${t.evidence ? ` | note=${t.evidence}` : ""}`,
+    )
     .join("\n")
 
   const todayStr = getLocalTodayDateStr()
   const prompt = [
-    `今天是 ${todayStr}。请仅根据下方近 7 天个人日报/计划记录，以【宁缺毋滥、精准提醒】为原则，精选【本人（姚福景）】真正需要亲自办理、值得今天被提醒的具体待办事项。`,
-    `严格筛选标准（必须遵守）：`,
-    `1. 数量克制：最多输出 6 条高价值待办，每条标题控制在 6~24 字以内，动词开头、具体可执行（如“回复张总报价单”“提交周报”“预约体检”“缴纳物业费”）。`,
-    `2. 严禁凑数与泛化：绝不要把普通群聊闲聊、新闻资讯、文章阅读笔记、他人负责的事务、模糊感想或“关注/了解某事”列为待办；若没有真正需要办的事，直接返回 []。`,
-    `3. 严禁生成任何知识库/Wiki整理、回链、立实体页、二次摄入、抓取滞后、快照校验、审阅队列或图谱治理类任务。`,
-    `状态必须严格从以下 7 种中选其一：`,
-    `- in_progress（进行中）：正在推进或持续处理中的事项`,
-    `- delayed（已延迟）：已过截止时间、明确推迟/延期/受阻，或较早往日（3 天及以上）仍未闭环的事项`,
-    `- incomplete（未完成）：近期往日（如昨日/前日）记录中提及但尚未闭环的事项`,
-    `- not_started（未开始）：今日新增或尚未启动的事项`,
-    `- pending_confirm（待确定）：尚需确认、讨论、评估或等待他人回复的事项`,
-    `- completed（已完成）：最新记录已明确表明完成、解决、提交或闭环的事项`,
-    `- closed_unnecessary（已结束（非必要））：已取消、放弃、过期无需再做或明确非必要的事项`,
-    `请仅输出一个合法的 JSON 数组，不要输出多余说明，格式如下：`,
-    `[{"title":"待办内容","status":"in_progress","evidence":"一句简短判断依据","sourceRelPath":"raw/sources/...（可选）"}]`,
-    existingSummary ? `\n## 当前已有个人待办\n${existingSummary}` : "",
-    `\n## 近 7 天个人记录\n${contextBlocks}`,
+    `今天是 ${todayStr}。请作为姚福景的【动态待办演化引擎】，阅读下方最新个人记录与近期知识背景，结合当前日期与时间推移，完成两件事：`,
+    `A. 自动刷新【当前已有待办】的状态与进展（无需用户手动改状态）：如果最新记录/知识表明某条已有待办已经完成、正在推进、已延迟/逾期、往日未完成、需要待确认或已取消非必要，请在 statusUpdates 中给出它的 id、新 status 和简短 evidence。`,
+    `B. 发现真正新出现的【本人（姚福景）】工作或生活待办，放入 newTodos（宁缺毋滥，不要重复已有待办）。`,
+    `严格规则（必须遵守）：`,
+    `1. 数量克制：newTodos 最多 6 条，每条标题 6~24 字、动词开头、具体可执行（如“回复张总报价单”“提交周报”“预约体检”“缴纳物业费”）。`,
+    `2. 严禁凑数与泛化：绝不要把群聊闲聊、新闻资讯、阅读笔记、他人负责的事务或模糊感想列为待办；没有新待办则 newTodos 返回 []。`,
+    `3. 严禁生成任何知识库/Wiki整理、回链、立实体页、二次摄入、抓取滞后、快照校验、审阅队列或图谱治理类任务（知识背景仅用于判断个人真实事项的进展与状态）。`,
+    `4. 状态必须严格从以下 7 种英文枚举中选其一：`,
+    `- in_progress（进行中）：正在推进或持续处理中`,
+    `- delayed（已延迟）：已过截止时间、明确推迟/延期/受阻，或较早往日（3 天及以上）仍未闭环`,
+    `- incomplete（未完成）：近期往日（昨日/前日）记录中提及但尚未闭环`,
+    `- not_started（未开始）：今日新增或尚未启动`,
+    `- pending_confirm（待确定）：尚需确认、讨论、评估或等待他人回复`,
+    `- completed（已完成）：最新记录已明确表明完成、解决、提交或闭环`,
+    `- closed_unnecessary（已结束（非必要））：已取消、放弃、过期无需再做或明确非必要`,
+    `请仅输出一个合法的 JSON 对象（不要使用 markdown 代码块或多余文字），格式如下：`,
+    `{"statusUpdates":[{"id":"已有待办id","status":"completed","title":"可选更精炼标题","evidence":"依据最新记录判断的简短理由"}],"newTodos":[{"title":"新增待办内容","status":"in_progress","evidence":"一句简短判断依据","sourceRelPath":"raw/sources/...（可选）"}]}`,
+    existingSummary ? `\n## 当前已有个人待办（请自动检查其最新状态）\n${existingSummary}` : "",
+    contextBlocks ? `\n## 近 7 天个人记录\n${contextBlocks}` : "",
+    wikiContextBlocks ? `\n## 近期知识库背景（仅用于辅助判断个人事项进展）\n${wikiContextBlocks}` : "",
   ]
     .filter(Boolean)
     .join("\n")
@@ -923,7 +1022,7 @@ export async function inferTodosWithLlm(params: {
         {
           role: "system",
           content:
-            "你是姚福景的个人工作与生活待办助手。只提取真实的个人工作与生活待办，严禁生成任何知识库/Wiki整理、回链、实体页、二次摄入、抓取滞后或快照校验类任务。只输出严格合法的 JSON 数组，不要包含多余闲聊。",
+            "你是姚福景的动态个人待办演化助理。你根据时间推移和最新个人知识内容，自动更新已有待办的7种状态并提炼真正需要本人办理的新待办。严禁生成任何知识库/Wiki整理、回链、实体页、二次摄入、抓取滞后或快照校验类任务。只输出严格合法的 JSON 对象。",
         },
         { role: "user", content: prompt },
       ],
@@ -937,31 +1036,93 @@ export async function inferTodosWithLlm(params: {
     ).catch(reject)
   })
 
-  const jsonMatch = rawText.match(/\[[\s\S]*\]/)
-  if (!jsonMatch) {
-    throw new Error("AI 未返回可解析的待办 JSON 列表")
-  }
-  const parsed = JSON.parse(jsonMatch[0]) as Array<{
+  const cleaned = rawText.replace(/```(?:json)?/gi, "").replace(/```/g, "").trim()
+  let statusUpdates: Array<{
+    id?: string
+    status?: string
+    title?: string
+    evidence?: string
+  }> = []
+  let newTodoRows: Array<{
     title?: string
     status?: string
     evidence?: string
     sourceRelPath?: string
-  }>
+  }> = []
+
+  const objStart = cleaned.indexOf("{")
+  const objEnd = cleaned.lastIndexOf("}")
+  const arrStart = cleaned.indexOf("[")
+  const arrEnd = cleaned.lastIndexOf("]")
+
+  if (objStart >= 0 && objEnd > objStart && (arrStart < 0 || objStart < arrStart)) {
+    const parsedObj = JSON.parse(cleaned.slice(objStart, objEnd + 1)) as {
+      statusUpdates?: typeof statusUpdates
+      newTodos?: typeof newTodoRows
+    }
+    if (Array.isArray(parsedObj.statusUpdates)) statusUpdates = parsedObj.statusUpdates
+    if (Array.isArray(parsedObj.newTodos)) newTodoRows = parsedObj.newTodos
+  } else if (arrStart >= 0 && arrEnd > arrStart) {
+    newTodoRows = JSON.parse(cleaned.slice(arrStart, arrEnd + 1)) as typeof newTodoRows
+  } else {
+    throw new Error("AI 未返回可解析的动态待办 JSON")
+  }
 
   const now = Date.now()
   const normRoot = normalizePath(projectPath).replace(/\/$/, "")
   const docByRel = new Map(docs.map((d) => [normalizePath(d.file.relPath), d]))
-  const merged = new Map<string, SmartTodoItem>()
+  const mergedByKey = new Map<string, SmartTodoItem>()
+  const keyById = new Map<string, string>()
 
+  // 1. Preserve all valid existing items (including deleted tombstones) and index by id
   for (const item of validExisting) {
-    // Keep manual items; let fresh AI curation replace older stale AI guesses
-    if (item.origin === "manual" || item.origin === "mobile-manual") {
-      merged.set(normalizeTaskKey(item.title), item)
+    const key = normalizeTaskKey(item.title)
+    if (!key) continue
+    mergedByKey.set(key, item)
+    keyById.set(item.id, key)
+  }
+
+  // 2. Apply AI status & evidence evolution to existing items without requiring manual edits
+  for (const upd of statusUpdates) {
+    const id = (upd.id ?? "").trim()
+    if (!id) continue
+    const key = keyById.get(id)
+    if (!key) continue
+    const prev = mergedByKey.get(key)
+    if (!prev || prev.deleted) continue
+
+    const nextStatus = upd.status ? normalizeLlmStatus(upd.status) : prev.status
+    const nextEvidence = (upd.evidence ?? "").trim()
+    const rawNewTitle = (upd.title ?? "").trim()
+    const nextTitle =
+      rawNewTitle && isActionableTodoTitle(rawNewTitle) && prev.origin !== "manual" && prev.origin !== "mobile-manual"
+        ? rawNewTitle
+        : prev.title
+
+    if (
+      nextStatus !== prev.status ||
+      (nextEvidence && nextEvidence !== prev.evidence) ||
+      nextTitle !== prev.title
+    ) {
+      const aged = applyDateAgingToStatus(
+        nextStatus,
+        prev.recordDate,
+        todayStr,
+        nextEvidence || `AI 动态刷新为「${TODO_STATUS_META[nextStatus].label}」`,
+      )
+      mergedByKey.set(key, {
+        ...prev,
+        title: nextTitle,
+        status: aged.status,
+        evidence: aged.reason,
+        updatedAt: now,
+      })
     }
   }
 
+  // 3. Add genuinely new personal todos (deduped against existing & tombstones)
   let aiAdded = 0
-  for (const row of parsed) {
+  for (const row of newTodoRows) {
     if (aiAdded >= 6) break
     const title = (row.title ?? "").trim()
     const evidence = (row.evidence ?? "").trim()
@@ -969,21 +1130,35 @@ export async function inferTodosWithLlm(params: {
 
     const rel = normalizePath((row.sourceRelPath ?? "").trim()).replace(/^\/+/, "")
     if (rel && !isAllowedPersonalSourcePath(rel)) {
-      // Reject any AI item citing wiki/, log.md, index.md, attention-digest.md, etc.
       continue
     }
 
     const key = normalizeTaskKey(title)
     if (!key) continue
+    const existing = mergedByKey.get(key)
+    if (existing?.deleted) continue
 
     const matchedDoc = rel ? docByRel.get(rel) : undefined
     const rawStatus = normalizeLlmStatus(row.status ?? "")
     const aged = applyDateAgingToStatus(
       rawStatus,
-      matchedDoc?.recordDate,
+      matchedDoc?.recordDate ?? existing?.recordDate ?? todayStr,
       todayStr,
-      evidence || `AI 依据个人记录判断为「${TODO_STATUS_META[rawStatus].label}」`,
+      evidence || `AI 动态识别为「${TODO_STATUS_META[rawStatus].label}」`,
     )
+
+    if (existing) {
+      // Update existing item's status & evidence if changed
+      if (existing.status !== aged.status || (evidence && evidence !== existing.evidence)) {
+        mergedByKey.set(key, {
+          ...existing,
+          status: aged.status,
+          evidence: aged.reason,
+          updatedAt: now,
+        })
+      }
+      continue
+    }
 
     const sourcePath = matchedDoc
       ? matchedDoc.file.path
@@ -994,21 +1169,21 @@ export async function inferTodosWithLlm(params: {
       ? matchedDoc.file.name.replace(/\.md$/i, "")
       : rel
         ? rel.split("/").pop()?.replace(/\.md$/i, "")
-        : "个人记录推测"
+        : "知识库动态识别"
 
-    merged.set(key, {
+    mergedByKey.set(key, {
       id: `ai-${key}`,
       title,
       status: aged.status,
       evidence: aged.reason,
       sourcePath,
       sourceLabel,
-      recordDate: matchedDoc?.recordDate,
+      recordDate: matchedDoc?.recordDate ?? todayStr,
       origin: "kb-ai",
       updatedAt: now,
     })
     aiAdded += 1
   }
 
-  return pruneTodoList([...merged.values()])
+  return pruneTodoList([...mergedByKey.values()])
 }

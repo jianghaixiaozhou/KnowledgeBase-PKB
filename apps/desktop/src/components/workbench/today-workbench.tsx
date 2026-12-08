@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useCallback } from "react"
+import { useEffect, useMemo, useRef, useState, useCallback } from "react"
 import {
   FileText,
   Calendar,
@@ -28,6 +28,7 @@ import { hasUsableLlm } from "@/lib/has-usable-llm"
 import {
   ALL_TODO_STATUSES,
   TODO_STATUS_META,
+  computeKnowledgeTodoFingerprint,
   getLocalTodayDateStr,
   inferTodosWithLlm,
   getVisibleTodos,
@@ -113,8 +114,10 @@ export function TodayWorkbench() {
   const [editingTodoId, setEditingTodoId] = useState<string | null>(null)
   const [editingTodoText, setEditingTodoText] = useState("")
   const [lastTodoSyncLabel, setLastTodoSyncLabel] = useState<string>("")
+  const [lastAiEvolveLabel, setLastAiEvolveLabel] = useState<string>("")
   const [refreshingTodos, setRefreshingTodos] = useState(false)
   const [inferringAiTodos, setInferringAiTodos] = useState(false)
+  const aiEvolveInFlightRef = useRef(false)
 
   const [attentionReport, setAttentionReport] = useState<SagAttentionReport | null>(null)
   const [autoPilot, setAutoPilot] = useState<AutoPilotStatus | null>(null)
@@ -163,11 +166,74 @@ export function TodayWorkbench() {
     [],
   )
 
-  // Auto-load, cloud-sync & dynamically refresh smart todos
+  const runAutoEvolveTodos = useCallback(
+    async (baseTodos: SmartTodoItem[], force = false, silent = true) => {
+      if (!project?.path || !canUseLlm || aiEvolveInFlightRef.current) return
+      const storageKey = `arkmind:todo-auto-evolve:${project.path}`
+      const fp = computeKnowledgeTodoFingerprint(project.path, fileTree)
+      const now = Date.now()
+      let prevFp = ""
+      let prevTs = 0
+      try {
+        const raw = localStorage.getItem(storageKey)
+        if (raw) {
+          const parsed = JSON.parse(raw) as { fp?: string; ts?: number; label?: string }
+          prevFp = parsed.fp ?? ""
+          prevTs = parsed.ts ?? 0
+          if (parsed.label && !lastAiEvolveLabel) {
+            setLastAiEvolveLabel(parsed.label)
+          }
+        }
+      } catch {
+        // ignore storage errors
+      }
+
+      const elapsed = now - prevTs
+      const changedAndReady = fp !== prevFp && elapsed >= 90_000
+      const periodicDue = elapsed >= 15 * 60 * 1000
+      if (!force && prevTs > 0 && !changedAndReady && !periodicDue) {
+        return
+      }
+
+      aiEvolveInFlightRef.current = true
+      setInferringAiTodos(true)
+      try {
+        const evolved = await inferTodosWithLlm({
+          projectPath: project.path,
+          fileTree,
+          llmConfig,
+          existingTodos: baseTodos,
+        })
+        setTodos(evolved)
+        await savePersistedTodos(project.path, evolved)
+        const clock = formatClockNow()
+        const label = `动态演化 ${clock}`
+        setLastAiEvolveLabel(label)
+        try {
+          localStorage.setItem(storageKey, JSON.stringify({ fp, ts: Date.now(), label }))
+        } catch {
+          // ignore
+        }
+        void pushTodoSyncSilently(project.path)
+        if (!silent) {
+          showNotice(`已结合最新知识库动态更新 ${getVisibleTodos(evolved).length} 项个人待办`)
+        }
+      } catch (err) {
+        if (!silent) showNotice(`动态生成待办失败：${String(err)}`)
+      } finally {
+        aiEvolveInFlightRef.current = false
+        setInferringAiTodos(false)
+      }
+    },
+    [project?.path, canUseLlm, fileTree, llmConfig, lastAiEvolveLabel, pushTodoSyncSilently, showNotice],
+  )
+
+  // Auto-load, cloud-sync & dynamically refresh smart todos (plus change-aware AI evolution on open/re-entry)
   const runLocalTodoRefresh = useCallback(
-    async (silent = false, withCloudSync = true) => {
+    async (silent = false, withCloudSync = true, allowAutoAi = true) => {
       if (!project?.path) return
       setRefreshingTodos(true)
+      let latestTodos: SmartTodoItem[] = []
       try {
         if (withCloudSync) {
           try {
@@ -183,6 +249,7 @@ export function TodayWorkbench() {
           fileTree,
           existingTodos: persisted,
         })
+        latestTodos = next
         setTodos(next)
         await savePersistedTodos(project.path, next)
         if (!silent) {
@@ -193,35 +260,38 @@ export function TodayWorkbench() {
       } finally {
         setRefreshingTodos(false)
       }
+      if (allowAutoAi && canUseLlm) {
+        void runAutoEvolveTodos(latestTodos, false, true)
+      }
     },
-    [project?.path, fileTree, showNotice],
+    [project?.path, fileTree, canUseLlm, runAutoEvolveTodos, showNotice],
   )
 
   useEffect(() => {
-    void runLocalTodoRefresh(true, true)
+    void runLocalTodoRefresh(true, true, true)
   }, [runLocalTodoRefresh, dataVersion])
 
-  // Real-time listener: instant refresh when Mobile pushes LAN todo/daily update, window regains focus, or 90s tick
+  // Real-time listener: instant refresh & change-aware AI evolution when Mobile pushes updates, window regains focus, or 90s tick
   useEffect(() => {
     if (!project?.path) return
     let unlisten: (() => void) | null = null
     void listen("arkmind:todos-updated", () => {
       setLastTodoSyncLabel(`手机实时同步 ${formatClockNow()}`)
-      void runLocalTodoRefresh(true, false)
+      void runLocalTodoRefresh(true, false, true)
     }).then((fn) => {
       unlisten = fn
     })
 
     const onFocus = () => {
       if (!document.hidden) {
-        void runLocalTodoRefresh(true, true)
+        void runLocalTodoRefresh(true, true, true)
       }
     }
     window.addEventListener("focus", onFocus)
     document.addEventListener("visibilitychange", onFocus)
     const timer = window.setInterval(() => {
       if (!document.hidden) {
-        void runLocalTodoRefresh(true, true)
+        void runLocalTodoRefresh(true, true, true)
       }
     }, 90_000)
 
@@ -236,25 +306,18 @@ export function TodayWorkbench() {
   const handleAiInferTodos = async () => {
     if (!project?.path || inferringAiTodos) return
     if (!canUseLlm) {
-      showNotice("请先在「设置 → 模型配置」配置大模型后再使用 AI 深度推测")
+      showNotice("请先在「设置 → 模型配置」配置大模型后再使用动态生成待办")
       return
     }
-    setInferringAiTodos(true)
-    try {
-      const next = await inferTodosWithLlm({
-        projectPath: project.path,
-        fileTree,
-        llmConfig,
-        existingTodos: todos,
-      })
-      setTodos(next)
-      await savePersistedTodos(project.path, next)
-      showNotice(`AI 已结合个人记录推测并校验 ${next.length} 项今日待办`)
-    } catch (err) {
-      showNotice(`AI 推测失败：${String(err)}`)
-    } finally {
-      setInferringAiTodos(false)
-    }
+    // First pull latest local/cloud records so AI sees the freshest state
+    const persisted = await loadPersistedTodos(project.path)
+    const refreshed = await refreshTodosFromKnowledgeBase({
+      projectPath: project.path,
+      fileTree,
+      existingTodos: persisted,
+    })
+    setTodos(refreshed)
+    await runAutoEvolveTodos(refreshed, true, false)
   }
 
   const persistAndSyncTodos = async (next: SmartTodoItem[]) => {
@@ -596,9 +659,26 @@ export function TodayWorkbench() {
                     <ListChecks className="h-4 w-4" />
                   </span>
                   <div>
-                    <div className="flex items-center gap-2"><h2 className="text-sm font-semibold text-foreground">今日待办</h2>{lastTodoSyncLabel && (<span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">{lastTodoSyncLabel}</span>)}</div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <h2 className="text-sm font-semibold text-foreground">今日待办</h2>
+                      {inferringAiTodos ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-primary/12 px-2 py-0.5 text-[10px] font-medium text-primary">
+                          <Wand2 className="h-2.5 w-2.5 animate-pulse" />
+                          <span>正在结合最新知识库动态更新…</span>
+                        </span>
+                      ) : lastAiEvolveLabel ? (
+                        <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary">
+                          {lastAiEvolveLabel}
+                        </span>
+                      ) : null}
+                      {lastTodoSyncLabel && (
+                        <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
+                          {lastTodoSyncLabel}
+                        </span>
+                      )}
+                    </div>
                     <p className="text-[11px] text-muted-foreground">
-                      仅精选近 14 天个人日报/计划中真正需要办理的事项（宁缺毋滥）
+                      打开即自动读取最新知识与记录，随时间自动刷新 7 种状态并发现新待办
                     </p>
                   </div>
                 </div>
@@ -628,11 +708,11 @@ export function TodayWorkbench() {
                     type="button"
                     onClick={handleAiInferTodos}
                     disabled={inferringAiTodos}
-                    className="flex items-center gap-1 rounded-lg bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary transition-colors hover:bg-primary/18 disabled:opacity-50"
-                    title="调用大模型结合 raw/sources 个人记录推测本人工作与生活待办"
+                    className="flex items-center gap-1 rounded-lg bg-primary px-3 py-1 text-xs font-medium text-primary-foreground transition-colors hover:opacity-90 disabled:opacity-50"
+                    title="立即读取最新个人记录与知识库，强制生成并动态刷新全部待办状态"
                   >
                     <Wand2 className={`h-3 w-3 ${inferringAiTodos ? "animate-pulse" : ""}`} />
-                    <span>{inferringAiTodos ? "AI 推测中..." : "AI 推测与校验"}</span>
+                    <span>{inferringAiTodos ? "动态更新中..." : "动态生成待办"}</span>
                   </button>
                 </div>
               </div>

@@ -159,6 +159,7 @@ public final class SetupActivity extends Activity {
     private String selectedTodoStatusFilter = "active";
     private LinearLayout todoStatusFilterBar;
     private TextView todoScopeHeaderText;
+    private TextView todoAutoEvolveBanner;
     private LinearLayout todoListContainer;
 
     // Settings sub-tabs
@@ -498,12 +499,26 @@ public final class SetupActivity extends Activity {
         currentTab = index;
         if (index == 2) {
             runSyncTodosWithDesktop(true);
-            TodoPlanner.triggerDynamicRefreshThrottledAsync(this, new Runnable() {
-                @Override
-                public void run() {
-                    refreshStatus();
-                }
-            });
+            TodoPlanner.triggerDynamicRefreshThrottledAsync(
+                    this,
+                    new Runnable() {
+                        @Override
+                        public void run() {
+                            if (todoAutoEvolveBanner != null) {
+                                todoAutoEvolveBanner.setText("正在读取最新记录与知识库，自动刷新待办状态…");
+                                todoAutoEvolveBanner.setVisibility(View.VISIBLE);
+                            }
+                        }
+                    },
+                    new Runnable() {
+                        @Override
+                        public void run() {
+                            if (todoAutoEvolveBanner != null) {
+                                todoAutoEvolveBanner.setVisibility(View.GONE);
+                            }
+                            refreshStatus();
+                        }
+                    });
         }
         for (int i = 0; i < pages.length; i++) {
             boolean active = (i == index);
@@ -1821,6 +1836,20 @@ public final class SetupActivity extends Activity {
         quickHeader.setGravity(Gravity.CENTER_VERTICAL);
         TextView todoListTitle = UiStyle.createCardTitle(this, "今日待办");
         quickHeader.addView(todoListTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button quickEvolveBtn = UiStyle.createChipButton(this, "动态生成");
+        quickEvolveBtn.setBackground(UiStyle.rounded(this, UiStyle.PRIMARY, 0, 0, 14));
+        quickEvolveBtn.setTextColor(0xFFFFFFFF);
+        quickEvolveBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                runGenerateTodos();
+            }
+        });
+        busyLockButtons.add(quickEvolveBtn);
+        LinearLayout.LayoutParams qelp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        qelp.setMargins(0, 0, dp(6), 0);
+        quickHeader.addView(quickEvolveBtn, qelp);
         Button quickSyncBtn = UiStyle.createChipButton(this, "即时同步");
         quickSyncBtn.setTextColor(UiStyle.PRIMARY_TEXT);
         quickSyncBtn.setOnClickListener(new View.OnClickListener() {
@@ -1832,8 +1861,20 @@ public final class SetupActivity extends Activity {
         quickHeader.addView(quickSyncBtn);
         LinearLayout.LayoutParams qhlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        qhlp.setMargins(0, 0, 0, dp(10));
+        qhlp.setMargins(0, 0, 0, dp(8));
         listCard.addView(quickHeader, qhlp);
+
+        todoAutoEvolveBanner = new TextView(this);
+        todoAutoEvolveBanner.setText("正在读取最新记录与知识库，自动刷新待办状态…");
+        todoAutoEvolveBanner.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        todoAutoEvolveBanner.setTextColor(UiStyle.PRIMARY_TEXT);
+        todoAutoEvolveBanner.setBackground(UiStyle.rounded(this, UiStyle.PRIMARY_SOFT, UiStyle.BORDER, 1, 10));
+        todoAutoEvolveBanner.setPadding(dp(10), dp(6), dp(10), dp(6));
+        todoAutoEvolveBanner.setVisibility(View.GONE);
+        LinearLayout.LayoutParams ablp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ablp.setMargins(0, 0, 0, dp(8));
+        listCard.addView(todoAutoEvolveBanner, ablp);
 
         // Inline Quick-Add Row (no popup dialog needed)
         LinearLayout quickAddRow = new LinearLayout(this);
@@ -3769,7 +3810,11 @@ public final class SetupActivity extends Activity {
     private void runGenerateTodos() {
         final int lookback = AppConfig.get(this).getTodoLookbackDays();
         setBusy(true);
-        Toast.makeText(this, "正在查询电脑知识库并结合近 " + lookback + " 天记录动态更新待办…", Toast.LENGTH_SHORT).show();
+        if (todoAutoEvolveBanner != null) {
+            todoAutoEvolveBanner.setText("正在读取近 " + lookback + " 天记录与知识库，动态生成并刷新待办…");
+            todoAutoEvolveBanner.setVisibility(View.VISIBLE);
+        }
+        Toast.makeText(this, "正在结合近 " + lookback + " 天记录与知识库动态更新待办…", Toast.LENGTH_SHORT).show();
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -3778,6 +3823,9 @@ public final class SetupActivity extends Activity {
                     @Override
                     public void run() {
                         setBusy(false);
+                        if (todoAutoEvolveBanner != null) {
+                            todoAutoEvolveBanner.setVisibility(View.GONE);
+                        }
                         refreshStatus();
                         Toast.makeText(
                                 SetupActivity.this,

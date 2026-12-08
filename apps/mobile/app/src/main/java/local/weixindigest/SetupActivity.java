@@ -89,7 +89,6 @@ public final class SetupActivity extends Activity {
     private ImageView[] navIconViews;
     private TextView[] navLabels;
     private int currentTab = TAB_HOME;
-    private android.webkit.WebView home3dDeskWebView;
 
     // Home page views
     private LinearLayout updateBanner;
@@ -594,8 +593,8 @@ public final class SetupActivity extends Activity {
     private LinearLayout createSegmentedTrack() {
         LinearLayout track = new LinearLayout(this);
         track.setOrientation(LinearLayout.HORIZONTAL);
-        track.setBackground(UiStyle.recessedWell(this, UiStyle.BG_SUBTLE, UiStyle.BORDER_LIP, 14));
-        track.setPadding(dp(4), dp(5), dp(4), dp(4));
+        track.setBackground(UiStyle.rounded(this, UiStyle.BG_SUBTLE, 0, 0, 13));
+        track.setPadding(dp(3), dp(3), dp(3), dp(3));
         return track;
     }
 
@@ -604,14 +603,11 @@ public final class SetupActivity extends Activity {
             boolean active = e.getKey().equals(activeKey);
             TextView tv = e.getValue();
             if (active) {
-                tv.setBackground(UiStyle.tactile25dSurface(
-                        this, UiStyle.BG_CARD, UiStyle.BORDER_LIP, UiStyle.BORDER, 2, 10));
-                tv.setElevation(dp(2));
+                tv.setBackground(UiStyle.rounded(this, UiStyle.BG_CARD, UiStyle.HAIRLINE, 1, 10));
                 tv.setTextColor(UiStyle.PRIMARY);
                 tv.setTypeface(Typeface.DEFAULT_BOLD);
             } else {
                 tv.setBackgroundColor(0x00000000);
-                tv.setElevation(0f);
                 tv.setTextColor(UiStyle.TEXT_SECONDARY);
                 tv.setTypeface(Typeface.DEFAULT);
             }
@@ -653,69 +649,9 @@ public final class SetupActivity extends Activity {
 
     // ==================== TAB 0: HOME (今日) ====================
 
-    private final class ArkMind3dBridge {
-        @android.webkit.JavascriptInterface
-        public void onObjectTap(final String target) {
-            runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    if ("wiki".equals(target) || "ai".equals(target)) {
-                        showArkMindKnowledgeFeedDialog();
-                    } else if ("todos".equals(target)) {
-                        switchTab(TAB_TODO);
-                    } else if ("records".equals(target)) {
-                        switchTab(TAB_RECORD);
-                    }
-                }
-            });
-        }
-    }
-
-    private LinearLayout build3dDeskHeroCard() {
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(UiStyle.tactile25dSurface(
-                this, UiStyle.BG_CARD, UiStyle.BORDER_LIP, UiStyle.BORDER, 3, 20));
-        card.setElevation(dp(3));
-        card.setClipToOutline(true);
-        card.setPadding(dp(2), dp(2), dp(2), dp(5));
-
-        final android.webkit.WebView wv = new android.webkit.WebView(this);
-        wv.setBackgroundColor(0x00000000);
-        wv.setVerticalScrollBarEnabled(false);
-        wv.setHorizontalScrollBarEnabled(false);
-        android.webkit.WebSettings ws = wv.getSettings();
-        ws.setJavaScriptEnabled(true);
-        ws.setDomStorageEnabled(false);
-        ws.setAllowFileAccess(true);
-        ws.setAllowFileAccessFromFileURLs(true);
-        ws.setUseWideViewPort(true);
-        ws.setLoadWithOverviewMode(true);
-        wv.addJavascriptInterface(new ArkMind3dBridge(), "ArkMindNative");
-        wv.setOnTouchListener(new View.OnTouchListener() {
-            @Override
-            public boolean onTouch(View v, android.view.MotionEvent event) {
-                int act = event.getActionMasked();
-                if (act == android.view.MotionEvent.ACTION_DOWN || act == android.view.MotionEvent.ACTION_MOVE) {
-                    if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(true);
-                } else if (act == android.view.MotionEvent.ACTION_UP || act == android.view.MotionEvent.ACTION_CANCEL) {
-                    if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(false);
-                }
-                return false;
-            }
-        });
-        wv.loadUrl("file:///android_asset/arkmind_3d_desk.html");
-        home3dDeskWebView = wv;
-
-        card.addView(wv, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(228)));
-        return card;
-    }
-
     private TextView buildOverviewTile(
             LinearLayout row,
             String label,
-            String iconDrawableName,
             int accentColor,
             int bgColor,
             boolean addRightMargin,
@@ -723,33 +659,21 @@ public final class SetupActivity extends Activity {
         LinearLayout tile = new LinearLayout(this);
         tile.setOrientation(LinearLayout.VERTICAL);
         tile.setGravity(Gravity.CENTER);
-        tile.setBackground(UiStyle.tactile25dButton(
-                this, UiStyle.BG_CARD, UiStyle.BORDER_LIP, UiStyle.BORDER, 3, 18, UiStyle.PRIMARY_RIPPLE));
-        tile.setElevation(dp(2));
-        tile.setPadding(dp(10), dp(12), dp(10), dp(14));
+        tile.setBackground(UiStyle.rippleRounded(
+                this, bgColor, 0, 0, 14, UiStyle.PRIMARY_RIPPLE));
+        tile.setPadding(dp(6), dp(11), dp(6), dp(11));
         tile.setOnClickListener(listener);
-
-        int iconResId = getResources().getIdentifier(iconDrawableName, "drawable", getPackageName());
-        if (iconResId != 0) {
-            android.widget.ImageView iconIv = new android.widget.ImageView(this);
-            iconIv.setImageResource(iconResId);
-            iconIv.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
-            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(50), dp(50));
-            ilp.setMargins(0, 0, 0, dp(4));
-            tile.addView(iconIv, ilp);
-        }
 
         TextView val = new TextView(this);
         val.setText("0");
-        val.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f);
+        val.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f);
         val.setTypeface(Typeface.DEFAULT_BOLD);
         val.setTextColor(accentColor);
         tile.addView(val);
 
         TextView lbl = new TextView(this);
         lbl.setText(label);
-        lbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-        lbl.setTypeface(Typeface.DEFAULT_BOLD);
+        lbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         lbl.setTextColor(UiStyle.TEXT_SECONDARY);
         LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -758,7 +682,7 @@ public final class SetupActivity extends Activity {
 
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        if (addRightMargin) tlp.setMargins(0, 0, dp(10), 0);
+        if (addRightMargin) tlp.setMargins(0, 0, dp(7), 0);
         row.addView(tile, tlp);
         return val;
     }
@@ -869,10 +793,7 @@ public final class SetupActivity extends Activity {
         errorBanner.addView(errorBannerText);
         root.addView(errorBanner, UiStyle.cardParams(this));
 
-        // Hero Card: Real-time interactive 3D Miniature Desk Island (Three.js WebGL)
-        root.addView(build3dDeskHeroCard(), UiStyle.cardParams(this));
-
-        // Card 1: Clean, uncluttered today overview & 2x2 3D clay icon tiles
+        // Card 1: Clean, uncluttered today overview & actions
         LinearLayout overviewCard = UiStyle.createCard(this);
         LinearLayout topRow = new LinearLayout(this);
         topRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -883,14 +804,14 @@ public final class SetupActivity extends Activity {
         topRow.addView(overviewSubtitle);
         overviewCard.addView(topRow);
 
-        LinearLayout metricsRow1 = new LinearLayout(this);
-        metricsRow1.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams mlp1 = new LinearLayout.LayoutParams(
+        LinearLayout metricsRow = new LinearLayout(this);
+        metricsRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        mlp1.setMargins(0, dp(12), 0, dp(10));
+        mlp.setMargins(0, dp(12), 0, dp(10));
 
         todayMsgMetricVal = buildOverviewTile(
-                metricsRow1, "消息", "ic_3d_msg", UiStyle.ACCENT_MSG, UiStyle.ACCENT_MSG_BG, true,
+                metricsRow, "消息", UiStyle.ACCENT_MSG, UiStyle.ACCENT_MSG_BG, true,
                 new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
@@ -898,7 +819,7 @@ public final class SetupActivity extends Activity {
                     }
                 });
         todayPhotoMetricVal = buildOverviewTile(
-                metricsRow1, "小计", "ic_3d_photo", UiStyle.ACCENT_PHOTO, UiStyle.ACCENT_PHOTO_BG, false,
+                metricsRow, "小计", UiStyle.ACCENT_PHOTO, UiStyle.ACCENT_PHOTO_BG, true,
                 new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
@@ -906,16 +827,8 @@ public final class SetupActivity extends Activity {
                         switchRecordSubTab(SUBTAB_PHOTO);
                     }
                 });
-        overviewCard.addView(metricsRow1, mlp1);
-
-        LinearLayout metricsRow2 = new LinearLayout(this);
-        metricsRow2.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams mlp2 = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        mlp2.setMargins(0, 0, 0, dp(12));
-
         todayMealMetricVal = buildOverviewTile(
-                metricsRow2, "饮食", "ic_3d_meal", UiStyle.ACCENT_MEAL, UiStyle.ACCENT_MEAL_BG, true,
+                metricsRow, "饮食", UiStyle.ACCENT_MEAL, UiStyle.ACCENT_MEAL_BG, true,
                 new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
@@ -924,14 +837,14 @@ public final class SetupActivity extends Activity {
                     }
                 });
         todayTodoMetricVal = buildOverviewTile(
-                metricsRow2, "待办", "ic_3d_todo", UiStyle.ACCENT_TODO, UiStyle.ACCENT_TODO_BG, false,
+                metricsRow, "待办", UiStyle.ACCENT_TODO, UiStyle.ACCENT_TODO_BG, false,
                 new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
                         switchTab(TAB_TODO);
                     }
                 });
-        overviewCard.addView(metricsRow2, mlp2);
+        overviewCard.addView(metricsRow, mlp);
 
         LinearLayout metaPill = new LinearLayout(this);
         metaPill.setOrientation(LinearLayout.HORIZONTAL);
@@ -3071,7 +2984,6 @@ public final class SetupActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (home3dDeskWebView != null) home3dDeskWebView.onResume();
         WeixinListener.addStateListener(listenerStateCallback);
         if (WeixinListener.enabled(this)) {
             if (!WeixinListener.isConnected()) {
@@ -3127,7 +3039,6 @@ public final class SetupActivity extends Activity {
 
     @Override
     protected void onPause() {
-        if (home3dDeskWebView != null) home3dDeskWebView.onPause();
         WeixinListener.removeStateListener(listenerStateCallback);
         super.onPause();
     }

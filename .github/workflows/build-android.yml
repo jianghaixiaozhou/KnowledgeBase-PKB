@@ -69,7 +69,6 @@ jobs:
           "$BUILD_TOOLS/aapt2" compile --dir "$SRC_DIR/res" -o "$WORK_DIR/resources.zip"
           "$BUILD_TOOLS/aapt2" link -I "$ANDROID_JAR" \
             --manifest "$SRC_DIR/AndroidManifest.xml" \
-            -A "$SRC_DIR/assets" \
             -o "$WORK_DIR/unsigned.apk" "$WORK_DIR/resources.zip"
 
           (cd "$WORK_DIR/dex" && zip -q "$WORK_DIR/unsigned.apk" *.dex)

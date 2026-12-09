@@ -1541,7 +1541,6 @@ async function autoIngestImpl(
   // Skip cache when a write fails or a truncated path remains unrecovered;
   // otherwise the partial result would be replayed without another LLM turn.
   if (
-    writtenPaths.length > 0 &&
     hardFailures.length === 0 &&
     unrecoveredTruncatedPaths.length === 0
   ) {

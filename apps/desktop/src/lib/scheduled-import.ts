@@ -539,13 +539,13 @@ export async function scanAndImport(
         }
 
         const destPath = scheduledImportDestinationForFile(projectPath, importRoot, file)
-        if (normalizePath(destPath) !== sourcePath) {
-          await copyFile(sourcePath, destPath)
-        }
         const destIdentity = sourceIdentityForPath(projectPath, destPath)
-        if (await isTextSourceAlreadyIngested(projectPath, destIdentity, destPath)) {
+        if (await isTextSourceAlreadyIngested(projectPath, destIdentity, sourcePath)) {
           nextDb.files[key] = md5
           continue
+        }
+        if (normalizePath(destPath) !== sourcePath) {
+          await copyFile(sourcePath, destPath)
         }
         changedFiles.push({ key, md5, destPath })
       } catch (err) {

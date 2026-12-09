@@ -29,6 +29,50 @@ async function sha256(content: string): Promise<string> {
   return hashArray.map((b) => b.toString(16).padStart(2, "0")).join("")
 }
 
+const cacheLocks = new Map<string, Promise<void>>()
+
+async function withCacheLock<T>(projectPath: string, fn: () => Promise<T>): Promise<T> {
+  const key = normalizePath(projectPath).toLowerCase()
+  const prev = cacheLocks.get(key) ?? Promise.resolve()
+  let release!: () => void
+  const next = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const chained = prev.then(() => next)
+  cacheLocks.set(key, chained)
+  await prev
+  try {
+    return await fn()
+  } finally {
+    release()
+    if (cacheLocks.get(key) === chained) {
+      cacheLocks.delete(key)
+    }
+  }
+}
+
+function findCacheEntry(
+  entries: Record<string, CacheEntry>,
+  sourceIdentity: string,
+  hashes: readonly string[],
+): CacheEntry | undefined {
+  const direct = entries[sourceIdentity]
+  if (direct && hashes.includes(direct.hash)) return direct
+  const targetLower = normalizePath(sourceIdentity).toLowerCase()
+  const targetBase = targetLower.split("/").pop() ?? targetLower
+  let baseMatch: CacheEntry | undefined
+  for (const [k, v] of Object.entries(entries)) {
+    if (!hashes.includes(v.hash)) continue
+    const kLower = normalizePath(k).toLowerCase()
+    if (kLower === targetLower) return v
+    const kBase = kLower.split("/").pop() ?? kLower
+    if (kBase === targetBase && !baseMatch) {
+      baseMatch = v
+    }
+  }
+  return baseMatch
+}
+
 function cachePath(projectPath: string): string {
   return `${normalizePath(projectPath)}/.llm-wiki/ingest-cache.json`
 }
@@ -74,12 +118,10 @@ export async function checkIngestCache(
   sourceContent: string,
 ): Promise<string[] | null> {
   const cache = await loadCache(projectPath)
-  const entry = cache.entries[sourceFileName]
-  if (!entry) return null
-
   const rawHash = await sha256(sourceContent)
   const normHash = await sha256(normalizeContentForHash(sourceContent))
-  if (entry.hash !== rawHash && entry.hash !== normHash) return null
+  const entry = findCacheEntry(cache.entries, sourceFileName, [rawHash, normHash])
+  if (!entry) return null
 
   const pp = normalizePath(projectPath)
   for (const filePath of entry.filesWritten) {
@@ -110,15 +152,17 @@ export async function saveIngestCache(
   sourceContent: string,
   filesWritten: string[],
 ): Promise<void> {
-  const cache = await loadCache(projectPath)
   const hash = await sha256(normalizeContentForHash(sourceContent))
-  const newEntries = { ...cache.entries }
-  newEntries[sourceFileName] = {
-    hash,
-    timestamp: Date.now(),
-    filesWritten,
-  }
-  await saveCache(projectPath, { entries: newEntries })
+  await withCacheLock(projectPath, async () => {
+    const cache = await loadCache(projectPath)
+    const newEntries = { ...cache.entries }
+    newEntries[sourceFileName] = {
+      hash,
+      timestamp: Date.now(),
+      filesWritten,
+    }
+    await saveCache(projectPath, { entries: newEntries })
+  })
 }
 
 /**
@@ -128,10 +172,12 @@ export async function removeFromIngestCache(
   projectPath: string,
   sourceFileName: string,
 ): Promise<void> {
-  const cache = await loadCache(projectPath)
-  const newEntries = { ...cache.entries }
-  delete newEntries[sourceFileName]
-  await saveCache(projectPath, { entries: newEntries })
+  await withCacheLock(projectPath, async () => {
+    const cache = await loadCache(projectPath)
+    const newEntries = { ...cache.entries }
+    delete newEntries[sourceFileName]
+    await saveCache(projectPath, { entries: newEntries })
+  })
 }
 
 /** Move a cache entry when an unchanged source is renamed inside raw/sources. */
@@ -141,16 +187,19 @@ export async function moveIngestCacheEntry(
   newSourceIdentity: string,
   movedFiles: ReadonlyMap<string, string> = new Map(),
 ): Promise<void> {
-  const cache = await loadCache(projectPath)
-  const entry = cache.entries[oldSourceIdentity]
-  if (!entry || oldSourceIdentity === newSourceIdentity) return
-  const migratedEntry: CacheEntry = {
-    ...entry,
-    filesWritten: entry.filesWritten.map((path) => movedFiles.get(path) ?? path),
-  }
-  const newEntries = { ...cache.entries, [newSourceIdentity]: migratedEntry }
-  delete newEntries[oldSourceIdentity]
-  await saveCache(projectPath, { entries: newEntries })
+  if (oldSourceIdentity === newSourceIdentity) return
+  await withCacheLock(projectPath, async () => {
+    const cache = await loadCache(projectPath)
+    const entry = cache.entries[oldSourceIdentity]
+    if (!entry) return
+    const migratedEntry: CacheEntry = {
+      ...entry,
+      filesWritten: entry.filesWritten.map((path) => movedFiles.get(path) ?? path),
+    }
+    const newEntries = { ...cache.entries, [newSourceIdentity]: migratedEntry }
+    delete newEntries[oldSourceIdentity]
+    await saveCache(projectPath, { entries: newEntries })
+  })
 }
 
 /**
@@ -175,11 +224,10 @@ export async function isTextSourceAlreadyIngested(
     const content = await readFile(fullPath)
     if (!content) return false
     const cache = await loadCache(pp)
-    const entry = cache.entries[sourceIdentity]
-    if (!entry) return false
     const rawHash = await sha256(content)
     const normHash = await sha256(normalizeContentForHash(content))
-    if (entry.hash !== rawHash && entry.hash !== normHash) return false
+    const entry = findCacheEntry(cache.entries, sourceIdentity, [rawHash, normHash])
+    if (!entry) return false
     if (entry.filesWritten.length === 0) return true
     for (const filePath of entry.filesWritten) {
       const outPath = isAbsolutePath(filePath) ? normalizePath(filePath) : `${pp}/${filePath}`

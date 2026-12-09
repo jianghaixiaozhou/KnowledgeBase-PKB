@@ -159,6 +159,7 @@ vi.mock("@/lib/project-store", () => ({
 vi.mock("@/lib/ingest-cache", () => ({
   removeFromIngestCache: mocks.removeFromIngestCache,
   moveIngestCacheEntry: mocks.moveIngestCacheEntry,
+  isTextSourceAlreadyIngested: vi.fn(async () => false),
 }))
 
 vi.mock("@/lib/embedding", () => ({

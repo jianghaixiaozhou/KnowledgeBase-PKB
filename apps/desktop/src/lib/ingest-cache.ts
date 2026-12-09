@@ -17,6 +17,10 @@ interface CacheData {
   entries: Record<string, CacheEntry> // keyed by source filename
 }
 
+function normalizeContentForHash(content: string): string {
+  return content.replace(/\r\n/g, "\n").replace(/\r/g, "\n").trimEnd()
+}
+
 async function sha256(content: string): Promise<string> {
   const encoder = new TextEncoder()
   const data = encoder.encode(content)
@@ -73,8 +77,9 @@ export async function checkIngestCache(
   const entry = cache.entries[sourceFileName]
   if (!entry) return null
 
-  const currentHash = await sha256(sourceContent)
-  if (entry.hash !== currentHash) return null
+  const rawHash = await sha256(sourceContent)
+  const normHash = await sha256(normalizeContentForHash(sourceContent))
+  if (entry.hash !== rawHash && entry.hash !== normHash) return null
 
   const pp = normalizePath(projectPath)
   for (const filePath of entry.filesWritten) {
@@ -89,8 +94,6 @@ export async function checkIngestCache(
         return null
       }
     } catch {
-      // If the existence check itself fails, fall back to re-ingest —
-      // safer than trusting a stale cache entry.
       return null
     }
   }
@@ -108,7 +111,7 @@ export async function saveIngestCache(
   filesWritten: string[],
 ): Promise<void> {
   const cache = await loadCache(projectPath)
-  const hash = await sha256(sourceContent)
+  const hash = await sha256(normalizeContentForHash(sourceContent))
   const newEntries = { ...cache.entries }
   newEntries[sourceFileName] = {
     hash,
@@ -148,4 +151,46 @@ export async function moveIngestCacheEntry(
   const newEntries = { ...cache.entries, [newSourceIdentity]: migratedEntry }
   delete newEntries[oldSourceIdentity]
   await saveCache(projectPath, { entries: newEntries })
+}
+
+/**
+ * Fast pre-enqueue check for text/Markdown raw sources: returns true if the
+ * file's normalized content is already recorded in ingest-cache and at least
+ * one generated wiki page still exists on disk.
+ */
+export async function isTextSourceAlreadyIngested(
+  projectPath: string,
+  sourceIdentity: string,
+  absOrRelSourcePath: string,
+): Promise<boolean> {
+  const lower = absOrRelSourcePath.toLowerCase()
+  if (!/\.(md|mdx|txt|json|yaml|yml|csv|html|htm|xml|org)$/.test(lower)) {
+    return false
+  }
+  try {
+    const pp = normalizePath(projectPath)
+    const fullPath = isAbsolutePath(absOrRelSourcePath)
+      ? normalizePath(absOrRelSourcePath)
+      : `${pp}/${normalizePath(absOrRelSourcePath).replace(/^\/+/, "")}`
+    const content = await readFile(fullPath)
+    if (!content) return false
+    const cache = await loadCache(pp)
+    const entry = cache.entries[sourceIdentity]
+    if (!entry) return false
+    const rawHash = await sha256(content)
+    const normHash = await sha256(normalizeContentForHash(content))
+    if (entry.hash !== rawHash && entry.hash !== normHash) return false
+    if (entry.filesWritten.length === 0) return true
+    for (const filePath of entry.filesWritten) {
+      const outPath = isAbsolutePath(filePath) ? normalizePath(filePath) : `${pp}/${filePath}`
+      try {
+        if (await fileExists(outPath)) return true
+      } catch {
+        // continue checking other written outputs
+      }
+    }
+    return false
+  } catch {
+    return false
+  }
 }

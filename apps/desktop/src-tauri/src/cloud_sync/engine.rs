@@ -41,6 +41,14 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
+/// Normalize CRLF/LF line endings and trailing whitespace before hashing text files
+/// so Windows/WebDAV line-ending differences never cause false re-writes or re-ingests.
+pub fn normalized_text_sha256(text: &str) -> String {
+    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+    let trimmed = normalized.trim_end();
+    sha256_hex(trimmed.as_bytes())
+}
+
 pub fn load_config(project_path: &Path) -> CloudSyncConfig {
     let path = project_path.join(CONFIG_REL_PATH);
     fs::read_to_string(path)
@@ -478,6 +486,7 @@ async fn run_sync_inner(project_path: &Path) -> Result<CloudSyncRunReport, Strin
                 };
 
             let remote_hash = sha256_hex(remote_content.as_bytes());
+            let remote_norm_hash = normalized_text_sha256(&remote_content);
             let effective_etag = fetched_etag.or(rf.etag.clone());
             let local_rel = local_target
                 .strip_prefix(project_path)
@@ -492,23 +501,38 @@ async fn run_sync_inner(project_path: &Path) -> Result<CloudSyncRunReport, Strin
             } else {
                 let local_bytes = fs::read(&local_target).unwrap_or_default();
                 let local_hash = sha256_hex(&local_bytes);
-                if local_hash == remote_hash {
+                let local_norm_hash = normalized_text_sha256(&String::from_utf8_lossy(&local_bytes));
+                if local_hash == remote_hash || local_norm_hash == remote_norm_hash {
                     skipped += 1;
                 } else {
                     let prev_hash = state
                         .files
                         .get(&state_key)
                         .map(|r| r.last_synced_hash.as_str());
-                    if prev_hash == Some(local_hash.as_str()) {
+                    if prev_hash == Some(local_hash.as_str())
+                        || prev_hash == Some(local_norm_hash.as_str())
+                    {
                         write_atomic(&local_target, remote_content.as_bytes())?;
                         updated += 1;
                         newly_written_paths.push(local_target.clone());
                     } else {
-                        // User modified local copy; preserve local file and save remote as conflict copy
+                        // User modified local copy; preserve local file and only write conflict copy
+                        // if the conflict file doesn't already hold identical remote content.
                         let conflict_target = conflict_path_for(&local_target);
-                        write_atomic(&conflict_target, remote_content.as_bytes())?;
-                        conflicts += 1;
-                        newly_written_paths.push(conflict_target);
+                        let conflict_already_same = fs::read(&conflict_target)
+                            .ok()
+                            .map(|b| {
+                                normalized_text_sha256(&String::from_utf8_lossy(&b))
+                                    == remote_norm_hash
+                            })
+                            .unwrap_or(false);
+                        if conflict_already_same {
+                            skipped += 1;
+                        } else {
+                            write_atomic(&conflict_target, remote_content.as_bytes())?;
+                            conflicts += 1;
+                            newly_written_paths.push(conflict_target);
+                        }
                     }
                 }
             }

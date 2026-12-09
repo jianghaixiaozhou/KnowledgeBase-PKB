@@ -27,6 +27,8 @@ import {
   enqueueInactiveProjectBatch,
 } from "@/lib/ingest-queue"
 import { isPathAllowedBySourceWatch, normalizeSourceWatchConfig } from "@/lib/source-watch-config"
+import { isTextSourceAlreadyIngested } from "@/lib/ingest-cache"
+import { sourceIdentityForPath } from "@/lib/source-identity"
 import { refreshProjectFileTree } from "@/lib/project-file-tree-refresh"
 import { getRecentProjects, loadSourceWatchConfig } from "@/lib/project-store"
 
@@ -349,7 +351,20 @@ async function enqueueRawSourceChanges(
     .map((task) => task.path)
     .filter(isIngestableRawSource)
 
-  const paths = candidates.filter((rel) => isPathAllowedBySourceWatch(rel, config))
+  const allowedPaths = candidates.filter((rel) => isPathAllowedBySourceWatch(rel, config))
+  if (allowedPaths.length === 0) return
+
+  // Pre-filter text/Markdown sources whose normalized content is already in ingest-cache
+  // so unchanged historical files synced/touched by Jianguoyun never flood the pending queue.
+  const pp = normalizePath(project.path)
+  const paths: string[] = []
+  for (const rel of allowedPaths) {
+    const identity = sourceIdentityForPath(pp, rel)
+    const alreadyIngested = await isTextSourceAlreadyIngested(pp, identity, rel)
+    if (!alreadyIngested) {
+      paths.push(rel)
+    }
+  }
 
   if (paths.length === 0) return
 
@@ -382,7 +397,10 @@ async function enqueueRawSourceChanges(
 
 function isIngestableRawSource(relativePath: string): boolean {
   const path = normalizePath(relativePath)
-  if (!path.startsWith("raw/sources/")) return false
+  const lower = path.toLowerCase()
+  if (!lower.startsWith("raw/sources/")) return false
+  // Never enqueue cloud-sync conflict copies or temporary atomic-write files
+  if (lower.endsWith(".mobile-conflict.md") || lower.endsWith(".arkmind.tmp")) return false
   return isIngestableSourcePath(path)
 }
 

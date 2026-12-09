@@ -6417,13 +6417,13 @@ public final class SetupActivity extends Activity {
         LinearLayout card = UiStyle.createDialogCard(this, "绑定 ArkMind 桌面端", "同账号同步");
 
         TextView desc = UiStyle.createSubtleText(this,
-                "在电脑端 ArkMind「设置 → ArkMind 云同步」点击「生成手机配对串」，粘贴到下方即可一键绑定同一云账号。");
+                "支持两种配对串：在电脑端「设置 → 手机局域网直连」生成的 arkmind://lan?...（同 Wi-Fi 免云直连），或在「云同步」生成的 arkmind://sync?...（同云账号同步）。");
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         dlp.setMargins(0, 0, 0, dp(12));
         card.addView(desc, dlp);
 
-        final EditText input = UiStyle.createStyledInput(this, "粘贴 arkmind://sync?v=1&... 配对串");
+        final EditText input = UiStyle.createStyledInput(this, "粘贴 arkmind://lan?... 或 arkmind://sync?... 配对串");
         input.setMinLines(3);
         input.setMaxLines(6);
         input.setGravity(Gravity.TOP | Gravity.START);
@@ -6454,11 +6454,20 @@ public final class SetupActivity extends Activity {
                 try {
                     ArkMindSyncBridge.PairingConfig cfg =
                             ArkMindSyncBridge.applyPairingUri(SetupActivity.this, input.getText().toString());
+                    if ("lan_direct".equals(cfg.provider)) {
+                        Toast.makeText(SetupActivity.this, "已绑定局域网桌面端：" + cfg.webdavRoot, Toast.LENGTH_LONG).show();
+                        UploadJob.reschedule(SetupActivity.this);
+                        refreshStatus();
+                        runSyncTodosWithDesktop(true);
+                        dlg.dismiss();
+                        return;
+                    }
                     if (webdavUrlInput != null) {
                         webdavUrlInput.setText(cfg.fullDailyDirUrl());
                     }
                     Toast.makeText(SetupActivity.this, "已绑定 ArkMind 同账号：" + cfg.username, Toast.LENGTH_LONG).show();
                     UploadJob.reschedule(SetupActivity.this);
+                    refreshStatus();
                     dlg.dismiss();
                 } catch (Exception ex) {
                     Toast.makeText(SetupActivity.this, "配对失败：" + ex.getMessage(), Toast.LENGTH_LONG).show();

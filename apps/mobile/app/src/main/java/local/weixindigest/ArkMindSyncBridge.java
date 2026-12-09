@@ -139,8 +139,9 @@ final class ArkMindSyncBridge {
     }
 
     static PairingConfig applyPairingUri(Context ctx, String rawUri) throws Exception {
-        if (rawUri != null && rawUri.trim().startsWith("arkmind://lan?")) {
-            String query = rawUri.trim().substring("arkmind://lan?".length());
+        String normalizedUri = rawUri == null ? "" : rawUri.trim().replaceAll("\\s+", "");
+        if (normalizedUri.startsWith("arkmind://lan?")) {
+            String query = normalizedUri.substring("arkmind://lan?".length());
             Map<String, String> params = new HashMap<String, String>();
             for (String pair : query.split("&")) {
                 int idx = pair.indexOf('=');
@@ -151,13 +152,14 @@ final class ArkMindSyncBridge {
             }
             String lanUrl = params.get("url");
             String lanToken = params.containsKey("token") ? params.get("token") : "";
-            if (lanUrl == null || lanUrl.trim().isEmpty()) {
-                throw new IllegalArgumentException("局域网配对串缺少桌面端地址（url）");
+            String cleanUrl = lanUrl == null ? "" : lanUrl.trim();
+            if (cleanUrl.isEmpty() || (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://"))) {
+                throw new IllegalArgumentException("局域网配对串缺少合法的桌面端地址（http:// 或 https://）");
             }
-            AppConfig.get(ctx).saveDesktopApiConfig(lanUrl.trim(), lanToken == null ? "" : lanToken.trim());
-            return new PairingConfig("lan_direct", lanUrl.trim(), "", "", "", "");
+            AppConfig.get(ctx).saveDesktopApiConfig(cleanUrl, lanToken == null ? "" : lanToken.trim());
+            return new PairingConfig("lan_direct", cleanUrl, "", "", "", "");
         }
-        PairingConfig parsed = parsePairingUri(rawUri);
+        PairingConfig parsed = parsePairingUri(normalizedUri);
         String dailyUrl = parsed.fullDailyDirUrl();
         AppConfig.get(ctx).saveWebdav(dailyUrl, parsed.username, parsed.password, true);
         SharedPreferences sp = ctx.getSharedPreferences("arkmind_sync_meta", Context.MODE_PRIVATE);

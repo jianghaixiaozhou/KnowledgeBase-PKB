@@ -22,7 +22,7 @@
         <package android:name="com.hihonor.sporthealth" />
     </queries>
     <application android:label="ArkMind" android:icon="@mipmap/ic_launcher"
-        android:allowBackup="false" android:usesCleartextTraffic="false"
+        android:allowBackup="false" android:usesCleartextTraffic="true"
         android:theme="@style/AppTheme">
         <activity android:name=".SetupActivity" android:exported="true"
             android:launchMode="singleTop" android:windowSoftInputMode="adjustResize">

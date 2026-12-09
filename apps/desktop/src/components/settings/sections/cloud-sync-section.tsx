@@ -139,15 +139,20 @@ export function CloudSyncSection() {
   const primaryLanIp = lanIps[0] ?? "192.168.x.x"
   const lanBaseUrl = `http://${primaryLanIp}:19828`
 
-  const handleEnableLanAccess = async () => {
+  const handleToggleLanAccess = async (checked: boolean) => {
     setEnablingLan(true)
+    setFeedback(null)
     try {
-      const next = { ...apiConfig, enabled: true, allowLanAccess: true }
+      const next = checked
+        ? { ...apiConfig, enabled: true, allowLanAccess: true }
+        : { ...apiConfig, allowLanAccess: false }
       await saveApiConfig(next)
       setApiConfig(next)
       setFeedback({
         ok: true,
-        text: "已开启局域网监听（0.0.0.0:19828），重启一次 ArkMind 桌面端后即可接收同一 Wi-Fi 下手机直传。",
+        text: checked
+          ? "已开启局域网监听（0.0.0.0:19828），重启一次 ArkMind 桌面端后即可接收同一 Wi-Fi / Tailscale 下手机直传。"
+          : "已关闭局域网监听，重启一次 ArkMind 桌面端后将停止接收局域网连接。",
       })
     } catch (err) {
       setFeedback({ ok: false, text: String(err) })
@@ -255,7 +260,24 @@ export function CloudSyncSection() {
           </div>
           <ToggleSwitch
             checked={config.enabled}
-            onCheckedChange={(checked) => setConfig((c) => ({ ...c, enabled: checked }))}
+            onCheckedChange={async (checked) => {
+              const next = { ...config, enabled: checked }
+              setConfig(next)
+              if (projectPath) {
+                try {
+                  const saved = await saveCloudSyncConfig(projectPath, next)
+                  setConfig(saved)
+                  const st = await getCloudSyncStatus(projectPath)
+                  setStatus(st)
+                  setFeedback({
+                    ok: true,
+                    text: checked ? "已开启坚果云 / WebDAV 自动同步" : "已关闭坚果云 / WebDAV 自动同步",
+                  })
+                } catch (err) {
+                  setFeedback({ ok: false, text: String(err) })
+                }
+              }
+            }}
             ariaLabel="启用 ArkMind 后台自动同步"
           />
         </div>
@@ -569,12 +591,18 @@ export function CloudSyncSection() {
               {apiConfig.allowLanAccess ? "已开启局域网监听" : "未开启局域网监听"}
             </span>
           </div>
-          <div className="flex items-center gap-2">
-            {!apiConfig.allowLanAccess && (
-              <Button size="sm" variant="outline" onClick={handleEnableLanAccess} disabled={enablingLan}>
-                {enablingLan ? "开启中..." : "一键开启局域网监听"}
-              </Button>
-            )}
+          <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-muted-foreground">
+                {enablingLan ? "切换中..." : apiConfig.allowLanAccess ? "已开启" : "已关闭"}
+              </span>
+              <ToggleSwitch
+                checked={Boolean(apiConfig.allowLanAccess)}
+                onCheckedChange={(checked) => void handleToggleLanAccess(checked)}
+                disabled={enablingLan}
+                ariaLabel="开启或关闭局域网直连监听"
+              />
+            </div>
             <Button size="sm" variant="secondary" onClick={handleGenerateLanPairing}>
               <Smartphone className="mr-1.5 h-3.5 w-3.5" />
               生成局域网配对串

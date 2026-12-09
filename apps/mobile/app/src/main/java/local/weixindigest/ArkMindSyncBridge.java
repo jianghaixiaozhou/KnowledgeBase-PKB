@@ -549,7 +549,7 @@ final class ArkMindSyncBridge {
                     false,
                     "仅局域网",
                     0,
-                    "当前已设为「仅局域网直连」，桌面端未响应");
+                    (!cfg.allowLanSync() ? "当前已关闭全部同步，请在「设置 → 同步与云盘」开启" : "当前已设为「仅局域网直连」，桌面端未响应"));
         }
         if (!cfg.hasWebdav()) {
             return new TodoSyncResult(
@@ -597,7 +597,7 @@ final class ArkMindSyncBridge {
         if (!cfg.allowCloudSync()) {
             return new FeedSyncResult(
                     false,
-                    "当前已设为「仅局域网直连」，桌面端未响应",
+                    (!cfg.allowLanSync() ? "当前已关闭全部同步，请在「设置 → 同步与云盘」开启" : "当前已设为「仅局域网直连」，桌面端未响应"),
                     0);
         }
         if (!cfg.hasWebdav()) {

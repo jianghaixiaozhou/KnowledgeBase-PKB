@@ -27,6 +27,7 @@ final class AppConfig {
     static final String SYNC_CHANNEL_LAN_ONLY = "lan_only";
     static final String SYNC_CHANNEL_CLOUD_ONLY = "cloud_only";
     static final String SYNC_CHANNEL_BOTH = "both";
+    static final String SYNC_CHANNEL_PAUSED = "paused";
     private static final String KEY_WEBDAV_USER = "webdav_user";
     private static final String KEY_WEBDAV_PASS = "webdav_pass";
     private static final String KEY_WEBDAV_ORGANIZE_YM = "webdav_organize_ym";
@@ -714,6 +715,7 @@ final class AppConfig {
         if (SYNC_CHANNEL_LAN_ONLY.equals(raw)
                 || SYNC_CHANNEL_CLOUD_ONLY.equals(raw)
                 || SYNC_CHANNEL_BOTH.equals(raw)
+                || SYNC_CHANNEL_PAUSED.equals(raw)
                 || SYNC_CHANNEL_LAN_FIRST.equals(raw)) {
             return raw;
         }
@@ -725,6 +727,7 @@ final class AppConfig {
         if (SYNC_CHANNEL_LAN_ONLY.equals(mode)
                 || SYNC_CHANNEL_CLOUD_ONLY.equals(mode)
                 || SYNC_CHANNEL_BOTH.equals(mode)
+                || SYNC_CHANNEL_PAUSED.equals(mode)
                 || SYNC_CHANNEL_LAN_FIRST.equals(mode)) {
             normalized = mode;
         }
@@ -732,11 +735,13 @@ final class AppConfig {
     }
 
     boolean allowLanSync() {
-        return !SYNC_CHANNEL_CLOUD_ONLY.equals(getSyncChannelMode());
+        String m = getSyncChannelMode();
+        return !SYNC_CHANNEL_CLOUD_ONLY.equals(m) && !SYNC_CHANNEL_PAUSED.equals(m);
     }
 
     boolean allowCloudSync() {
-        return !SYNC_CHANNEL_LAN_ONLY.equals(getSyncChannelMode());
+        String m = getSyncChannelMode();
+        return !SYNC_CHANNEL_LAN_ONLY.equals(m) && !SYNC_CHANNEL_PAUSED.equals(m);
     }
 
     boolean hasAnyActiveSyncTarget() {
@@ -745,6 +750,7 @@ final class AppConfig {
 
     String syncChannelLabel() {
         String m = getSyncChannelMode();
+        if (SYNC_CHANNEL_PAUSED.equals(m)) return "已关闭全部同步";
         if (SYNC_CHANNEL_LAN_ONLY.equals(m)) return "仅局域网直连";
         if (SYNC_CHANNEL_CLOUD_ONLY.equals(m)) return "仅坚果云 / WebDAV";
         if (SYNC_CHANNEL_BOTH.equals(m)) return "局域网 + 云盘同时同步";

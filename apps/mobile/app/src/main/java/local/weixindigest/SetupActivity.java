@@ -184,7 +184,10 @@ public final class SetupActivity extends Activity {
     private int pendingDailyHour;
     private int pendingDailyMinute;
     private TextView syncChannelDescText;
-    private final Map<String, TextView> syncChannelButtons = new LinkedHashMap<String, TextView>();
+    private Switch lanSyncEnableSwitch;
+    private Switch cloudSyncEnableSwitch;
+    private Switch lanFirstNoDupSwitch;
+    private boolean updatingSyncSwitches = false;
     private EditText lanUrlInput;
     private EditText lanTokenInput;
     private EditText lanTargetDirInput;
@@ -2021,61 +2024,40 @@ public final class SetupActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
 
-        // Card -1: Sync Channel Mode Selector (LAN vs Cloud vs Both)
+        // Card -1: Sync Channel Manual Switches (LAN / Cloud independent on/off)
         LinearLayout channelCard = UiStyle.createCard(this);
-        channelCard.addView(UiStyle.createCardTitle(this, "同步通道选择"));
+        channelCard.addView(UiStyle.createCardTitle(this, "同步通道开关"));
         syncChannelDescText = UiStyle.createSubtleText(this, "");
         LinearLayout.LayoutParams cdlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        cdlp.setMargins(0, dp(4), 0, dp(10));
+        cdlp.setMargins(0, dp(4), 0, dp(6));
         channelCard.addView(syncChannelDescText, cdlp);
 
-        syncChannelButtons.clear();
-        String[][] channelOpts = new String[][] {
-                { AppConfig.SYNC_CHANNEL_LAN_FIRST, "局域网优先" },
-                { AppConfig.SYNC_CHANNEL_LAN_ONLY, "仅局域网" },
-                { AppConfig.SYNC_CHANNEL_CLOUD_ONLY, "仅坚果云" },
-                { AppConfig.SYNC_CHANNEL_BOTH, "两者同时" },
-        };
-        LinearLayout chRow1 = new LinearLayout(this);
-        chRow1.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout chRow2 = new LinearLayout(this);
-        chRow2.setOrientation(LinearLayout.HORIZONTAL);
-        for (int i = 0; i < channelOpts.length; i++) {
-            final String modeKey = channelOpts[i][0];
-            final String modeLabel = channelOpts[i][1];
-            TextView chip = new TextView(this);
-            chip.setText(modeLabel);
-            chip.setTextSize(13f);
-            chip.setGravity(Gravity.CENTER);
-            chip.setPadding(dp(10), dp(10), dp(10), dp(10));
-            chip.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    AppConfig.get(SetupActivity.this).setSyncChannelMode(modeKey);
-                    updateSyncChannelChips();
-                    UploadJob.reschedule(SetupActivity.this);
-                    refreshStatus();
-                    Toast.makeText(SetupActivity.this,
-                            "已切换同步通道：" + AppConfig.get(SetupActivity.this).syncChannelLabel(),
-                            Toast.LENGTH_SHORT).show();
-                }
-            });
-            syncChannelButtons.put(modeKey, chip);
-            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            clp.setMargins(i % 2 == 0 ? 0 : dp(4), 0, i % 2 == 0 ? dp(4) : 0, 0);
-            if (i < 2) {
-                chRow1.addView(chip, clp);
-            } else {
-                chRow2.addView(chip, clp);
+        lanSyncEnableSwitch = addSwitchRow(
+                channelCard,
+                "开启局域网直连同步",
+                "同一 Wi-Fi 或 Tailscale 下直接传输到电脑端");
+        channelCard.addView(UiStyle.createHairline(this, 6, 4));
+        cloudSyncEnableSwitch = addSwitchRow(
+                channelCard,
+                "开启坚果云 / WebDAV 同步",
+                "通过坚果云或 WebDAV 云盘同步日报与待办");
+        channelCard.addView(UiStyle.createHairline(this, 6, 4));
+        lanFirstNoDupSwitch = addSwitchRow(
+                channelCard,
+                "局域网成功时跳过云盘（双开时生效）",
+                "开启后局域网直传成功不再重复上传云盘；关闭则两者同时备份");
+
+        CompoundButton.OnCheckedChangeListener syncSwitchListener = new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                if (updatingSyncSwitches) return;
+                applySyncChannelFromSwitches();
             }
-        }
-        LinearLayout.LayoutParams r1lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        r1lp.setMargins(0, 0, 0, dp(8));
-        channelCard.addView(chRow1, r1lp);
-        channelCard.addView(chRow2, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        };
+        lanSyncEnableSwitch.setOnCheckedChangeListener(syncSwitchListener);
+        cloudSyncEnableSwitch.setOnCheckedChangeListener(syncSwitchListener);
+        lanFirstNoDupSwitch.setOnCheckedChangeListener(syncSwitchListener);
         root.addView(channelCard, UiStyle.cardParams(this));
 
         // Card 0: LAN Direct Sync (Wi-Fi -> Desktop Folder)
@@ -6521,33 +6503,55 @@ public final class SetupActivity extends Activity {
         refreshTodoList();
     }
 
+    private void applySyncChannelFromSwitches() {
+        boolean lanOn = lanSyncEnableSwitch != null && lanSyncEnableSwitch.isChecked();
+        boolean cloudOn = cloudSyncEnableSwitch != null && cloudSyncEnableSwitch.isChecked();
+        boolean lanFirst = lanFirstNoDupSwitch == null || lanFirstNoDupSwitch.isChecked();
+        String mode;
+        if (!lanOn && !cloudOn) {
+            mode = AppConfig.SYNC_CHANNEL_PAUSED;
+        } else if (lanOn && !cloudOn) {
+            mode = AppConfig.SYNC_CHANNEL_LAN_ONLY;
+        } else if (!lanOn) {
+            mode = AppConfig.SYNC_CHANNEL_CLOUD_ONLY;
+        } else {
+            mode = lanFirst ? AppConfig.SYNC_CHANNEL_LAN_FIRST : AppConfig.SYNC_CHANNEL_BOTH;
+        }
+        AppConfig cfg = AppConfig.get(this);
+        cfg.setSyncChannelMode(mode);
+        updateSyncChannelChips();
+        UploadJob.reschedule(this);
+        refreshStatus();
+        Toast.makeText(this, "当前同步状态：" + cfg.syncChannelLabel(), Toast.LENGTH_SHORT).show();
+    }
+
     private void updateSyncChannelChips() {
         AppConfig cfg = AppConfig.get(this);
         String active = cfg.getSyncChannelMode();
-        for (Map.Entry<String, TextView> e : syncChannelButtons.entrySet()) {
-            boolean selected = active.equals(e.getKey());
-            TextView tv = e.getValue();
-            tv.setTextColor(selected ? 0xFFFFFFFF : UiStyle.TEXT_PRIMARY);
-            tv.setTypeface(null, selected ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
-            android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
-            bg.setCornerRadius(dp(10));
-            if (selected) {
-                bg.setColor(UiStyle.PRIMARY);
-            } else {
-                bg.setColor(0xFFF3F4F6);
-                bg.setStroke(dp(1), 0xFFE5E7EB);
+        boolean lanOn = cfg.allowLanSync();
+        boolean cloudOn = cfg.allowCloudSync();
+        updatingSyncSwitches = true;
+        try {
+            if (lanSyncEnableSwitch != null) lanSyncEnableSwitch.setChecked(lanOn);
+            if (cloudSyncEnableSwitch != null) cloudSyncEnableSwitch.setChecked(cloudOn);
+            if (lanFirstNoDupSwitch != null) {
+                lanFirstNoDupSwitch.setChecked(!AppConfig.SYNC_CHANNEL_BOTH.equals(active));
+                lanFirstNoDupSwitch.setEnabled(lanOn && cloudOn);
             }
-            tv.setBackground(bg);
+        } finally {
+            updatingSyncSwitches = false;
         }
         if (syncChannelDescText != null) {
-            if (AppConfig.SYNC_CHANNEL_LAN_ONLY.equals(active)) {
-                syncChannelDescText.setText("当前模式：仅局域网直连 — 日报、待办与知识简报只走同 Wi-Fi 电脑直传，不上传坚果云/WebDAV。");
+            if (AppConfig.SYNC_CHANNEL_PAUSED.equals(active)) {
+                syncChannelDescText.setText("当前状态：已关闭全部同步 — 不会自动上传日报或同步待办，已填配置仍保留。");
+            } else if (AppConfig.SYNC_CHANNEL_LAN_ONLY.equals(active)) {
+                syncChannelDescText.setText("当前状态：仅局域网直连 — 只走局域网/Tailscale 传给电脑端，不上传坚果云。");
             } else if (AppConfig.SYNC_CHANNEL_CLOUD_ONLY.equals(active)) {
-                syncChannelDescText.setText("当前模式：仅坚果云 / WebDAV — 全部走云盘同步，不尝试连接局域网电脑。");
+                syncChannelDescText.setText("当前状态：仅坚果云 / WebDAV — 只走云盘同步，不连接局域网电脑。");
             } else if (AppConfig.SYNC_CHANNEL_BOTH.equals(active)) {
-                syncChannelDescText.setText("当前模式：两者同时 — 局域网直传电脑端的同时也备份一份到坚果云 / WebDAV。");
+                syncChannelDescText.setText("当前状态：局域网 + 云盘双通道同时同步。");
             } else {
-                syncChannelDescText.setText("当前模式：局域网优先 — 同 Wi-Fi 下直接传电脑端（不重复传云盘），出门连不上电脑时自动回退坚果云。");
+                syncChannelDescText.setText("当前状态：局域网优先 — 局域网直传成功不重复传云盘，离线时自动回退坚果云。");
             }
         }
     }

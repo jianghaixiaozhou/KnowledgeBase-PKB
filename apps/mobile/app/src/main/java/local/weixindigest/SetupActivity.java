@@ -2226,34 +2226,7 @@ public final class SetupActivity extends Activity {
                 showArkMindPairingDialog();
             }
         });
-        LinearLayout.LayoutParams pairLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        pairLp.setMargins(0, 0, 0, dp(8));
-        davCard.addView(pairUriBtn, pairLp);
-
-        Button desktopFeedBtn = UiStyle.createTonalButton(this, "桌面知识简报与离线检索（ArkMind Feed）");
-        desktopFeedBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                showArkMindKnowledgeFeedDialog();
-            }
-        });
-        LinearLayout.LayoutParams feedLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        feedLp.setMargins(0, 0, 0, dp(8));
-        davCard.addView(desktopFeedBtn, feedLp);
-
-                Button importBtn = UiStyle.createSecondaryButton(this, "从 JSON 文件一键导入配置");
-        importBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                intent.addCategory(Intent.CATEGORY_OPENABLE);
-                intent.setType("*/*");
-                startActivityForResult(intent, REQ_OPEN_CONFIG);
-            }
-        });
-        davCard.addView(importBtn, new LinearLayout.LayoutParams(
+        davCard.addView(pairUriBtn, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         root.addView(davCard, UiStyle.cardParams(this));

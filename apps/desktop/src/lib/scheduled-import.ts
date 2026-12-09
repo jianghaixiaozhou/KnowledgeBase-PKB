@@ -22,6 +22,8 @@ import {
   isPathAllowedBySourceWatch,
   normalizeSourceWatchConfig,
 } from "@/lib/source-watch-config"
+import { isTextSourceAlreadyIngested } from "@/lib/ingest-cache"
+import { sourceIdentityForPath } from "@/lib/source-identity"
 import {
   deleteSourceFile,
   enqueueSourceIngest,
@@ -539,6 +541,11 @@ export async function scanAndImport(
         const destPath = scheduledImportDestinationForFile(projectPath, importRoot, file)
         if (normalizePath(destPath) !== sourcePath) {
           await copyFile(sourcePath, destPath)
+        }
+        const destIdentity = sourceIdentityForPath(projectPath, destPath)
+        if (await isTextSourceAlreadyIngested(projectPath, destIdentity, destPath)) {
+          nextDb.files[key] = md5
+          continue
         }
         changedFiles.push({ key, md5, destPath })
       } catch (err) {

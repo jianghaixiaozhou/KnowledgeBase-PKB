@@ -6,6 +6,9 @@ import { hasUsableLlm } from "@/lib/has-usable-llm"
 import { getTaskLlmConfig } from "@/lib/llm-task-routing"
 import { IngestCommitCoordinator } from "@/lib/ingest-commit-coordinator"
 import { clampUserConcurrency } from "@/lib/concurrency-limits"
+import { isTextSourceAlreadyIngested } from "@/lib/ingest-cache"
+import { sourceIdentityForPath } from "@/lib/source-identity"
+import { isArkMindSyncGeneratedFile } from "@/lib/source-lifecycle"
 
 // ── Types ─────────────────────────────────────────────────────────────────
 
@@ -991,16 +994,36 @@ export async function restoreQueue(
     )
   }
 
-  // Reset any "processing" tasks back to "pending" (interrupted by app close)
+  // Reset any "processing" tasks back to "pending" (interrupted by app close),
+  // and prune generated sync artifacts (attention-digest.md, conflict copies) or
+  // text sources whose normalized content is already recorded in ingest-cache.
   let restored = 0
+  let pruned = 0
+  const filteredMine: IngestTask[] = []
   for (const task of mine) {
     if (task.status === "processing") {
       task.status = "pending"
       restored++
     }
+    if (isArkMindSyncGeneratedFile(task.sourcePath)) {
+      pruned++
+      continue
+    }
+    if (task.status === "pending") {
+      const identity = sourceIdentityForPath(pp, task.sourcePath)
+      if (await isTextSourceAlreadyIngested(pp, identity, task.sourcePath)) {
+        pruned++
+        continue
+      }
+    }
+    filteredMine.push(task)
   }
 
-  queue = mine
+  queue = filteredMine
+  if (pruned > 0) {
+    console.log(`[Ingest Queue] Pruned ${pruned} already-ingested or sync-generated task(s) on restore`)
+    await saveQueue(pp)
+  }
   await saveQueue(pp)
 
   const pending = queue.filter((t) => t.status === "pending").length

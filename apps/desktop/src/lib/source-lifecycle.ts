@@ -232,9 +232,19 @@ export async function migrateSourcePath(
   }
 }
 
+export function isArkMindSyncGeneratedFile(path: string): boolean {
+  const norm = normalizePath(path).toLowerCase()
+  const name = norm.split("/").pop() ?? ""
+  if (name === "attention-digest.md") return true
+  if (name.endsWith(".mobile-conflict.md") || name.endsWith(".arkmind.tmp")) return true
+  if (norm.includes("/feed/") && (name === "todos.json" || name === "wiki-feed.json")) return true
+  return false
+}
+
 export function isIngestableSourcePath(path: string): boolean {
   const normalized = normalizePath(path)
   if (normalized.split("/").includes(".cache")) return false
+  if (isArkMindSyncGeneratedFile(normalized)) return false
   const fileName = normalized.split("/").pop() ?? ""
   if (!fileName || fileName.startsWith(".")) return false
   const ext = fileName.includes(".") ? fileName.split(".").pop()?.toLowerCase() : ""

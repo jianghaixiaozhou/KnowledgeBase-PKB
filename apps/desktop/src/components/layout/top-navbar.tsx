@@ -90,9 +90,17 @@ export function TopNavbar() {
   useEffect(() => {
     void refreshStatuses()
     const interval = setInterval(() => {
+      if (document.hidden || !document.hasFocus()) return
       void refreshStatuses()
-    }, 30000)
-    return () => clearInterval(interval)
+    }, 60000)
+    const onFocus = () => {
+      if (!document.hidden) void refreshStatuses()
+    }
+    window.addEventListener("focus", onFocus)
+    return () => {
+      clearInterval(interval)
+      window.removeEventListener("focus", onFocus)
+    }
   }, [refreshStatuses])
 
   const handleQuickCloudSync = useCallback(async () => {
@@ -133,13 +141,13 @@ export function TopNavbar() {
   const isCloudError = cloudStatus?.enabled && Boolean(cloudStatus.lastError)
   const isSyncPulse = syncingNow || Boolean(cloudStatus?.running)
   const dotClass = isSyncPulse
-    ? "bg-emerald-400 animate-pulse"
+    ? "bg-emerald-400"
     : isCloudError
       ? "bg-amber-500"
       : isCloudHealthy || daemonStatus === "running"
         ? "bg-emerald-500"
         : daemonStatus === "starting"
-          ? "bg-amber-400 animate-pulse"
+          ? "bg-amber-400"
           : "bg-red-500"
 
   const statusTooltip = (() => {
@@ -206,7 +214,7 @@ export function TopNavbar() {
   return (
     <TooltipProvider delay={280}>
       {/* Compact Single-Row 44px Top Navigation Bar (saves 44px vertical space) */}
-      <header className="flex h-11 shrink-0 select-none items-center justify-between gap-2 border-b border-border bg-card/95 px-3 backdrop-blur-xs">
+      <header className="flex h-11 shrink-0 select-none items-center justify-between gap-2 border-b border-border bg-card px-3">
         {/* Left: Primary Tabs + Active Group Sub-Tabs inline on a single row */}
         <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto">
           <nav className="flex shrink-0 items-center gap-0.5 rounded-lg bg-muted/65 p-0.5 ring-1 ring-border/50">

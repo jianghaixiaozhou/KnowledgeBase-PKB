@@ -21,7 +21,8 @@
         "titleBarStyle": "Transparent",
         "minWidth": 820,
         "minHeight": 540,
-        "center": true
+        "center": true,
+        "additionalBrowserArgs": "--renderer-process-limit=2 --js-flags=--max-old-space-size=384"
       }
     ],
     "security": {

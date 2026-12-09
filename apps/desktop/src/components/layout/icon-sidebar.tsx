@@ -79,7 +79,10 @@ export function IconSidebar({ onSwitchProject }: IconSidebarProps) {
       }
     }
     check()
-    const interval = setInterval(check, 30000)
+    const interval = setInterval(() => {
+      if (document.hidden || !document.hasFocus()) return
+      void check()
+    }, 60000)
     return () => clearInterval(interval)
   }, [])
 
@@ -178,7 +181,7 @@ export function IconSidebar({ onSwitchProject }: IconSidebarProps) {
                   daemonStatus === "running"
                     ? "bg-emerald-500"
                     : daemonStatus === "starting"
-                      ? "bg-amber-400 animate-pulse"
+                      ? "bg-amber-400"
                       : "bg-red-500"
                 }`}
               />

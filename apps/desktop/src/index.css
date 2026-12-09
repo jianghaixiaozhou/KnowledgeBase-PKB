@@ -181,3 +181,12 @@
 .legend-scroll::-webkit-scrollbar-corner {
   background: transparent;
 }
+
+/* Background Window Power-Saver: pause all CSS animations & transitions when window is unfocused/hidden
+   so Windows WebView2 renderer drops to ~0% idle CPU in the background. */
+html.window-inactive *,
+html.window-inactive *::before,
+html.window-inactive *::after {
+  animation-play-state: paused !important;
+  transition-duration: 0s !important;
+}

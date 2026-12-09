@@ -27,7 +27,9 @@ import { useReviewStore } from "@/stores/review-store"
 import { hasUsableLlm } from "@/lib/has-usable-llm"
 import {
   ALL_TODO_STATUSES,
+  FOCUS_TODO_LIMIT,
   TODO_STATUS_META,
+  sortTodosByRelevance,
   computeKnowledgeTodoFingerprint,
   getLocalTodayDateStr,
   inferTodosWithLlm,
@@ -110,6 +112,7 @@ export function TodayWorkbench() {
 
   const [todos, setTodos] = useState<SmartTodoItem[]>([])
   const [statusFilter, setStatusFilter] = useState<TodoStatus | "active" | "all">("active")
+  const [expandAllActiveTodos, setExpandAllActiveTodos] = useState(false)
   const [newTodoText, setNewTodoText] = useState("")
   const [editingTodoId, setEditingTodoId] = useState<string | null>(null)
   const [editingTodoText, setEditingTodoText] = useState("")
@@ -290,10 +293,10 @@ export function TodayWorkbench() {
     window.addEventListener("focus", onFocus)
     document.addEventListener("visibilitychange", onFocus)
     const timer = window.setInterval(() => {
-      if (!document.hidden) {
+      if (!document.hidden && document.hasFocus()) {
         void runLocalTodoRefresh(true, true, true)
       }
-    }, 90_000)
+    }, 180_000)
 
     return () => {
       unlisten?.()
@@ -460,14 +463,27 @@ export function TodayWorkbench() {
   }, [visibleTodos])
 
   const filteredTodos = useMemo(() => {
-    if (statusFilter === "all") return visibleTodos
+    const ranked = sortTodosByRelevance(visibleTodos)
+    if (statusFilter === "all") return ranked
     if (statusFilter === "active") {
-      return visibleTodos.filter(
+      return ranked.filter(
         (t) => t.status !== "completed" && t.status !== "closed_unnecessary",
       )
     }
-    return visibleTodos.filter((t) => t.status === statusFilter)
+    return ranked.filter((t) => t.status === statusFilter)
   }, [visibleTodos, statusFilter])
+
+  const displayedTodos = useMemo(() => {
+    if (statusFilter === "active" && !expandAllActiveTodos) {
+      return filteredTodos.slice(0, FOCUS_TODO_LIMIT)
+    }
+    return filteredTodos
+  }, [filteredTodos, statusFilter, expandAllActiveTodos])
+
+  const hiddenOverflowCount =
+    statusFilter === "active" && !expandAllActiveTodos
+      ? Math.max(0, filteredTodos.length - FOCUS_TODO_LIMIT)
+      : 0
 
   // Build recently active wiki pages
   const activeWikiList = useMemo(() => {
@@ -678,7 +694,7 @@ export function TodayWorkbench() {
                       )}
                     </div>
                     <p className="text-[11px] text-muted-foreground">
-                      打开即自动读取最新知识与记录，随时间自动刷新 7 种状态并发现新待办
+                      默认仅聚焦最相关的 5 条近期待办，逾 5 天未动自动归档防堆积
                     </p>
                   </div>
                 </div>
@@ -791,8 +807,8 @@ export function TodayWorkbench() {
 
               {/* Todo Items */}
               <div className="mt-4 space-y-2">
-                {filteredTodos.length > 0 ? (
-                  filteredTodos.map((item) => {
+                {displayedTodos.length > 0 ? (
+                  displayedTodos.map((item) => {
                     const meta = TODO_STATUS_META[item.status]
                     const mutedText =
                       item.status === "completed" || item.status === "closed_unnecessary"
@@ -926,9 +942,20 @@ export function TodayWorkbench() {
                         : "当前状态筛选下暂无待办事项"}
                     </p>
                     <p className="mt-1 max-w-sm text-[11px] text-muted-foreground">
-                      点击右上角「AI 推测与校验」根据近期记录自动推测你的个人待办，或直接在上方输入框手动添加。
+                      点击右上角「动态生成待办」根据近期记录自动生成最相关待办，或直接在上方输入框手动添加。
                     </p>
                   </div>
+                )}
+                {statusFilter === "active" && filteredTodos.length > FOCUS_TODO_LIMIT && (
+                  <button
+                    type="button"
+                    onClick={() => setExpandAllActiveTodos((prev) => !prev)}
+                    className="w-full rounded-xl border border-dashed border-border/80 py-2 text-center text-xs font-medium text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary"
+                  >
+                    {expandAllActiveTodos
+                      ? `收起，仅聚焦最相关 ${FOCUS_TODO_LIMIT} 条`
+                      : `展开其余 ${hiddenOverflowCount} 条较早待办（共 ${filteredTodos.length} 条）`}
+                  </button>
                 )}
               </div>
             </section>

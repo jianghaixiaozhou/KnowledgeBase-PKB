@@ -42,7 +42,7 @@ let allProjectsTimer: ReturnType<typeof setInterval> | null = null
 let allProjectsRunId = 0
 let allProjectsScanning = false
 let allProjectsActiveProject: WikiProject | null = null
-const ALL_PROJECTS_SCAN_INTERVAL_MS = 60_000
+const ALL_PROJECTS_SCAN_INTERVAL_MS = 180_000
 
 export async function startProjectFileSync(
   project: WikiProject,

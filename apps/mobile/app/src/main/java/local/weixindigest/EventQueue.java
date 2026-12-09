@@ -1343,7 +1343,7 @@ final class EventQueue extends SQLiteOpenHelper {
             try (Cursor c = getReadableDatabase().rawQuery(
                     "SELECT id, scope, target_key, title, norm_title, note, status, origin, source_days, "
                             + "created_at_ms, updated_at_ms, completed_at_ms "
-                            + "FROM todo_items WHERE status IN ('not_started', 'open', 'incomplete')",
+                            + "FROM todo_items WHERE status IN ('not_started', 'open', 'incomplete', 'in_progress', 'delayed', 'pending_confirm')",
                     null)) {
                 while (c.moveToNext()) {
                     candidates.add(readTodoRow(c));
@@ -1354,8 +1354,13 @@ final class EventQueue extends SQLiteOpenHelper {
                 java.util.Date recDt = sdf.parse(it.targetKey);
                 if (recDt == null) continue;
                 long ageDays = (todayMs - recDt.getTime()) / 86_400_000L;
+                long untouchedDays = Math.max(0L, (now - it.updatedAtMs) / 86_400_000L);
+                boolean isManual = TodoItem.ORIGIN_MANUAL.equals(it.origin);
                 String nextStatus = null;
-                if (ageDays >= 3L && !TodoItem.STATUS_DELAYED.equals(it.status)) {
+                if (!isManual && ageDays >= 5L && untouchedDays >= 3L) {
+                    // Auto-fade untouched stale auto-generated todos so they never pile up
+                    nextStatus = TodoItem.STATUS_CLOSED_UNNECESSARY;
+                } else if (ageDays >= 3L && (TodoItem.STATUS_NOT_STARTED.equals(it.status) || TodoItem.STATUS_INCOMPLETE.equals(it.status))) {
                     nextStatus = TodoItem.STATUS_DELAYED;
                 } else if (ageDays >= 1L && ageDays < 3L && TodoItem.STATUS_NOT_STARTED.equals(it.status)) {
                     nextStatus = TodoItem.STATUS_INCOMPLETE;
@@ -1363,6 +1368,9 @@ final class EventQueue extends SQLiteOpenHelper {
                 if (nextStatus != null) {
                     ContentValues cv = new ContentValues();
                     cv.put("status", nextStatus);
+                    if (TodoItem.STATUS_CLOSED_UNNECESSARY.equals(nextStatus)) {
+                        cv.put("note", "逾 5 天未更新，自动归档以防堆积");
+                    }
                     cv.put("updated_at_ms", now);
                     getWritableDatabase().update("todo_items", cv, "id=?", new String[]{it.id});
                 }

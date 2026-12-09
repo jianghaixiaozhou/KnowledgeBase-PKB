@@ -160,6 +160,8 @@ public final class SetupActivity extends Activity {
     private LinearLayout todoStatusFilterBar;
     private TextView todoScopeHeaderText;
     private TextView todoAutoEvolveBanner;
+    private boolean expandAllActiveTodos = false;
+    private static final int FOCUS_TODO_LIMIT = 5;
     private LinearLayout todoListContainer;
 
     // Settings sub-tabs
@@ -498,6 +500,7 @@ public final class SetupActivity extends Activity {
     private void switchTab(int index) {
         currentTab = index;
         if (index == 2) {
+            expandAllActiveTodos = false;
             runSyncTodosWithDesktop(true);
             TodoPlanner.triggerDynamicRefreshThrottledAsync(
                     this,
@@ -5923,7 +5926,7 @@ public final class SetupActivity extends Activity {
         String today = SyncScheduler.todayDay(now);
         queue.applyAutoDateAging(today);
         String weekKey = SyncScheduler.weekStartDay(today);
-        long cutoff14 = now - 14L * 24L * 3600L * 1000L;
+        long cutoff7 = now - 7L * 24L * 3600L * 1000L;
         long cutoff30 = now - 30L * 24L * 3600L * 1000L;
 
         List<EventQueue.TodoItem> baseList;
@@ -5936,8 +5939,8 @@ public final class SetupActivity extends Activity {
             todoScopeHeaderText.setText("本周范围：" + SyncScheduler.weekRangeLabel(weekKey));
             baseList = queue.todosForScopeAndTarget(EventQueue.TodoItem.SCOPE_WEEKLY, weekKey);
         } else {
-            todoScopeHeaderText.setText("与电脑端共享的个人待办（" + DigestFormatter.dayWithWeekday(today) + " · 支持 7 种状态）");
-            baseList = queue.listAllTodosForSync(cutoff14);
+            todoScopeHeaderText.setText("默认聚焦最相关 " + FOCUS_TODO_LIMIT + " 条（近 7 天 · 逾 5 天未动自动归档）");
+            baseList = queue.listAllTodosForSync(cutoff7);
         }
 
         // Count all 7 statuses on baseList
@@ -5993,6 +5996,7 @@ public final class SetupActivity extends Activity {
                     @Override
                     public void onClick(View v) {
                         selectedTodoStatusFilter = key;
+                        expandAllActiveTodos = false;
                         refreshTodoList();
                     }
                 });
@@ -6024,7 +6028,40 @@ public final class SetupActivity extends Activity {
             return;
         }
 
-        for (int i = 0; i < list.size(); i++) {
+        final long sortNow = now;
+        final String sortToday = today;
+        java.util.Collections.sort(list, new java.util.Comparator<EventQueue.TodoItem>() {
+            private int score(EventQueue.TodoItem it) {
+                String st = EventQueue.TodoItem.normalizeStatus(it.status);
+                if (EventQueue.TodoItem.isTerminal(st)) return -100;
+                int s = 0;
+                if (EventQueue.TodoItem.STATUS_IN_PROGRESS.equals(st)) s += 30;
+                else if (EventQueue.TodoItem.STATUS_NOT_STARTED.equals(st)) s += 24;
+                else if (EventQueue.TodoItem.STATUS_DELAYED.equals(st)) s += 18;
+                else if (EventQueue.TodoItem.STATUS_INCOMPLETE.equals(st)) s += 14;
+                else if (EventQueue.TodoItem.STATUS_PENDING_CONFIRM.equals(st)) s += 10;
+                if (sortToday.equals(it.targetKey)) s += 45;
+                else {
+                    long hoursOld = Math.max(0L, (sortNow - it.updatedAtMs) / 3_600_000L);
+                    if (hoursOld <= 24L) s += 34;
+                    else if (hoursOld <= 72L) s += 18;
+                    else s += 4;
+                }
+                if (EventQueue.TodoItem.ORIGIN_MANUAL.equals(it.origin)) s += 10;
+                return s;
+            }
+
+            @Override
+            public int compare(EventQueue.TodoItem a, EventQueue.TodoItem b) {
+                int diff = score(b) - score(a);
+                if (diff != 0) return diff;
+                return Long.compare(b.updatedAtMs, a.updatedAtMs);
+            }
+        });
+
+        final boolean capActive = "active".equals(selectedTodoStatusFilter) && !expandAllActiveTodos;
+        final int renderLimit = capActive ? Math.min(FOCUS_TODO_LIMIT, list.size()) : list.size();
+        for (int i = 0; i < renderLimit; i++) {
             if (i > 0) todoListContainer.addView(UiStyle.createHairline(this, 6, 6));
             final EventQueue.TodoItem item = list.get(i);
             final boolean isTerminal = EventQueue.TodoItem.isTerminal(item.status);
@@ -6149,6 +6186,26 @@ public final class SetupActivity extends Activity {
 
             row.addView(actRow, arlp);
             todoListContainer.addView(row);
+        }
+
+        if ("active".equals(selectedTodoStatusFilter) && list.size() > FOCUS_TODO_LIMIT) {
+            int hiddenCnt = list.size() - FOCUS_TODO_LIMIT;
+            Button toggleOverflowBtn = UiStyle.createTonalButton(
+                    this,
+                    expandAllActiveTodos
+                            ? ("收起，仅聚焦最相关 " + FOCUS_TODO_LIMIT + " 条")
+                            : ("展开其余 " + hiddenCnt + " 条较早待办（共 " + list.size() + " 条）"));
+            toggleOverflowBtn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    expandAllActiveTodos = !expandAllActiveTodos;
+                    refreshTodoList();
+                }
+            });
+            LinearLayout.LayoutParams tolp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tolp.setMargins(0, dp(10), 0, dp(2));
+            todoListContainer.addView(toggleOverflowBtn, tolp);
         }
     }
 

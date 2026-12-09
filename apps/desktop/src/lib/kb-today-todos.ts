@@ -86,16 +86,6 @@ export const ALL_TODO_STATUSES: TodoStatus[] = [
 
 const TODO_STATUS_SET = new Set<TodoStatus>(ALL_TODO_STATUSES)
 
-const TODO_STATUS_ORDER: Record<TodoStatus, number> = {
-  in_progress: 0,
-  delayed: 1,
-  incomplete: 2,
-  not_started: 3,
-  pending_confirm: 4,
-  completed: 5,
-  closed_unnecessary: 6,
-}
-
 const EXCLUDED_FILENAMES = new Set([
   "log.md",
   "index.md",
@@ -222,9 +212,11 @@ const PERSONAL_LOG_PATH_HINT =
 const NON_ACTIONABLE_TITLE_PATTERN =
   /^(?:暂无|无待办|无未完成|无已安排|今日无|本周无|可从「|http:\/\/|https:\/\/|#|!\[)/i
 
-const AUTO_SCAN_LOOKBACK_DAYS = 14
-const MAX_ACTIVE_AUTO_TODOS = 8
-const MAX_TOTAL_TODOS = 18
+const AUTO_SCAN_LOOKBACK_DAYS = 7
+const AUTO_STALE_ARCHIVE_DAYS = 5
+const MAX_ACTIVE_AUTO_TODOS = 5
+const MAX_TOTAL_TODOS = 12
+export const FOCUS_TODO_LIMIT = 5
 
 export function isAllowedPersonalSourcePath(relPath: string): boolean {
   const norm = normalizePath(relPath).replace(/^\/+/, "").toLowerCase()
@@ -431,23 +423,83 @@ function normalizeTaskKey(title: string): string {
     .slice(0, 48)
 }
 
+export function scoreTodoRelevance(item: SmartTodoItem, todayStr = getLocalTodayDateStr()): number {
+  let score = 0
+  const isTerminal = item.status === "completed" || item.status === "closed_unnecessary"
+  if (isTerminal) return -100 + item.updatedAt / 1e13
+
+  // Status urgency weight
+  const statusWeight: Record<TodoStatus, number> = {
+    in_progress: 30,
+    not_started: 24,
+    delayed: 18,
+    incomplete: 14,
+    pending_confirm: 10,
+    completed: -100,
+    closed_unnecessary: -100,
+  }
+  score += statusWeight[item.status] ?? 0
+
+  // Recency weight (favor today & last 2 days strongly so old items never crowd out fresh priorities)
+  const ageDays = item.recordDate ? diffCalendarDays(item.recordDate, todayStr) : null
+  if (ageDays !== null) {
+    if (ageDays <= 0) score += 45
+    else if (ageDays === 1) score += 32
+    else if (ageDays <= 3) score += 18
+    else if (ageDays <= 5) score += 4
+    else score -= 18
+  } else {
+    const hoursOld = Math.max(0, (Date.now() - item.updatedAt) / 3_600_000)
+    if (hoursOld <= 24) score += 36
+    else if (hoursOld <= 72) score += 18
+    else score -= 8
+  }
+
+  // Slight boost for explicitly user-added items
+  if (item.origin === "manual" || item.origin === "mobile-manual") {
+    score += 10
+  }
+  return score
+}
+
+export function sortTodosByRelevance(items: SmartTodoItem[]): SmartTodoItem[] {
+  const todayStr = getLocalTodayDateStr()
+  return [...items].sort(
+    (a, b) =>
+      scoreTodoRelevance(b, todayStr) - scoreTodoRelevance(a, todayStr) ||
+      b.updatedAt - a.updatedAt,
+  )
+}
+
 function applyDateAgingToStatus(
   status: TodoStatus,
   recordDate: string | undefined,
   todayStr: string,
   baseReason: string,
+  origin?: SmartTodoItem["origin"],
 ): { status: TodoStatus; reason: string } {
-  if (status !== "not_started" || !recordDate) {
+  const isTerminal = status === "completed" || status === "closed_unnecessary"
+  if (isTerminal || !recordDate) {
     return { status, reason: baseReason }
   }
   const age = diffCalendarDays(recordDate, todayStr)
-  if (age !== null && age >= 3) {
+  if (age === null) return { status, reason: baseReason }
+
+  // Auto-fade untouched auto-generated todos older than AUTO_STALE_ARCHIVE_DAYS to prevent pileup
+  const isManual = origin === "manual" || origin === "mobile-manual"
+  if (!isManual && age >= AUTO_STALE_ARCHIVE_DAYS) {
+    return {
+      status: "closed_unnecessary",
+      reason: `已逾 ${age} 天未更新，自动归档以保持待办清爽`,
+    }
+  }
+  if (status === "not_started" && age >= 3) {
     return {
       status: "delayed",
       reason: `记录于 ${recordDate}（已逾 ${age} 天未闭环），自动归类为「已延迟」`,
     }
   }
-  if (age !== null && age >= 1) {
+  if (status === "not_started" && age >= 1) {
     return {
       status: "incomplete",
       reason: `往日（${recordDate}）未闭环事项，自动归类为「未完成」`,
@@ -738,6 +790,7 @@ export async function refreshTodosFromKnowledgeBase(params: {
         refreshed.recordDate ?? item.recordDate,
         todayStr,
         refreshed.evidence ?? item.evidence ?? "",
+        item.origin,
       )
       byKey.set(key, {
         ...item,
@@ -754,6 +807,7 @@ export async function refreshTodosFromKnowledgeBase(params: {
         item.recordDate,
         todayStr,
         item.evidence ?? "",
+        item.origin,
       )
       byKey.set(key, {
         ...item,
@@ -825,11 +879,7 @@ function pruneTodoList(items: SmartTodoItem[]): SmartTodoItem[] {
   const now = Date.now()
   const THIRTY_DAYS = 30 * 86_400_000
   const tombstones = items.filter((it) => it.deleted && now - it.updatedAt <= THIRTY_DAYS).slice(0, 30)
-  const visible = items
-    .filter((it) => !it.deleted)
-    .sort(
-      (a, b) => TODO_STATUS_ORDER[a.status] - TODO_STATUS_ORDER[b.status] || b.updatedAt - a.updatedAt,
-    )
+  const visible = sortTodosByRelevance(items.filter((it) => !it.deleted))
   const out: SmartTodoItem[] = []
   let activeAutoCount = 0
   for (const item of visible) {
@@ -994,7 +1044,7 @@ export async function inferTodosWithLlm(params: {
     `A. 自动刷新【当前已有待办】的状态与进展（无需用户手动改状态）：如果最新记录/知识表明某条已有待办已经完成、正在推进、已延迟/逾期、往日未完成、需要待确认或已取消非必要，请在 statusUpdates 中给出它的 id、新 status 和简短 evidence。`,
     `B. 发现真正新出现的【本人（姚福景）】工作或生活待办，放入 newTodos（宁缺毋滥，不要重复已有待办）。`,
     `严格规则（必须遵守）：`,
-    `1. 数量克制：newTodos 最多 6 条，每条标题 6~24 字、动词开头、具体可执行（如“回复张总报价单”“提交周报”“预约体检”“缴纳物业费”）。`,
+    `1. 严控数量防堆积：活跃待办总数尽量控制在 5 条以内！如果已有待办超过 3 天未再提及、已被新事项取代或不再紧迫，请主动在 statusUpdates 中将其流转为 closed_unnecessary（已结束（非必要））。newTodos 最多输出 4 条最相关事项，每条标题 6~24 字、动词开头、具体可执行。`,
     `2. 严禁凑数与泛化：绝不要把群聊闲聊、新闻资讯、阅读笔记、他人负责的事务或模糊感想列为待办；没有新待办则 newTodos 返回 []。`,
     `3. 严禁生成任何知识库/Wiki整理、回链、立实体页、二次摄入、抓取滞后、快照校验、审阅队列或图谱治理类任务（知识背景仅用于判断个人真实事项的进展与状态）。`,
     `4. 状态必须严格从以下 7 种英文枚举中选其一：`,
@@ -1123,7 +1173,7 @@ export async function inferTodosWithLlm(params: {
   // 3. Add genuinely new personal todos (deduped against existing & tombstones)
   let aiAdded = 0
   for (const row of newTodoRows) {
-    if (aiAdded >= 6) break
+    if (aiAdded >= 4) break
     const title = (row.title ?? "").trim()
     const evidence = (row.evidence ?? "").trim()
     if (!isActionableTodoTitle(title) || isKbMaintenanceText(evidence)) continue

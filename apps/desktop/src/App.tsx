@@ -137,10 +137,24 @@ function App() {
     }
   }
 
-  // Set up auto-save and clip watcher once on mount
+  // Set up auto-save, clip watcher, and background window power-saver once on mount
   useEffect(() => {
     setupAutoSave()
     startClipWatcher()
+
+    const syncWindowActiveClass = () => {
+      const inactive = document.hidden || !document.hasFocus()
+      document.documentElement.classList.toggle("window-inactive", inactive)
+    }
+    syncWindowActiveClass()
+    window.addEventListener("blur", syncWindowActiveClass)
+    window.addEventListener("focus", syncWindowActiveClass)
+    document.addEventListener("visibilitychange", syncWindowActiveClass)
+    return () => {
+      window.removeEventListener("blur", syncWindowActiveClass)
+      window.removeEventListener("focus", syncWindowActiveClass)
+      document.removeEventListener("visibilitychange", syncWindowActiveClass)
+    }
   }, [])
 
   // Register global keyboard shortcuts

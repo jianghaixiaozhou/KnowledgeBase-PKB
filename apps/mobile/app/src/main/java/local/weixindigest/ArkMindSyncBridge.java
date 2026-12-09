@@ -156,8 +156,13 @@ final class ArkMindSyncBridge {
             if (cleanUrl.isEmpty() || (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://"))) {
                 throw new IllegalArgumentException("局域网配对串缺少合法的桌面端地址（http:// 或 https://）");
             }
-            AppConfig.get(ctx).saveDesktopApiConfig(cleanUrl, lanToken == null ? "" : lanToken.trim());
-            return new PairingConfig("lan_direct", cleanUrl, "", "", "", "");
+            String lanDir = params.containsKey("dir") ? params.get("dir") : "";
+            AppConfig appCfg = AppConfig.get(ctx);
+            appCfg.saveDesktopApiConfig(cleanUrl, lanToken == null ? "" : lanToken.trim());
+            if (lanDir != null && !lanDir.trim().isEmpty()) {
+                appCfg.setDesktopLanTargetDir(lanDir.trim());
+            }
+            return new PairingConfig("lan_direct", cleanUrl, "", "", lanDir == null ? "" : lanDir.trim(), "");
         }
         PairingConfig parsed = parsePairingUri(normalizedUri);
         String dailyUrl = parsed.fullDailyDirUrl();
@@ -219,6 +224,10 @@ final class ArkMindSyncBridge {
             body.put("day", day);
             body.put("organizeByYearMonth", organizeByYearMonth);
             body.put("markdown", markdown);
+            String targetDir = cfg.getDesktopLanTargetDir();
+            if (targetDir != null && !targetDir.isEmpty()) {
+                body.put("targetSubdir", targetDir);
+            }
             byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
             java.io.OutputStream os = conn.getOutputStream();
             os.write(payload);
@@ -239,6 +248,79 @@ final class ArkMindSyncBridge {
             }
             JSONObject respObj = new JSONObject(respText);
             return respObj.optString("path", day + ".md");
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    static final class LanConfigInfo {
+        final String projectName;
+        final String lanDailySubdir;
+        final boolean lanOrganizeByYm;
+        final List<String> folderNames;
+        final List<String> folderLabels;
+
+        LanConfigInfo(String projectName, String lanDailySubdir, boolean lanOrganizeByYm,
+                      List<String> folderNames, List<String> folderLabels) {
+            this.projectName = projectName;
+            this.lanDailySubdir = lanDailySubdir;
+            this.lanOrganizeByYm = lanOrganizeByYm;
+            this.folderNames = folderNames;
+            this.folderLabels = folderLabels;
+        }
+    }
+
+    static LanConfigInfo fetchLanConfig(AppConfig cfg) throws Exception {
+        String baseUrl = cfg.getDesktopApiUrl();
+        if (baseUrl.isEmpty()) {
+            throw new IllegalStateException("请先填写或粘贴桌面端局域网地址");
+        }
+        String cleanBase = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
+        URL url = new URL(cleanBase + "/api/v1/projects/current/lan-sync/config");
+        java.net.HttpURLConnection conn = (java.net.HttpURLConnection) url.openConnection();
+        try {
+            conn.setConnectTimeout(3000);
+            conn.setReadTimeout(6000);
+            conn.setRequestMethod("GET");
+            String tok = cfg.getDesktopApiToken();
+            if (!tok.isEmpty()) {
+                conn.setRequestProperty("Authorization", "Bearer " + tok);
+            }
+            int code = conn.getResponseCode();
+            java.io.InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            if (is != null) {
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = is.read(buf)) >= 0) baos.write(buf, 0, n);
+                is.close();
+            }
+            String respText = new String(baos.toByteArray(), StandardCharsets.UTF_8);
+            if (code < 200 || code >= 300) {
+                throw new java.io.IOException("桌面端返回 HTTP " + code + "：" + respText);
+            }
+            JSONObject obj = new JSONObject(respText);
+            String proj = obj.optString("projectName", "当前知识库");
+            String dailyDir = obj.optString("lanDailySubdir", "raw/sources/日迹日报");
+            boolean ym = obj.optBoolean("lanOrganizeByYm", true);
+            List<String> names = new ArrayList<String>();
+            List<String> labels = new ArrayList<String>();
+            names.add("");
+            labels.add("跟随电脑端默认目录（" + dailyDir + "）");
+            org.json.JSONArray arr = obj.optJSONArray("folders");
+            if (arr != null) {
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject item = arr.optJSONObject(i);
+                    if (item == null) continue;
+                    String n = item.optString("name", "").trim();
+                    String local = item.optString("localSubdir", "").trim();
+                    if (!n.isEmpty()) {
+                        names.add(n);
+                        labels.add(n + " → " + local);
+                    }
+                }
+            }
+            return new LanConfigInfo(proj, dailyDir, ym, names, labels);
         } finally {
             conn.disconnect();
         }
@@ -454,12 +536,21 @@ final class ArkMindSyncBridge {
         JSONArray localItems = buildLocalTodosPayload(ctx);
 
         // Tier 1: Direct LAN bidirectional sync with ArkMind Desktop
-        TodoSyncResult lan = trySyncTodosViaLan(ctx, cfg, localItems);
-        if (lan != null && lan.ok) {
-            return lan;
+        if (cfg.allowLanSync()) {
+            TodoSyncResult lan = trySyncTodosViaLan(ctx, cfg, localItems);
+            if (lan != null && lan.ok) {
+                return lan;
+            }
         }
 
         // Tier 2: WebDAV / Jianguoyun fallback via ArkMind/feed/todos.json
+        if (!cfg.allowCloudSync()) {
+            return new TodoSyncResult(
+                    false,
+                    "仅局域网",
+                    0,
+                    "当前已设为「仅局域网直连」，桌面端未响应");
+        }
         if (!cfg.hasWebdav()) {
             return new TodoSyncResult(
                     false,
@@ -497,9 +588,17 @@ final class ArkMindSyncBridge {
 
     static FeedSyncResult fetchDesktopKnowledgeFeed(Context ctx) {
         AppConfig cfg = AppConfig.get(ctx);
-        FeedSyncResult lanRes = tryFetchDesktopFeedViaLan(ctx, cfg);
-        if (lanRes != null && lanRes.ok) {
-            return lanRes;
+        if (cfg.allowLanSync()) {
+            FeedSyncResult lanRes = tryFetchDesktopFeedViaLan(ctx, cfg);
+            if (lanRes != null && lanRes.ok) {
+                return lanRes;
+            }
+        }
+        if (!cfg.allowCloudSync()) {
+            return new FeedSyncResult(
+                    false,
+                    "当前已设为「仅局域网直连」，桌面端未响应",
+                    0);
         }
         if (!cfg.hasWebdav()) {
             return new FeedSyncResult(

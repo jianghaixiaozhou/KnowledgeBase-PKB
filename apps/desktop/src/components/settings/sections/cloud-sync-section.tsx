@@ -29,6 +29,9 @@ const DEFAULT_CONFIG: CloudSyncConfig = {
   pollIntervalSecs: 60,
   pushDigestToMobile: true,
   extraMappings: [],
+  lanDailySubdir: "",
+  lanOrganizeByYm: true,
+  lanFolderMappings: [],
 }
 
 export function CloudSyncSection() {
@@ -153,11 +156,23 @@ export function CloudSyncSection() {
     }
   }
 
-  const handleGenerateLanPairing = () => {
+  const handleGenerateLanPairing = async () => {
+    if (projectPath) {
+      try {
+        const saved = await saveCloudSyncConfig(projectPath, config)
+        setConfig(saved)
+      } catch {
+        // non-blocking
+      }
+    }
     const params = new URLSearchParams()
     params.set("url", lanBaseUrl)
     if (apiConfig.token.trim()) {
       params.set("token", apiConfig.token.trim())
+    }
+    const effectiveDir = (config.lanDailySubdir || "").trim()
+    if (effectiveDir) {
+      params.set("dir", effectiveDir)
     }
     setLanPairingUri(`arkmind://lan?${params.toString()}`)
     setCopiedLanPairing(false)
@@ -574,6 +589,153 @@ export function CloudSyncSection() {
         <div className="rounded-lg bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
           本机局域网直连地址：<code className="font-mono text-foreground">{lanBaseUrl}</code>
           {lanIps.length === 0 && "（未自动检测到局域网 IP，可在命令行运行 ipconfig 查看本机 IPv4）"}
+        </div>
+
+        {/* LAN Daily Target Dir + Folder Mappings */}
+        <div className="space-y-3 rounded-lg border bg-background/60 p-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className="text-xs font-medium text-foreground">局域网日报落盘文件夹</label>
+              <input
+                type="text"
+                className="mt-1 w-full rounded-md border bg-background px-2.5 py-1.5 text-xs"
+                value={config.lanDailySubdir ?? ""}
+                onChange={(e) => setConfig((c) => ({ ...c, lanDailySubdir: e.target.value }))}
+                placeholder={config.localDailySubdir || "raw/sources/日迹日报"}
+              />
+              <p className="mt-1 text-[11px] text-muted-foreground">
+                留空则沿用上方默认日报目录（{config.localDailySubdir || "raw/sources/日迹日报"}）
+              </p>
+            </div>
+            <div className="flex items-center justify-between rounded-md border bg-background px-3 py-2">
+              <div className="pr-2">
+                <div className="text-xs font-medium">按年/月子文件夹归档</div>
+                <div className="text-[11px] text-muted-foreground">YYYY/MM月/YYYY-MM-DD.md</div>
+              </div>
+              <ToggleSwitch
+                checked={config.lanOrganizeByYm ?? true}
+                onCheckedChange={(checked) =>
+                  setConfig((c) => ({ ...c, lanOrganizeByYm: checked }))
+                }
+                ariaLabel="局域网日报按年/月子文件夹归档"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-2 border-t pt-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-medium">局域网文件夹映射（按目录分别同步）</div>
+                <div className="text-[11px] text-muted-foreground">
+                  将手机端指定的目录名（如「日报」「工作记录」）分别映射到知识库不同子目录，手机端可一键选择目标目录
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    const next: SyncFolderMapping = {
+                      id: `lan-map-${Date.now()}`,
+                      enabled: true,
+                      remoteDir: "",
+                      localSubdir: "raw/sources/",
+                    }
+                    setConfig((c) => ({
+                      ...c,
+                      lanFolderMappings: [...(c.lanFolderMappings ?? []), next],
+                    }))
+                  }}
+                  className="h-7 gap-1 text-xs"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>添加目录映射</span>
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="default"
+                  onClick={handleSave}
+                  disabled={saving}
+                  className="h-7 text-xs"
+                >
+                  {saving ? "保存中..." : "保存目录配置"}
+                </Button>
+              </div>
+            </div>
+
+            {(config.lanFolderMappings ?? []).length > 0 && (
+              <div className="space-y-1.5">
+                {(config.lanFolderMappings ?? []).map((m, idx) => (
+                  <div
+                    key={m.id || idx}
+                    className="flex flex-wrap items-center gap-2 rounded-md border bg-background p-2"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={m.enabled}
+                      onChange={(e) => {
+                        const checked = e.target.checked
+                        setConfig((c) => ({
+                          ...c,
+                          lanFolderMappings: (c.lanFolderMappings ?? []).map((item, i) =>
+                            i === idx ? { ...item, enabled: checked } : item,
+                          ),
+                        }))
+                      }}
+                      className="rounded border-input"
+                      title="启用该局域网目录映射"
+                    />
+                    <input
+                      type="text"
+                      value={m.remoteDir}
+                      onChange={(e) => {
+                        const val = e.target.value
+                        setConfig((c) => ({
+                          ...c,
+                          lanFolderMappings: (c.lanFolderMappings ?? []).map((item, i) =>
+                            i === idx ? { ...item, remoteDir: val } : item,
+                          ),
+                        }))
+                      }}
+                      placeholder="手机端目录名（如：日报 / 工作记录）"
+                      className="min-w-[140px] flex-1 rounded-md border bg-background px-2.5 py-1 text-xs"
+                    />
+                    <ArrowRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                    <input
+                      type="text"
+                      value={m.localSubdir}
+                      onChange={(e) => {
+                        const val = e.target.value
+                        setConfig((c) => ({
+                          ...c,
+                          lanFolderMappings: (c.lanFolderMappings ?? []).map((item, i) =>
+                            i === idx ? { ...item, localSubdir: val } : item,
+                          ),
+                        }))
+                      }}
+                      placeholder="电脑知识库子目录（如：raw/sources/日迹日报）"
+                      className="min-w-[160px] flex-1 rounded-md border bg-background px-2.5 py-1 text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setConfig((c) => ({
+                          ...c,
+                          lanFolderMappings: (c.lanFolderMappings ?? []).filter((_, i) => i !== idx),
+                        }))
+                      }
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                      title="删除该映射"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
 
         {lanPairingUri && (

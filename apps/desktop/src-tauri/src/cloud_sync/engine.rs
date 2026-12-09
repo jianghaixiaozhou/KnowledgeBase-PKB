@@ -742,11 +742,63 @@ pub fn start_background_sync_loop(app: tauri::AppHandle) {
 /// Receive a daily report Markdown directly from ArkMind Mobile over LAN Wi-Fi,
 /// write it atomically into the project's configured `local_daily_subdir`, and
 /// immediately trigger SAG2 incremental indexing + themed extraction.
+fn sanitize_lan_subdir(raw: &str) -> Result<String, String> {
+    let normalized = raw.trim().replace('\\', "/");
+    let trimmed = normalized.trim_matches('/');
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    if trimmed.contains(':') {
+        return Err("Invalid target folder: drive prefix is not allowed".to_string());
+    }
+    let mut parts = Vec::new();
+    for seg in trimmed.split('/') {
+        let s = seg.trim();
+        if s.is_empty() || s == "." {
+            continue;
+        }
+        if s == ".." {
+            return Err("Invalid target folder: parent traversal is not allowed".to_string());
+        }
+        parts.push(s);
+    }
+    Ok(parts.join("/"))
+}
+
+pub fn get_lan_sync_folders_json(project_path: &Path) -> serde_json::Value {
+    let cfg = load_config(project_path);
+    let default_dir = if !cfg.lan_daily_subdir.trim().is_empty() {
+        cfg.lan_daily_subdir.clone()
+    } else if !cfg.local_daily_subdir.trim().is_empty() {
+        cfg.local_daily_subdir.clone()
+    } else {
+        "raw/sources/日迹日报".to_string()
+    };
+    let folders: Vec<serde_json::Value> = cfg
+        .lan_folder_mappings
+        .iter()
+        .filter(|m| m.enabled && !m.remote_dir.trim().is_empty() && !m.local_subdir.trim().is_empty())
+        .map(|m| {
+            serde_json::json!({
+                "id": m.id,
+                "name": m.remote_dir,
+                "localSubdir": m.local_subdir,
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "lanDailySubdir": default_dir,
+        "lanOrganizeByYm": cfg.lan_organize_by_ym,
+        "folders": folders,
+    })
+}
+
 pub fn receive_lan_daily_markdown(
     project_path: &Path,
     day: &str,
-    organize_by_ym: bool,
+    organize_by_ym: Option<bool>,
     markdown: &str,
+    target_subdir: Option<&str>,
 ) -> Result<String, String> {
     let clean_day = day.trim();
     if clean_day.len() != 10
@@ -761,18 +813,28 @@ pub fn receive_lan_daily_markdown(
     }
 
     let cfg = load_config(project_path);
-    let base_subdir = cfg
-        .local_daily_subdir
-        .trim()
-        .trim_matches('/')
-        .replace('\\', "/");
-    let base_subdir = if base_subdir.is_empty() {
+    let requested = target_subdir.unwrap_or("").trim();
+    let resolved_subdir = if !requested.is_empty() {
+        if let Some(mapped) = cfg.lan_folder_mappings.iter().find(|m| {
+            m.enabled && m.remote_dir.trim().eq_ignore_ascii_case(requested)
+        }) {
+            sanitize_lan_subdir(&mapped.local_subdir)?
+        } else {
+            sanitize_lan_subdir(requested)?
+        }
+    } else if !cfg.lan_daily_subdir.trim().is_empty() {
+        sanitize_lan_subdir(&cfg.lan_daily_subdir)?
+    } else {
+        sanitize_lan_subdir(&cfg.local_daily_subdir)?
+    };
+    let base_subdir = if resolved_subdir.is_empty() {
         "raw/sources/日迹日报".to_string()
     } else {
-        base_subdir
+        resolved_subdir
     };
 
-    let rel_sub = if organize_by_ym {
+    let effective_ym = organize_by_ym.unwrap_or(cfg.lan_organize_by_ym);
+    let rel_sub = if effective_ym {
         let year = &clean_day[0..4];
         let month = &clean_day[5..7];
         format!("{base_subdir}/{year}/{month}月/{clean_day}.md")

@@ -19,6 +19,9 @@ export interface CloudSyncConfig {
   pollIntervalSecs: number
   pushDigestToMobile: boolean
   extraMappings?: SyncFolderMapping[]
+  lanDailySubdir?: string
+  lanOrganizeByYm?: boolean
+  lanFolderMappings?: SyncFolderMapping[]
 }
 
 export interface CloudSyncStatus {

@@ -73,6 +73,15 @@ pub struct CloudSyncConfig {
     /// Additional remote-folder -> local-subdir sync mappings (1-to-many).
     #[serde(default)]
     pub extra_mappings: Vec<SyncFolderMapping>,
+    /// Dedicated target subdir for LAN direct daily uploads (empty = inherit local_daily_subdir).
+    #[serde(default)]
+    pub lan_daily_subdir: String,
+    /// Organize LAN daily uploads into YYYY/MM月/YYYY-MM-DD.md subfolders.
+    #[serde(default = "default_true")]
+    pub lan_organize_by_ym: bool,
+    /// Optional mobile-folder -> desktop-local-subdir mappings for LAN direct sync.
+    #[serde(default)]
+    pub lan_folder_mappings: Vec<SyncFolderMapping>,
 }
 
 impl Default for CloudSyncConfig {
@@ -89,6 +98,9 @@ impl Default for CloudSyncConfig {
             poll_interval_secs: default_poll_interval_secs(),
             push_digest_to_mobile: true,
             extra_mappings: Vec::new(),
+            lan_daily_subdir: String::new(),
+            lan_organize_by_ym: true,
+            lan_folder_mappings: Vec::new(),
         }
     }
 }
@@ -149,6 +161,24 @@ impl CloudSyncConfig {
             clean_extra.push(m);
         }
         cfg.extra_mappings = clean_extra;
+        cfg.lan_daily_subdir = cfg
+            .lan_daily_subdir
+            .trim()
+            .trim_matches('/')
+            .replace('\\', "/");
+        let mut clean_lan = Vec::new();
+        for (idx, mut m) in cfg.lan_folder_mappings.into_iter().enumerate() {
+            m.remote_dir = m.remote_dir.trim().trim_matches('/').replace('\\', "/");
+            m.local_subdir = m.local_subdir.trim().trim_matches('/').replace('\\', "/");
+            if m.remote_dir.is_empty() || m.local_subdir.is_empty() {
+                continue;
+            }
+            if m.id.trim().is_empty() {
+                m.id = format!("lan-map-{}", idx + 1);
+            }
+            clean_lan.push(m);
+        }
+        cfg.lan_folder_mappings = clean_lan;
         cfg
     }
 

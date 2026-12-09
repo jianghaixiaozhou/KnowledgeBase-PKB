@@ -183,6 +183,12 @@ public final class SetupActivity extends Activity {
     private Switch todoAutoOnSyncSwitch;
     private int pendingDailyHour;
     private int pendingDailyMinute;
+    private TextView syncChannelDescText;
+    private final Map<String, TextView> syncChannelButtons = new LinkedHashMap<String, TextView>();
+    private EditText lanUrlInput;
+    private EditText lanTokenInput;
+    private EditText lanTargetDirInput;
+    private TextView lanStatusText;
     private EditText webdavUrlInput;
     private EditText webdavUserInput;
     private EditText webdavPassInput;
@@ -2015,6 +2021,134 @@ public final class SetupActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
 
+        // Card -1: Sync Channel Mode Selector (LAN vs Cloud vs Both)
+        LinearLayout channelCard = UiStyle.createCard(this);
+        channelCard.addView(UiStyle.createCardTitle(this, "同步通道选择"));
+        syncChannelDescText = UiStyle.createSubtleText(this, "");
+        LinearLayout.LayoutParams cdlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cdlp.setMargins(0, dp(4), 0, dp(10));
+        channelCard.addView(syncChannelDescText, cdlp);
+
+        syncChannelButtons.clear();
+        String[][] channelOpts = new String[][] {
+                { AppConfig.SYNC_CHANNEL_LAN_FIRST, "局域网优先" },
+                { AppConfig.SYNC_CHANNEL_LAN_ONLY, "仅局域网" },
+                { AppConfig.SYNC_CHANNEL_CLOUD_ONLY, "仅坚果云" },
+                { AppConfig.SYNC_CHANNEL_BOTH, "两者同时" },
+        };
+        LinearLayout chRow1 = new LinearLayout(this);
+        chRow1.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout chRow2 = new LinearLayout(this);
+        chRow2.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < channelOpts.length; i++) {
+            final String modeKey = channelOpts[i][0];
+            final String modeLabel = channelOpts[i][1];
+            TextView chip = new TextView(this);
+            chip.setText(modeLabel);
+            chip.setTextSize(13f);
+            chip.setGravity(Gravity.CENTER);
+            chip.setPadding(dp(10), dp(10), dp(10), dp(10));
+            chip.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    AppConfig.get(SetupActivity.this).setSyncChannelMode(modeKey);
+                    updateSyncChannelChips();
+                    UploadJob.reschedule(SetupActivity.this);
+                    refreshStatus();
+                    Toast.makeText(SetupActivity.this,
+                            "已切换同步通道：" + AppConfig.get(SetupActivity.this).syncChannelLabel(),
+                            Toast.LENGTH_SHORT).show();
+                }
+            });
+            syncChannelButtons.put(modeKey, chip);
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            clp.setMargins(i % 2 == 0 ? 0 : dp(4), 0, i % 2 == 0 ? dp(4) : 0, 0);
+            if (i < 2) {
+                chRow1.addView(chip, clp);
+            } else {
+                chRow2.addView(chip, clp);
+            }
+        }
+        LinearLayout.LayoutParams r1lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        r1lp.setMargins(0, 0, 0, dp(8));
+        channelCard.addView(chRow1, r1lp);
+        channelCard.addView(chRow2, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(channelCard, UiStyle.cardParams(this));
+
+        // Card 0: LAN Direct Sync (Wi-Fi -> Desktop Folder)
+        LinearLayout lanCard = UiStyle.createCard(this);
+        lanCard.addView(UiStyle.createCardTitle(this, "局域网直连桌面端（免云直传）"));
+        TextView lanTip = UiStyle.createSubtleText(this,
+                "同一 Wi-Fi 下直接把手机日报传到电脑端知识库指定文件夹，无需经过坚果云；也可与云盘并存互不冲突。");
+        LinearLayout.LayoutParams ltlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ltlp.setMargins(0, dp(4), 0, dp(6));
+        lanCard.addView(lanTip, ltlp);
+
+        lanStatusText = UiStyle.createSubtleText(this, "");
+        LinearLayout.LayoutParams lslp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lslp.setMargins(0, 0, 0, dp(4));
+        lanCard.addView(lanStatusText, lslp);
+
+        lanUrlInput = UiStyle.addLabeledInput(
+                this, lanCard, "桌面端局域网地址", "http://192.168.0.100:19828",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        lanTokenInput = UiStyle.addLabeledInput(
+                this, lanCard, "局域网鉴权 Token（可选）", "留空表示无 Token 或保持已保存值",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        lanTargetDirInput = UiStyle.addLabeledInput(
+                this, lanCard, "目标同步文件夹（可填映射目录名或相对路径）", "留空跟随电脑端默认（如 raw/sources/日迹日报）",
+                InputType.TYPE_CLASS_TEXT);
+
+        LinearLayout lanBtnRow1 = new LinearLayout(this);
+        lanBtnRow1.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams lb1p = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lb1p.setMargins(0, dp(10), 0, dp(8));
+        Button testLanBtn = UiStyle.createTonalButton(this, "测试直连 / 选目录");
+        testLanBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { runTestLanAndPickFolder(); }
+        });
+        busyLockButtons.add(testLanBtn);
+        Button saveLanBtn = UiStyle.createPrimaryButton(this, "保存局域网配置");
+        saveLanBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { saveLanFromUi(); }
+        });
+        LinearLayout.LayoutParams lh1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lh1.setMargins(0, 0, dp(5), 0);
+        LinearLayout.LayoutParams lh2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lh2.setMargins(dp(5), 0, 0, 0);
+        lanBtnRow1.addView(testLanBtn, lh1);
+        lanBtnRow1.addView(saveLanBtn, lh2);
+        lanCard.addView(lanBtnRow1, lb1p);
+
+        LinearLayout lanBtnRow2 = new LinearLayout(this);
+        lanBtnRow2.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams lb2p = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lb2p.setMargins(0, 0, 0, dp(2));
+        Button lanPairBtn = UiStyle.createSecondaryButton(this, "粘贴配对串绑定");
+        lanPairBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { showArkMindPairingDialog(); }
+        });
+        Button lanPushNowBtn = UiStyle.createPrimaryButton(this, "立即直传今日日报");
+        lanPushNowBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                saveLanFromUiSilent();
+                runManualSync(SyncScheduler.todayDay(System.currentTimeMillis()));
+            }
+        });
+        busyLockButtons.add(lanPushNowBtn);
+        lanBtnRow2.addView(lanPairBtn, lh1);
+        lanBtnRow2.addView(lanPushNowBtn, lh2);
+        lanCard.addView(lanBtnRow2, lb2p);
+
+        root.addView(lanCard, UiStyle.cardParams(this));
+
         // Card 1: WebDAV settings
         LinearLayout davCard = UiStyle.createCard(this);
         davCard.addView(UiStyle.createCardTitle(this, "坚果云 / WebDAV 输出目录"));
@@ -3010,6 +3144,7 @@ public final class SetupActivity extends Activity {
                 : "Token 已保存（" + cfg.maskedGithubToken() + "，留空则保持不变）");
         updateCustomUrlInput.setText(cfg.getUpdateCustomJsonUrl());
 
+        updateLanUiFromConfig(cfg);
         webdavUrlInput.setText(cfg.getWebdavUrl());
         webdavUserInput.setText(cfg.getWebdavUser());
         webdavPassInput.setText("");
@@ -6413,6 +6548,143 @@ public final class SetupActivity extends Activity {
         refreshTodoList();
     }
 
+    private void updateSyncChannelChips() {
+        AppConfig cfg = AppConfig.get(this);
+        String active = cfg.getSyncChannelMode();
+        for (Map.Entry<String, TextView> e : syncChannelButtons.entrySet()) {
+            boolean selected = active.equals(e.getKey());
+            TextView tv = e.getValue();
+            tv.setTextColor(selected ? 0xFFFFFFFF : UiStyle.TEXT_PRIMARY);
+            tv.setTypeface(null, selected ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
+            android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+            bg.setCornerRadius(dp(10));
+            if (selected) {
+                bg.setColor(UiStyle.PRIMARY);
+            } else {
+                bg.setColor(0xFFF3F4F6);
+                bg.setStroke(dp(1), 0xFFE5E7EB);
+            }
+            tv.setBackground(bg);
+        }
+        if (syncChannelDescText != null) {
+            if (AppConfig.SYNC_CHANNEL_LAN_ONLY.equals(active)) {
+                syncChannelDescText.setText("当前模式：仅局域网直连 — 日报、待办与知识简报只走同 Wi-Fi 电脑直传，不上传坚果云/WebDAV。");
+            } else if (AppConfig.SYNC_CHANNEL_CLOUD_ONLY.equals(active)) {
+                syncChannelDescText.setText("当前模式：仅坚果云 / WebDAV — 全部走云盘同步，不尝试连接局域网电脑。");
+            } else if (AppConfig.SYNC_CHANNEL_BOTH.equals(active)) {
+                syncChannelDescText.setText("当前模式：两者同时 — 局域网直传电脑端的同时也备份一份到坚果云 / WebDAV。");
+            } else {
+                syncChannelDescText.setText("当前模式：局域网优先 — 同 Wi-Fi 下直接传电脑端（不重复传云盘），出门连不上电脑时自动回退坚果云。");
+            }
+        }
+    }
+
+    private void updateLanUiFromConfig(AppConfig cfg) {
+        updateSyncChannelChips();
+        if (lanUrlInput != null) {
+            lanUrlInput.setText(cfg.getDesktopApiUrl());
+        }
+        if (lanTokenInput != null) {
+            lanTokenInput.setText("");
+            lanTokenInput.setHint(cfg.getDesktopApiToken().isEmpty()
+                    ? "留空表示无 Token"
+                    : "Token 已保存（留空则保持不变）");
+        }
+        if (lanTargetDirInput != null) {
+            lanTargetDirInput.setText(cfg.getDesktopLanTargetDir());
+        }
+        if (lanStatusText != null) {
+            if (cfg.hasDesktopApi()) {
+                String dir = cfg.getDesktopLanTargetDir();
+                lanStatusText.setText("当前状态：已绑定 " + cfg.getDesktopApiUrl()
+                        + (dir.isEmpty() ? "（目录：跟随电脑端默认）" : ("（目录：" + dir + "）")));
+            } else {
+                lanStatusText.setText("当前状态：尚未绑定桌面端局域网地址");
+            }
+        }
+    }
+
+    private void saveLanFromUiSilent() {
+        if (lanUrlInput == null) return;
+        AppConfig cfg = AppConfig.get(this);
+        String url = lanUrlInput.getText().toString().trim();
+        String tokInput = lanTokenInput != null ? lanTokenInput.getText().toString().trim() : "";
+        String finalTok = tokInput.isEmpty() ? cfg.getDesktopApiToken() : tokInput;
+        String dir = lanTargetDirInput != null ? lanTargetDirInput.getText().toString().trim() : "";
+        cfg.saveDesktopApiConfig(url, finalTok);
+        cfg.setDesktopLanTargetDir(dir);
+        updateLanUiFromConfig(cfg);
+    }
+
+    private void saveLanFromUi() {
+        if (lanUrlInput == null) return;
+        String url = lanUrlInput.getText().toString().trim();
+        if (!url.isEmpty() && !url.startsWith("http://") && !url.startsWith("https://")) {
+            Toast.makeText(this, "局域网地址须以 http:// 或 https:// 开头", Toast.LENGTH_LONG).show();
+            return;
+        }
+        saveLanFromUiSilent();
+        UploadJob.reschedule(this);
+        refreshStatus();
+        Toast.makeText(this, url.isEmpty() ? "已清空局域网直连地址" : "已保存局域网直连配置", Toast.LENGTH_SHORT).show();
+    }
+
+    private void runTestLanAndPickFolder() {
+        saveLanFromUiSilent();
+        final AppConfig cfg = AppConfig.get(this);
+        if (!cfg.hasDesktopApi()) {
+            Toast.makeText(this, "请先填写或粘贴桌面端局域网地址", Toast.LENGTH_LONG).show();
+            return;
+        }
+        setBusy(true);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    final ArkMindSyncBridge.LanConfigInfo info = ArkMindSyncBridge.fetchLanConfig(cfg);
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            setBusy(false);
+                            if (info.folderLabels.size() > 1) {
+                                final String[] labels = info.folderLabels.toArray(new String[0]);
+                                new AlertDialog.Builder(SetupActivity.this)
+                                        .setTitle("已连上「" + info.projectName + "」，选择日报目标文件夹")
+                                        .setItems(labels, new android.content.DialogInterface.OnClickListener() {
+                                            @Override
+                                            public void onClick(android.content.DialogInterface dialog, int which) {
+                                                String chosen = info.folderNames.get(which);
+                                                cfg.setDesktopLanTargetDir(chosen);
+                                                updateLanUiFromConfig(cfg);
+                                                Toast.makeText(SetupActivity.this,
+                                                        "已切换目标目录：" + labels[which],
+                                                        Toast.LENGTH_SHORT).show();
+                                            }
+                                        })
+                                        .setNegativeButton("取消", null)
+                                        .show();
+                            } else {
+                                Toast.makeText(SetupActivity.this,
+                                        "局域网连接成功！知识库：" + info.projectName + "，默认目录：" + info.lanDailySubdir,
+                                        Toast.LENGTH_LONG).show();
+                            }
+                        }
+                    });
+                } catch (final Exception ex) {
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            setBusy(false);
+                            Toast.makeText(SetupActivity.this,
+                                    "局域网连接失败：" + ex.getMessage(),
+                                    Toast.LENGTH_LONG).show();
+                        }
+                    });
+                }
+            }
+        }, "zb-test-lan").start();
+    }
+
     private void showArkMindPairingDialog() {
         LinearLayout card = UiStyle.createDialogCard(this, "绑定 ArkMind 桌面端", "同账号同步");
 
@@ -6455,6 +6727,7 @@ public final class SetupActivity extends Activity {
                     ArkMindSyncBridge.PairingConfig cfg =
                             ArkMindSyncBridge.applyPairingUri(SetupActivity.this, input.getText().toString());
                     if ("lan_direct".equals(cfg.provider)) {
+                        updateLanUiFromConfig(AppConfig.get(SetupActivity.this));
                         Toast.makeText(SetupActivity.this, "已绑定局域网桌面端：" + cfg.webdavRoot, Toast.LENGTH_LONG).show();
                         UploadJob.reschedule(SetupActivity.this);
                         refreshStatus();

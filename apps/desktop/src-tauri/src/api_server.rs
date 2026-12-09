@@ -394,6 +394,9 @@ fn handle_request(
         (&Method::Post, ["projects", project_id, "extraction", "run"]) => {
             handle_extraction_run(app, project_id, body)
         }
+        (&Method::Get, ["projects", project_id, "lan-sync", "config"]) => {
+            handle_lan_sync_config(app, project_id)
+        }
         (&Method::Post, ["projects", project_id, "lan-sync", "daily"]) => {
             handle_lan_sync_daily(app, project_id, body)
         }
@@ -2055,6 +2058,22 @@ fn handle_extraction_run(app: &AppHandle, project_id: &str, body: &str) -> ApiRe
     }
 }
 
+fn handle_lan_sync_config(app: &AppHandle, project_id: &str) -> ApiResponse {
+    let project = match resolve_project(app, project_id) {
+        Ok(project) => project,
+        Err(e) => return err(404, e),
+    };
+    let folder_cfg = crate::cloud_sync::engine::get_lan_sync_folders_json(Path::new(&project.path));
+    ok(json!({
+        "ok": true,
+        "projectId": project.id,
+        "projectName": project.name,
+        "lanDailySubdir": folder_cfg.get("lanDailySubdir").cloned().unwrap_or(json!("raw/sources/日迹日报")),
+        "lanOrganizeByYm": folder_cfg.get("lanOrganizeByYm").cloned().unwrap_or(json!(true)),
+        "folders": folder_cfg.get("folders").cloned().unwrap_or(json!([])),
+    }))
+}
+
 fn handle_lan_sync_daily(app: &AppHandle, project_id: &str, body: &str) -> ApiResponse {
     let project = match resolve_project(app, project_id) {
         Ok(project) => project,
@@ -2067,14 +2086,18 @@ fn handle_lan_sync_daily(app: &AppHandle, project_id: &str, body: &str) -> ApiRe
     let day = parsed.get("day").and_then(Value::as_str).unwrap_or("");
     let organize_by_ym = parsed
         .get("organizeByYearMonth")
-        .and_then(Value::as_bool)
-        .unwrap_or(true);
+        .and_then(Value::as_bool);
     let markdown = parsed.get("markdown").and_then(Value::as_str).unwrap_or("");
+    let target_subdir = parsed
+        .get("targetSubdir")
+        .or_else(|| parsed.get("folder"))
+        .and_then(Value::as_str);
     match crate::cloud_sync::engine::receive_lan_daily_markdown(
         Path::new(&project.path),
         day,
         organize_by_ym,
         markdown,
+        target_subdir,
     ) {
         Ok(rel_path) => {
             let _ = app.emit("arkmind:todos-updated", json!({ "projectId": project.id, "source": "lan-daily" }));

@@ -43,7 +43,7 @@ public final class UploadJob extends JobService {
         AppConfig cfg = AppConfig.get(context);
         ComponentName comp = new ComponentName(context, UploadJob.class);
 
-        if (!cfg.hasWebdav() && !cfg.hasDesktopApi()) return;
+        if (!cfg.hasAnyActiveSyncTarget()) return;
 
         String mode = cfg.getSyncMode();
         if (SyncScheduler.MODE_OFF.equals(mode)) return;
@@ -202,7 +202,7 @@ public final class UploadJob extends JobService {
         synchronized (LOCK) {
             Context appCtx = context.getApplicationContext();
             AppConfig cfg = AppConfig.get(appCtx);
-            if (!cfg.hasWebdav() && !cfg.hasDesktopApi()) {
+            if (!cfg.hasAnyActiveSyncTarget()) {
                 String msg = "请先配置云同步账号（WebDAV）或局域网免云直连";
                 cfg.recordError(msg);
                 return new SyncResult(false, msg);
@@ -291,7 +291,8 @@ public final class UploadJob extends JobService {
             String lanPath = null;
             String webdavPath = null;
             Exception lastErr = null;
-            if (cfg.hasDesktopApi()) {
+            String channelMode = cfg.getSyncChannelMode();
+            if (cfg.allowLanSync() && cfg.hasDesktopApi()) {
                 try {
                     lanPath = ArkMindSyncBridge.uploadDailyViaLan(
                             cfg, day, cfg.isOrganizeByYearMonth(), markdown);
@@ -299,7 +300,9 @@ public final class UploadJob extends JobService {
                     lastErr = lanEx;
                 }
             }
-            if (cfg.hasWebdav()) {
+            boolean shouldCloud = cfg.allowCloudSync() && cfg.hasWebdav()
+                    && (AppConfig.SYNC_CHANNEL_BOTH.equals(channelMode) || lanPath == null);
+            if (shouldCloud) {
                 try {
                     webdavPath = WebDavClient.uploadMarkdown(
                             cfg.getWebdavUrl(),
@@ -401,11 +404,12 @@ public final class UploadJob extends JobService {
                 queue.saveExport(today, fingerprint, modeUsed + "-live", markdown);
             }
 
-            if (allowUpload && (cfg.hasWebdav() || cfg.hasDesktopApi())) {
+            if (allowUpload && cfg.hasAnyActiveSyncTarget()) {
                 String lanPath = null;
                 String webdavPath = null;
                 Exception lastErr = null;
-                if (cfg.hasDesktopApi()) {
+                String channelMode = cfg.getSyncChannelMode();
+                if (cfg.allowLanSync() && cfg.hasDesktopApi()) {
                     try {
                         lanPath = ArkMindSyncBridge.uploadDailyViaLan(
                                 cfg, today, cfg.isOrganizeByYearMonth(), markdown);
@@ -413,7 +417,9 @@ public final class UploadJob extends JobService {
                         lastErr = lanEx;
                     }
                 }
-                if (cfg.hasWebdav()) {
+                boolean shouldCloud = cfg.allowCloudSync() && cfg.hasWebdav()
+                        && (AppConfig.SYNC_CHANNEL_BOTH.equals(channelMode) || lanPath == null);
+                if (shouldCloud) {
                     try {
                         webdavPath = WebDavClient.uploadMarkdown(
                                 cfg.getWebdavUrl(),
@@ -464,7 +470,7 @@ public final class UploadJob extends JobService {
         }
 
         synchronized (LOCK) {
-            if (!cfg.hasWebdav() && !cfg.hasDesktopApi()) {
+            if (!cfg.hasAnyActiveSyncTarget()) {
                 return new SyncResult(false, "尚未配置云同步或局域网直连");
             }
             String yesterday = SyncScheduler.yesterdayDay(now);

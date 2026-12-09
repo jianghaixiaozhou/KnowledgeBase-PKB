@@ -20,6 +20,13 @@ final class AppConfig {
     private static final String KEY_AUTO_DYNAMIC_TODO = "auto_dynamic_todo_enabled";
     private static final String KEY_DESKTOP_API_URL = "desktop_api_url";
     private static final String KEY_DESKTOP_API_TOKEN = "desktop_api_token";
+    private static final String KEY_DESKTOP_LAN_TARGET_DIR = "desktop_lan_target_dir";
+    private static final String KEY_SYNC_CHANNEL_MODE = "sync_channel_mode";
+
+    static final String SYNC_CHANNEL_LAN_FIRST = "lan_first";
+    static final String SYNC_CHANNEL_LAN_ONLY = "lan_only";
+    static final String SYNC_CHANNEL_CLOUD_ONLY = "cloud_only";
+    static final String SYNC_CHANNEL_BOTH = "both";
     private static final String KEY_WEBDAV_USER = "webdav_user";
     private static final String KEY_WEBDAV_PASS = "webdav_pass";
     private static final String KEY_WEBDAV_ORGANIZE_YM = "webdav_organize_ym";
@@ -690,6 +697,58 @@ final class AppConfig {
                 .putString(KEY_DESKTOP_API_URL, url == null ? "" : url.trim())
                 .putString(KEY_DESKTOP_API_TOKEN, token == null ? "" : token.trim())
                 .apply();
+    }
+
+    String getDesktopLanTargetDir() {
+        return prefs.getString(KEY_DESKTOP_LAN_TARGET_DIR, "").trim();
+    }
+
+    void setDesktopLanTargetDir(String dir) {
+        prefs.edit()
+                .putString(KEY_DESKTOP_LAN_TARGET_DIR, dir == null ? "" : dir.trim())
+                .apply();
+    }
+
+    String getSyncChannelMode() {
+        String raw = prefs.getString(KEY_SYNC_CHANNEL_MODE, SYNC_CHANNEL_LAN_FIRST);
+        if (SYNC_CHANNEL_LAN_ONLY.equals(raw)
+                || SYNC_CHANNEL_CLOUD_ONLY.equals(raw)
+                || SYNC_CHANNEL_BOTH.equals(raw)
+                || SYNC_CHANNEL_LAN_FIRST.equals(raw)) {
+            return raw;
+        }
+        return SYNC_CHANNEL_LAN_FIRST;
+    }
+
+    void setSyncChannelMode(String mode) {
+        String normalized = SYNC_CHANNEL_LAN_FIRST;
+        if (SYNC_CHANNEL_LAN_ONLY.equals(mode)
+                || SYNC_CHANNEL_CLOUD_ONLY.equals(mode)
+                || SYNC_CHANNEL_BOTH.equals(mode)
+                || SYNC_CHANNEL_LAN_FIRST.equals(mode)) {
+            normalized = mode;
+        }
+        prefs.edit().putString(KEY_SYNC_CHANNEL_MODE, normalized).apply();
+    }
+
+    boolean allowLanSync() {
+        return !SYNC_CHANNEL_CLOUD_ONLY.equals(getSyncChannelMode());
+    }
+
+    boolean allowCloudSync() {
+        return !SYNC_CHANNEL_LAN_ONLY.equals(getSyncChannelMode());
+    }
+
+    boolean hasAnyActiveSyncTarget() {
+        return (allowLanSync() && hasDesktopApi()) || (allowCloudSync() && hasWebdav());
+    }
+
+    String syncChannelLabel() {
+        String m = getSyncChannelMode();
+        if (SYNC_CHANNEL_LAN_ONLY.equals(m)) return "仅局域网直连";
+        if (SYNC_CHANNEL_CLOUD_ONLY.equals(m)) return "仅坚果云 / WebDAV";
+        if (SYNC_CHANNEL_BOTH.equals(m)) return "局域网 + 云盘同时同步";
+        return "局域网优先（离线回退云盘）";
     }
 
     boolean isAutoDynamicTodoEnabled() {

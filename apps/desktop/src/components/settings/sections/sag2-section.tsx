@@ -494,6 +494,19 @@ export function Sag2Section() {
           </div>
         )}
 
+        <div className="rounded-md border bg-muted/30 px-3 py-2 text-[11px] text-muted-foreground">
+          <span className="font-medium text-foreground">当前索引覆盖目录：</span>
+          <code>wiki/</code>（含 <code>wiki/extracted/</code>）· <code>raw/extracted/</code>
+          {config.includeRawSources ? (
+            <>
+              {" · "}
+              <code>raw/sources/</code>
+            </>
+          ) : (
+            <span>（未包含 raw/sources/ 原始文件）</span>
+          )}
+        </div>
+
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
           <label className="flex items-center gap-2 cursor-pointer">
             <input
@@ -511,7 +524,7 @@ export function Sag2Section() {
               onChange={(e) => setConfig({ ...config, includeRawSources: e.target.checked })}
               className="rounded border-input"
             />
-            <span>同时索引 raw/sources/ 原生文本</span>
+            <span>额外索引 raw/sources/ 原始文本（extracted 目录默认始终索引）</span>
           </label>
           <label className="flex items-center gap-2 cursor-pointer">
             <input

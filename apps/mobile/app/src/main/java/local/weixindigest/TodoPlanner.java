@@ -170,9 +170,19 @@ final class TodoPlanner {
         return (2.0 * intersection) / total;
     }
 
+    private static final Pattern ACTION_WRAPPER_RE = Pattern.compile(
+            "(回归验证|定位并验证|修复并验证|排查并修复|排查并验证|验证并修复|确认并修复|核实并修复|跟进并确认|排查|定位|修复|验证|回归|闭环|确认|核实|跟进|处理|推进|完成|检查|解决|优化|完善|整理|补充|更新|测试|复查|复盘|认证|错误修复|问题修复|并|和|及|的|问题|任务|事项|待办|计划|工作)");
+
+    static String extractCoreTopic(String norm) {
+        if (norm == null || norm.isEmpty()) return "";
+        String stripped = ACTION_WRAPPER_RE.matcher(norm).replaceAll("");
+        return stripped.length() >= 3 ? stripped : norm;
+    }
+
     static boolean isDuplicateTitle(String candidateNorm, Collection<String> existingNorms) {
         if (candidateNorm == null || candidateNorm.isEmpty()) return true;
         if (existingNorms == null || existingNorms.isEmpty()) return false;
+        String candCore = extractCoreTopic(candidateNorm);
         for (String existing : existingNorms) {
             if (existing == null || existing.isEmpty()) continue;
             if (candidateNorm.equals(existing)) return true;
@@ -181,6 +191,17 @@ final class TodoPlanner {
                 return true;
             }
             if (bigramDice(candidateNorm, existing) >= DICE_DUP_THRESHOLD) {
+                return true;
+            }
+            String existCore = extractCoreTopic(existing);
+            if (candCore.length() >= 4 && candCore.equals(existCore)) {
+                return true;
+            }
+            int minCore = Math.min(candCore.length(), existCore.length());
+            if (minCore >= 5 && (candCore.contains(existCore) || existCore.contains(candCore))) {
+                return true;
+            }
+            if (bigramDice(candCore, existCore) >= 0.55) {
                 return true;
             }
         }

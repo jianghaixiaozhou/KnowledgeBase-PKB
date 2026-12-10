@@ -423,6 +423,86 @@ function normalizeTaskKey(title: string): string {
     .slice(0, 48)
 }
 
+const TODO_ACTION_WRAPPER_RE =
+  /(?:回归验证|定位并验证|修复并验证|排查并修复|排查并验证|验证并修复|确认并修复|核实并修复|跟进并确认|排查|定位|修复|验证|回归|闭环|确认|核实|跟进|处理|推进|完成|检查|解决|优化|完善|整理|补充|更新|测试|复查|复盘|认证|错误修复|问题修复|并|和|及|的|问题|任务|事项|待办|计划|工作)/g
+
+function extractCoreTopicKey(title: string): string {
+  const norm = normalizeTaskKey(title)
+  const stripped = norm.replace(TODO_ACTION_WRAPPER_RE, "")
+  return stripped.length >= 3 ? stripped : norm
+}
+
+function extractAnchorTokens(title: string): string[] {
+  const matches = title.toLowerCase().match(/[a-z0-9]{2,}/g)
+  if (!matches) return []
+  return [...new Set(matches)]
+}
+
+function bigramDice(a: string, b: string): number {
+  if (!a || !b) return 0
+  if (a === b) return 1
+  if (a.length < 2 || b.length < 2) return 0
+  const mapA = new Map<string, number>()
+  for (let i = 0; i < a.length - 1; i++) {
+    const bg = a.slice(i, i + 2)
+    mapA.set(bg, (mapA.get(bg) ?? 0) + 1)
+  }
+  let inter = 0
+  const mapB = new Map<string, number>()
+  for (let i = 0; i < b.length - 1; i++) {
+    const bg = b.slice(i, i + 2)
+    mapB.set(bg, (mapB.get(bg) ?? 0) + 1)
+  }
+  for (const [bg, cntA] of mapA) {
+    const cntB = mapB.get(bg)
+    if (cntB) inter += Math.min(cntA, cntB)
+  }
+  return (2 * inter) / (a.length - 1 + (b.length - 1))
+}
+
+export function areTodoTitlesDuplicate(a: string, b: string): boolean {
+  const normA = normalizeTaskKey(a)
+  const normB = normalizeTaskKey(b)
+  if (!normA || !normB) return false
+  if (normA === normB) return true
+
+  const coreA = extractCoreTopicKey(a)
+  const coreB = extractCoreTopicKey(b)
+  if (coreA.length >= 4 && coreA === coreB) return true
+  const minCore = Math.min(coreA.length, coreB.length)
+  if (minCore >= 5 && (coreA.includes(coreB) || coreB.includes(coreA))) return true
+  if (bigramDice(coreA, coreB) >= 0.55) return true
+  if (bigramDice(normA, normB) >= 0.62) return true
+
+  // Shared technical/numeric anchor tokens (e.g., "mano", "api", "key", "500")
+  const tokA = extractAnchorTokens(a)
+  const tokB = extractAnchorTokens(b)
+  if (tokA.length >= 2 && tokB.length >= 2) {
+    const setB = new Set(tokB)
+    const overlap = tokA.filter((tk) => setB.has(tk)).length
+    const minTok = Math.min(tokA.length, tokB.length)
+    if (overlap >= 2 && overlap / minTok >= 0.75 && bigramDice(coreA, coreB) >= 0.4) {
+      return true
+    }
+  }
+  return false
+}
+
+function findDuplicateTodoEntry(
+  map: Map<string, SmartTodoItem>,
+  candidateTitle: string,
+): { key: string; item: SmartTodoItem } | null {
+  const exactKey = normalizeTaskKey(candidateTitle)
+  const direct = map.get(exactKey)
+  if (direct) return { key: exactKey, item: direct }
+  for (const [k, item] of map.entries()) {
+    if (areTodoTitlesDuplicate(candidateTitle, item.title)) {
+      return { key: k, item }
+    }
+  }
+  return null
+}
+
 export function scoreTodoRelevance(item: SmartTodoItem, todayStr = getLocalTodayDateStr()): number {
   let score = 0
   const isTerminal = item.status === "completed" || item.status === "closed_unnecessary"
@@ -741,11 +821,12 @@ export async function loadPersistedTodos(projectPath: string): Promise<SmartTodo
     const cleaned = parsed
       .map((entry) => sanitizePersistedItem(entry, projectPath))
       .filter((x): x is SmartTodoItem => x !== null)
-    // Automatically clean up legacy log.md / wiki / KB-maintenance items persisted on disk
-    if (cleaned.length !== parsed.length) {
-      await savePersistedTodos(projectPath, cleaned)
+    const deduped = pruneTodoList(cleaned)
+    // Automatically clean up legacy log.md / wiki / KB-maintenance & duplicate items persisted on disk
+    if (deduped.length !== parsed.length) {
+      await savePersistedTodos(projectPath, deduped)
     }
-    return cleaned
+    return deduped
   } catch {
     return []
   }
@@ -885,6 +966,10 @@ function pruneTodoList(items: SmartTodoItem[]): SmartTodoItem[] {
   for (const item of visible) {
     const isManual = item.origin === "manual" || item.origin === "mobile-manual"
     const isTerminal = item.status === "completed" || item.status === "closed_unnecessary"
+    // Collapse near-duplicate AI/auto todos (e.g. paraphrased verbs for the same underlying issue)
+    if (!isManual && out.some((kept) => areTodoTitlesDuplicate(item.title, kept.title))) {
+      continue
+    }
     if (!isManual && !isTerminal) {
       if (activeAutoCount >= MAX_ACTIVE_AUTO_TODOS) continue
       activeAutoCount += 1
@@ -1185,7 +1270,9 @@ export async function inferTodosWithLlm(params: {
 
     const key = normalizeTaskKey(title)
     if (!key) continue
-    const existing = mergedByKey.get(key)
+    const dupMatch = findDuplicateTodoEntry(mergedByKey, title)
+    const existing = dupMatch?.item
+    const targetKey = dupMatch?.key ?? key
     if (existing?.deleted) continue
 
     const matchedDoc = rel ? docByRel.get(rel) : undefined
@@ -1198,9 +1285,9 @@ export async function inferTodosWithLlm(params: {
     )
 
     if (existing) {
-      // Update existing item's status & evidence if changed
+      // Update existing near-duplicate item's status & evidence in place instead of spawning a duplicate
       if (existing.status !== aged.status || (evidence && evidence !== existing.evidence)) {
-        mergedByKey.set(key, {
+        mergedByKey.set(targetKey, {
           ...existing,
           status: aged.status,
           evidence: aged.reason,

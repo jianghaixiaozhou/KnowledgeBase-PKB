@@ -507,6 +507,15 @@ function App() {
       // even if the filesystem path changed since the task was enqueued.
       // Await this before starting file sync: watcher events for raw/sources
       // may enqueue ingest tasks and require an active project queue.
+      // Upgrade any legacy ingest-cache hashes (computed before volatile
+      // timestamps were stripped) while historical sources on disk still match
+      // their prior hashes, before queue restore or file-sync watcher runs.
+      try {
+        const { migrateLegacyIngestCacheHashes } = await import("@/lib/ingest-cache")
+        await migrateLegacyIngestCacheHashes(proj.path)
+      } catch (err) {
+        console.error("Failed to migrate legacy ingest cache hashes:", err)
+      }
       try {
         const { restoreQueue } = await import("@/lib/ingest-queue")
         await restoreQueue(proj.id, proj.path)

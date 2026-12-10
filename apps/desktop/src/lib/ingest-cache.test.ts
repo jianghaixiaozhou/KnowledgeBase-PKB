@@ -7,7 +7,12 @@ vi.mock("@/commands/fs", () => ({
   fileExists: vi.fn(),
 }))
 
-import { checkIngestCache, isTextSourceAlreadyIngested, saveIngestCache } from "./ingest-cache"
+import {
+  checkIngestCache,
+  isTextSourceAlreadyIngested,
+  migrateLegacyIngestCacheHashes,
+  saveIngestCache,
+} from "./ingest-cache"
 import { readFile, writeFile, fileExists } from "@/commands/fs"
 
 const mockReadFile = vi.mocked(readFile)
@@ -124,5 +129,95 @@ describe("ingest-cache — checkIngestCache", () => {
 
     await saveIngestCache("/project", "notes.md", content, ["wiki/sources/notes.md"])
     expect(await checkIngestCache("/project", "notes.md", content.replace("09:00", "11:00"))).toBeNull()
+  })
+
+  it("ignores entry count changes only in Resound-Memory usage manuals, not daily records", async () => {
+    const output = ["wiki/sources/manual.md"]
+    const manual = [
+      "---",
+      '类型: "使用说明"',
+      '更新: "2026-12-10 09:00 +08:00"',
+      "来源: 自动生成，请勿手动修改（改了会被覆盖）",
+      "条数: 29",
+      "---",
+      "# 记忆 · Resound-Memory",
+    ].join("\n")
+    const daily = [
+      "---",
+      '类型: "每日记录"',
+      '更新: "2026-12-10 09:00 +08:00"',
+      "来源: 自动生成，请勿手动修改（改了会被覆盖）",
+      "条数: 67",
+      "---",
+      "# Daily",
+    ].join("\n")
+
+    let persisted = JSON.stringify({ entries: {} })
+    mockReadFile.mockImplementation(async () => persisted)
+    mockWriteFile.mockImplementation(async (_path, content) => { persisted = content })
+    mockFileExists.mockResolvedValue(true)
+
+    await saveIngestCache("/project", "recordings/Resound-Memory/README.md", manual, output)
+    const refreshedManual = manual.replace("09:00", "15:33").replace("条数: 29", "条数: 30")
+    expect(
+      await checkIngestCache("/project", "recordings/Resound-Memory/README.md", refreshedManual),
+    ).toEqual(output)
+
+    await saveIngestCache("/project", "recordings/Resound-Memory/daily/2026-12-10.md", daily, output)
+    const expandedDaily = daily.replace("09:00", "15:33").replace("条数: 67", "条数: 68")
+    expect(
+      await checkIngestCache("/project", "recordings/Resound-Memory/daily/2026-12-10.md", expandedDaily),
+    ).toBeNull()
+  })
+
+  it("migrates legacy cache hashes on startup so later timestamp refreshes remain cache hits", async () => {
+    const source = "日常录音/Resound-Memory/daily/2026-11/2026-11-23-Mon_daily-record.md"
+    const original = [
+      "---",
+      '类型: "每日记录"',
+      '更新: "2026-12-07 11:35 +08:00"',
+      "来源: 自动生成，请勿手动修改（改了会被覆盖）",
+      "条数: 95",
+      "---",
+      "# 2026-11-23",
+      "Original transcript body",
+    ].join("\n")
+
+    // Compute legacy hash (before 更新: stripping existed).
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(original))
+    const legacyHash = Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("")
+
+    let persisted = JSON.stringify({
+      entries: {
+        [source]: {
+          hash: legacyHash,
+          timestamp: 1700000000000,
+          filesWritten: ["wiki/sources/2026-11-23.md"],
+        },
+      },
+    })
+    let onDisk = original
+    mockReadFile.mockImplementation(async (path) =>
+      path.endsWith("ingest-cache.json") ? persisted : onDisk,
+    )
+    mockWriteFile.mockImplementation(async (_path, content) => { persisted = content })
+    mockFileExists.mockResolvedValue(true)
+
+    const migratedCount = await migrateLegacyIngestCacheHashes("/project")
+    expect(migratedCount).toBe(1)
+
+    // Subsequent startup is a no-op once hashMigrationVersion is stored.
+    expect(await migrateLegacyIngestCacheHashes("/project")).toBe(0)
+
+    // Now Resound-Memory refreshes only the 更新: timestamp — cache must still hit!
+    onDisk = original.replace("2026-12-07 11:35 +08:00", "2026-12-10 14:55 +08:00")
+    expect(await isTextSourceAlreadyIngested("/project", source, `raw/sources/${source}`)).toBe(true)
+    expect(await checkIngestCache("/project", source, onDisk)).toEqual(["wiki/sources/2026-11-23.md"])
+
+    // Real body change is still detected.
+    onDisk = onDisk.replace("Original transcript body", "Updated transcript body")
+    expect(await isTextSourceAlreadyIngested("/project", source, `raw/sources/${source}`)).toBe(false)
   })
 })

@@ -15,7 +15,10 @@ interface CacheEntry {
 
 interface CacheData {
   entries: Record<string, CacheEntry> // keyed by source filename
+  hashMigrationVersion?: number
 }
+
+const HASH_MIGRATION_VERSION = 1
 
 function normalizeContentForHash(content: string): string {
   return content.replace(/\r\n/g, "\n").replace(/\r/g, "\n").trimEnd()
@@ -30,27 +33,40 @@ function normalizeSourceForHash(sourceIdentity: string, content: string): string
   if (end < 0) return normalized
 
   const frontmatter = normalized.slice(4, end)
-  let volatileField: RegExp
+  const volatileFields: RegExp[] = []
   if (/^type:[ \t]*["']?mobile-daily["']?[ \t]*$/m.test(frontmatter)) {
-    volatileField = /^updated_at:[ \t]*["']?\d{4}-\d{2}-\d{2}T[^\n]+$/u
-  } else if (/(?:^|\/)Resound-Memory\//i.test(normalizePath(sourceIdentity))) {
-    volatileField = /^更新:[ \t]*["']?\d{4}-\d{2}-\d{2}[ T][^\n]+$/u
+    volatileFields.push(/^updated_at:[ \t]*["']?\d{4}-\d{2}-\d{2}T[^\n]+$/u)
+  } else if (
+    /(?:^|\/)Resound-Memory\//i.test(normalizePath(sourceIdentity)) ||
+    /^来源:[ \t]*["']?自动生成，请勿手动修改/m.test(frontmatter)
+  ) {
+    volatileFields.push(/^更新:[ \t]*["']?\d{4}-\d{2}-\d{2}[ T][^\n]+$/u)
+    if (/^类型:[ \t]*["']?使用说明["']?[ \t]*$/m.test(frontmatter)) {
+      volatileFields.push(/^条数:[ \t]*\d+[ \t]*$/u)
+    }
   } else {
     return normalized
   }
 
-  const stableFrontmatter = frontmatter.split("\n").filter((line) => !volatileField.test(line))
+  const stableFrontmatter = frontmatter
+    .split("\n")
+    .filter((line) => !volatileFields.some((pattern) => pattern.test(line)))
   return ["---", ...stableFrontmatter, normalized.slice(end + 1)].join("\n")
 }
 
-async function sourceHashes(sourceIdentity: string, content: string): Promise<string[]> {
-  return Promise.all(
-    [...new Set([
-      normalizeSourceForHash(sourceIdentity, content),
-      normalizeContentForHash(content),
-      content,
-    ])].map(sha256),
-  )
+async function computeSourceHashes(
+  sourceIdentity: string,
+  content: string,
+): Promise<{ stableHash: string; allHashes: string[] }> {
+  const stable = normalizeSourceForHash(sourceIdentity, content)
+  const normalized = normalizeContentForHash(content)
+  const stableHash = await sha256(stable)
+  const legacyVariants = [...new Set([normalized, content])].filter((text) => text !== stable)
+  const legacyHashes = await Promise.all(legacyVariants.map(sha256))
+  return {
+    stableHash,
+    allHashes: [stableHash, ...legacyHashes],
+  }
 }
 
 async function sha256(content: string): Promise<string> {
@@ -84,26 +100,95 @@ async function withCacheLock<T>(projectPath: string, fn: () => Promise<T>): Prom
   }
 }
 
-function findCacheEntry(
+function findCacheEntryMatch(
   entries: Record<string, CacheEntry>,
   sourceIdentity: string,
   hashes: readonly string[],
-): CacheEntry | undefined {
+): { key: string; entry: CacheEntry } | undefined {
   const direct = entries[sourceIdentity]
-  if (direct && hashes.includes(direct.hash)) return direct
+  if (direct && hashes.includes(direct.hash)) return { key: sourceIdentity, entry: direct }
   const targetLower = normalizePath(sourceIdentity).toLowerCase()
   const targetBase = targetLower.split("/").pop() ?? targetLower
-  let baseMatch: CacheEntry | undefined
+  let baseMatch: { key: string; entry: CacheEntry } | undefined
   for (const [k, v] of Object.entries(entries)) {
     if (!hashes.includes(v.hash)) continue
     const kLower = normalizePath(k).toLowerCase()
-    if (kLower === targetLower) return v
+    if (kLower === targetLower) return { key: k, entry: v }
     const kBase = kLower.split("/").pop() ?? kLower
     if (kBase === targetBase && !baseMatch) {
-      baseMatch = v
+      baseMatch = { key: k, entry: v }
     }
   }
   return baseMatch
+}
+
+async function upgradeMatchedEntryHash(
+  projectPath: string,
+  entryKey: string,
+  matchedHash: string,
+  stableHash: string,
+): Promise<void> {
+  if (matchedHash === stableHash) return
+  await withCacheLock(projectPath, async () => {
+    const cache = await loadCache(projectPath)
+    const current = cache.entries[entryKey]
+    if (!current || current.hash !== matchedHash) return
+    await saveCache(projectPath, {
+      ...cache,
+      entries: {
+        ...cache.entries,
+        [entryKey]: { ...current, hash: stableHash },
+      },
+    })
+  })
+}
+
+/**
+ * One-time upgrade for pre-existing cache entries whose hashes were computed
+ * before volatile generated timestamps were stripped. Rehashes untouched source
+ * files on disk in place so future timestamp-only refreshes stay cache hits.
+ */
+export async function migrateLegacyIngestCacheHashes(projectPath: string): Promise<number> {
+  const pp = normalizePath(projectPath)
+  return withCacheLock(pp, async () => {
+    const cache = await loadCache(pp)
+    if (cache.hashMigrationVersion === HASH_MIGRATION_VERSION) return 0
+
+    const entryPairs = Object.entries(cache.entries)
+    if (entryPairs.length === 0) return 0
+
+    let migrated = 0
+    const nextEntries: Record<string, CacheEntry> = { ...cache.entries }
+    for (const [sourceIdentity, entry] of entryPairs) {
+      if (!/\.md$/i.test(sourceIdentity)) continue
+      const fullPath = isAbsolutePath(sourceIdentity)
+        ? normalizePath(sourceIdentity)
+        : `${pp}/raw/sources/${normalizePath(sourceIdentity).replace(/^\/+/, "")}`
+      let content: string
+      try {
+        content = await readFile(fullPath)
+      } catch {
+        continue
+      }
+      if (!content) continue
+      const stable = normalizeSourceForHash(sourceIdentity, content)
+      const normalized = normalizeContentForHash(content)
+      if (stable === normalized) continue
+      const { stableHash, allHashes } = await computeSourceHashes(sourceIdentity, content)
+      if (entry.hash === stableHash) continue
+      if (allHashes.includes(entry.hash)) {
+        nextEntries[sourceIdentity] = { ...entry, hash: stableHash }
+        migrated += 1
+      }
+    }
+
+    await saveCache(pp, {
+      ...cache,
+      entries: nextEntries,
+      hashMigrationVersion: HASH_MIGRATION_VERSION,
+    })
+    return migrated
+  })
 }
 
 function cachePath(projectPath: string): string {
@@ -179,9 +264,10 @@ export async function checkIngestCache(
   sourceContent: string,
 ): Promise<string[] | null> {
   const cache = await loadCache(projectPath)
-  const hashes = await sourceHashes(sourceFileName, sourceContent)
-  const entry = findCacheEntry(cache.entries, sourceFileName, hashes)
-  if (!entry) return null
+  const { stableHash, allHashes } = await computeSourceHashes(sourceFileName, sourceContent)
+  const matched = findCacheEntryMatch(cache.entries, sourceFileName, allHashes)
+  if (!matched) return null
+  const { key: matchedKey, entry } = matched
 
   const pp = normalizePath(projectPath)
   for (const filePath of entry.filesWritten) {
@@ -200,6 +286,7 @@ export async function checkIngestCache(
     }
   }
 
+  await upgradeMatchedEntryHash(pp, matchedKey, entry.hash, stableHash)
   return entry.filesWritten
 }
 
@@ -221,7 +308,7 @@ export async function saveIngestCache(
       timestamp: Date.now(),
       filesWritten,
     }
-    await saveCache(projectPath, { entries: newEntries })
+    await saveCache(projectPath, { ...cache, entries: newEntries })
   })
 }
 
@@ -236,7 +323,7 @@ export async function removeFromIngestCache(
     const cache = await loadCache(projectPath)
     const newEntries = { ...cache.entries }
     delete newEntries[sourceFileName]
-    await saveCache(projectPath, { entries: newEntries })
+    await saveCache(projectPath, { ...cache, entries: newEntries })
   })
 }
 
@@ -258,7 +345,7 @@ export async function moveIngestCacheEntry(
     }
     const newEntries = { ...cache.entries, [newSourceIdentity]: migratedEntry }
     delete newEntries[oldSourceIdentity]
-    await saveCache(projectPath, { entries: newEntries })
+    await saveCache(projectPath, { ...cache, entries: newEntries })
   })
 }
 
@@ -284,14 +371,21 @@ export async function isTextSourceAlreadyIngested(
     const content = await readFile(fullPath)
     if (!content) return false
     const cache = await loadCache(pp)
-    const hashes = await sourceHashes(sourceIdentity, content)
-    const entry = findCacheEntry(cache.entries, sourceIdentity, hashes)
-    if (!entry) return false
-    if (entry.filesWritten.length === 0) return true
+    const { stableHash, allHashes } = await computeSourceHashes(sourceIdentity, content)
+    const matched = findCacheEntryMatch(cache.entries, sourceIdentity, allHashes)
+    if (!matched) return false
+    const { key: matchedKey, entry } = matched
+    if (entry.filesWritten.length === 0) {
+      await upgradeMatchedEntryHash(pp, matchedKey, entry.hash, stableHash)
+      return true
+    }
     for (const filePath of entry.filesWritten) {
       const outPath = isAbsolutePath(filePath) ? normalizePath(filePath) : `${pp}/${filePath}`
       try {
-        if (await fileExists(outPath)) return true
+        if (await fileExists(outPath)) {
+          await upgradeMatchedEntryHash(pp, matchedKey, entry.hash, stableHash)
+          return true
+        }
       } catch {
         // continue checking other written outputs
       }

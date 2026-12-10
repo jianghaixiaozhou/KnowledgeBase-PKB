@@ -7,7 +7,7 @@ vi.mock("@/commands/fs", () => ({
   fileExists: vi.fn(),
 }))
 
-import { checkIngestCache, saveIngestCache } from "./ingest-cache"
+import { checkIngestCache, isTextSourceAlreadyIngested, saveIngestCache } from "./ingest-cache"
 import { readFile, writeFile, fileExists } from "@/commands/fs"
 
 const mockReadFile = vi.mocked(readFile)
@@ -92,5 +92,37 @@ describe("ingest-cache — checkIngestCache", () => {
 
     const result = await checkIngestCache("/project", "foo.pdf", "hello")
     expect(result).toBeNull()
+  })
+
+  it.each([
+    ["daily/2026-12-10.md", 'type: "mobile-daily"', 'updated_at: "2026-12-10T09:00:00+08:00"'],
+    ["recordings/Resound-Memory/README.md", 'title: "Recordings"', '更新: "2026-12-10 09:00 +08:00"'],
+  ])("ignores generated timestamps for %s but detects body changes", async (source, header, updated) => {
+    const output = ["wiki/sources/report.md"]
+    const original = ["---", header, updated, "---", "# Report", "Original body"].join("\n")
+    let persisted = JSON.stringify({ entries: {} })
+    let onDisk = original
+    mockReadFile.mockImplementation(async (path) => path.endsWith("ingest-cache.json") ? persisted : onDisk)
+    mockWriteFile.mockImplementation(async (_path, content) => { persisted = content })
+    mockFileExists.mockResolvedValue(true)
+
+    await saveIngestCache("/project", source, original, output)
+    onDisk = original.replace("09:00", "11:00").replace(/\n/g, "\r\n")
+    expect(await checkIngestCache("/project", source, onDisk)).toEqual(output)
+    expect(await isTextSourceAlreadyIngested("/project", source, "raw/sources/" + source)).toBe(true)
+
+    onDisk = onDisk.replace("Original body", "Changed body")
+    expect(await checkIngestCache("/project", source, onDisk)).toBeNull()
+    expect(await isTextSourceAlreadyIngested("/project", source, "raw/sources/" + source)).toBe(false)
+  })
+
+  it("keeps dates in ordinary user-authored frontmatter meaningful", async () => {
+    let persisted = JSON.stringify({ entries: {} })
+    mockReadFile.mockImplementation(async () => persisted)
+    mockWriteFile.mockImplementation(async (_path, content) => { persisted = content })
+    const content = '---\nupdated_at: "2026-12-10T09:00:00+08:00"\n---\n# User notes'
+
+    await saveIngestCache("/project", "notes.md", content, ["wiki/sources/notes.md"])
+    expect(await checkIngestCache("/project", "notes.md", content.replace("09:00", "11:00"))).toBeNull()
   })
 })

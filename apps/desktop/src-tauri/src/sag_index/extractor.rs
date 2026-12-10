@@ -675,6 +675,9 @@ pub fn extract_source_with_rule(
     source_abs: &Path,
     rule: &ExtractionRule,
 ) -> Result<Option<ExtractionArtifact>, String> {
+    if is_sync_generated_source(source_abs) {
+        return Ok(None);
+    }
     if !source_abs.is_file() {
         return Err(format!("Source file does not exist: {}", source_abs.display()));
     }
@@ -762,6 +765,15 @@ pub fn extract_source_with_rule(
         matched_segments: extracted.matched_segments,
         indexed,
     }))
+}
+
+pub(super) fn is_sync_generated_source(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| {
+            name.eq_ignore_ascii_case("attention-digest.md")
+                || name.to_ascii_lowercase().ends_with(".mobile-conflict.md")
+        })
 }
 
 /// Compile an extracted Markdown artifact into a structured Wiki page under `wiki/extracted/`,
@@ -995,6 +1007,7 @@ pub fn ensure_all_sources_default_extracted(
             break;
         }
         if !entry.file_type().is_file()
+            || is_sync_generated_source(entry.path())
             || entry
                 .path()
                 .components()

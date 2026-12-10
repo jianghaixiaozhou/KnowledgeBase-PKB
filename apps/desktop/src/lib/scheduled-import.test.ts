@@ -365,6 +365,7 @@ describe("scanAndImport failure handling", () => {
       project,
       ["/Users/me/wiki-project/raw/sources/scheduled-import/ok.pdf"],
       expect.any(Object),
+      { throttleDaily: true },
     )
     expect(mocks.writeFileAtomic).toHaveBeenCalled()
   })
@@ -386,7 +387,7 @@ describe("scanAndImport failure handling", () => {
     expect(mocks.enqueueInactiveProjectBatch).toHaveBeenCalledWith(
       project.id,
       project.path,
-      [{ sourcePath: destination, folderContext: "scheduled-import" }],
+      [{ sourcePath: destination, folderContext: "scheduled-import", throttleDaily: true }],
     )
     expect(mocks.writeFileAtomic).toHaveBeenCalledWith(
       "/Users/me/wiki-project/.llm-wiki/scheduled-import-db.json",
@@ -423,6 +424,7 @@ describe("scanAndImport failure handling", () => {
       project,
       ["/Users/me/wiki-project/raw/sources/scheduled-import/notes.md"],
       expect.any(Object),
+      { throttleDaily: true },
     )
   })
 

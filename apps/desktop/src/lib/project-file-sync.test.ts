@@ -312,8 +312,8 @@ describe("project file sync", () => {
     await vi.advanceTimersByTimeAsync(250)
 
     expect(mocks.enqueueBatch).toHaveBeenCalledWith("A", [
-      { sourcePath: "raw/sources/report.pdf", folderContext: "" },
-      { sourcePath: "raw/sources/image.png", folderContext: "" },
+      { sourcePath: "raw/sources/report.pdf", folderContext: "", throttleDaily: true },
+      { sourcePath: "raw/sources/image.png", folderContext: "", throttleDaily: true },
     ])
   })
 
@@ -375,7 +375,7 @@ describe("project file sync", () => {
 
     expect(mocks.moveIngestCacheEntry).not.toHaveBeenCalled()
     expect(mocks.enqueueBatch).toHaveBeenCalledWith("A", [
-      { sourcePath: "raw/sources/c.md", folderContext: "" },
+      { sourcePath: "raw/sources/c.md", folderContext: "", throttleDaily: true },
     ])
   })
 
@@ -495,7 +495,7 @@ describe("project file sync", () => {
       expect.objectContaining({ enabled: true, autoIngest: true }),
     )
     expect(mocks.enqueueBatch).toHaveBeenCalledWith("A", [
-      { sourcePath: "raw/sources/manual.pdf", folderContext: "" },
+      { sourcePath: "raw/sources/manual.pdf", folderContext: "", throttleDaily: true },
     ])
   })
 
@@ -546,7 +546,7 @@ describe("project file sync", () => {
       }),
     )
     expect(mocks.enqueueBatch).toHaveBeenCalledWith("A", [
-      { sourcePath: "raw/sources/existing.xml", folderContext: "" },
+      { sourcePath: "raw/sources/existing.xml", folderContext: "", throttleDaily: true },
     ])
   })
 
@@ -621,7 +621,7 @@ describe("project file sync", () => {
     await rescanProjectFileSync(project)
 
     expect(mocks.enqueueBatch).toHaveBeenCalledWith("A", [
-      { sourcePath: "raw/sources/watcher-running.pdf", folderContext: "" },
+      { sourcePath: "raw/sources/watcher-running.pdf", folderContext: "", throttleDaily: true },
     ])
   })
 
@@ -939,7 +939,7 @@ describe("project file sync", () => {
       expect(mocks.enqueueInactiveProjectBatch).toHaveBeenCalledWith(
         "B",
         "/tmp/b",
-        [{ sourcePath: "raw/sources/chapter 2.pdf", folderContext: "" }],
+        [{ sourcePath: "raw/sources/chapter 2.pdf", folderContext: "", throttleDaily: true }],
       )
     })
     expect(mocks.rescanProjectFiles).not.toHaveBeenCalledWith(

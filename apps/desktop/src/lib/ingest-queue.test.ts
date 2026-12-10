@@ -129,6 +129,44 @@ beforeEach(async () => {
 })
 
 describe("ingest-queue — enqueue & basic processing", () => {
+  it("runs other work while a daily report is cooling down and resumes automatically", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] })
+    try {
+      vi.setSystemTime(new Date(2026, 11, 10, 10, 0))
+      const source = "raw/sources/daily/2026-12-10.md"
+      const timestamp = Date.now() - 3_570_000
+      mockReadFile.mockImplementation(async (path) => {
+        if (path.endsWith("ingest-cache.json")) {
+          return JSON.stringify({ entries: {
+            "daily/2026-12-10.md": { timestamp },
+          } })
+        }
+        if (path.endsWith(source)) {
+          return '---\ntype: "mobile-daily"\nupdated_at: "2026-12-10T10:00:00+08:00"\n---\n# Report'
+        }
+        throw new Error("ENOENT")
+      })
+      mockAutoIngest.mockResolvedValue(["wiki/sources/report.md"])
+
+      await enqueueBatch(TEST_ID, [
+        { sourcePath: source, folderContext: "", throttleDaily: true },
+        { sourcePath: "raw/sources/other.md", folderContext: "" },
+      ])
+      await vi.advanceTimersByTimeAsync(0)
+      expect(mockAutoIngest.mock.calls.map((call) => call[1])).toEqual(["/project/raw/sources/other.md"])
+      expect(getQueue().find((task) => task.sourcePath === source)?.status).toBe("pending")
+
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(mockAutoIngest.mock.calls.map((call) => call[1])).toEqual([
+        "/project/raw/sources/other.md",
+        "/project/" + source,
+      ])
+    } finally {
+      clearQueueState()
+      vi.useRealTimers()
+    }
+  })
+
   it("pushes queue snapshots only while a subscriber is active", async () => {
     const run = createDeferred<string[]>()
     mockAutoIngest.mockReturnValue(run.promise)

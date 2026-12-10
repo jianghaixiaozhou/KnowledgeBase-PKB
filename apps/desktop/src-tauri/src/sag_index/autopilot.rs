@@ -237,8 +237,9 @@ fn run_autopilot_inner(project_path: &Path) -> Result<AutoPilotRunReport, String
     let now = Utc::now().to_rfc3339();
 
     // 1. Extract any new/unextracted source files
-    let extracted_files = super::extract_all_sources(project_path, None)
-        .map(|s| s.processed_sources)
+    let extracted_files = super::get_or_open_store(project_path)
+        .and_then(|store| super::extractor::ensure_all_sources_default_extracted(project_path, &store))
+        .map(|artifacts| artifacts.len())
         .unwrap_or(0);
 
     // 2. Run dynamic governance with auto_apply_links=true

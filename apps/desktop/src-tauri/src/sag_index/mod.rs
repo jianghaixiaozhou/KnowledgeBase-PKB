@@ -104,6 +104,7 @@ pub fn on_source_file_added(abs_path: &Path) {
     };
     let rel_norm = rel.to_string_lossy().replace('\\', "/");
     if !rel_norm.starts_with("raw/sources/")
+        || extractor::is_sync_generated_source(abs_path)
         || rel.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
     {
         return;
@@ -489,6 +490,20 @@ mod tests {
         assert!(out.candidates.iter().any(|c| c.path.contains("beta.md")));
         assert!(!out.candidates.iter().any(|c| c.path.contains("unrelated.md")));
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn autopilot_only_extracts_new_or_changed_sources() {
+        let root = tmp_dir("autopilot_incremental");
+        let sources = root.join("raw/sources");
+        fs::create_dir_all(&sources).unwrap();
+        let report = "# Report\n\nThe source describes the timeline, decisions and outcomes of a project.";
+        fs::write(sources.join("report.md"), report).unwrap();
+        fs::write(sources.join("report.mobile-conflict.md"), report).unwrap();
+        fs::write(sources.join("attention-digest.md"), report).unwrap();
+
+        assert_eq!(autopilot::run_autopilot_once(&root).unwrap().extracted_files, 1);
+        assert_eq!(autopilot::run_autopilot_once(&root).unwrap().extracted_files, 0);
     }
 
     #[tokio::test]

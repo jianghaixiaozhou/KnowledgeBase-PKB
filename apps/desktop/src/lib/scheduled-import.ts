@@ -590,12 +590,14 @@ export async function scanAndImport(
               project,
               destPaths,
               useWikiStore.getState().llmConfig,
+              { throttleDaily: true },
             )
           : await enqueueInactiveProjectBatch(
               project.id,
               project.path,
               destPaths.map((sourcePath) => ({
                 sourcePath,
+                throttleDaily: true,
                 folderContext: folderContextForSourcePath(sourcePath),
               })),
             )

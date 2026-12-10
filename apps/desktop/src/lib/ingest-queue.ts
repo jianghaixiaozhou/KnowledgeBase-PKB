@@ -6,7 +6,7 @@ import { hasUsableLlm } from "@/lib/has-usable-llm"
 import { getTaskLlmConfig } from "@/lib/llm-task-routing"
 import { IngestCommitCoordinator } from "@/lib/ingest-commit-coordinator"
 import { clampUserConcurrency } from "@/lib/concurrency-limits"
-import { isTextSourceAlreadyIngested } from "@/lib/ingest-cache"
+import { dailyIngestReadyAt, isTextSourceAlreadyIngested } from "@/lib/ingest-cache"
 import { sourceIdentityForPath } from "@/lib/source-identity"
 import { isArkMindSyncGeneratedFile } from "@/lib/source-lifecycle"
 
@@ -24,6 +24,8 @@ export interface IngestTask {
   addedAt: number
   error: string | null
   retryCount: number
+  throttleDaily?: true
+  readyAt?: number
 }
 
 // ── State ─────────────────────────────────────────────────────────────────
@@ -67,6 +69,12 @@ let commitCoordinator = new IngestCommitCoordinator()
 let workerLimit = 1
 let scheduling = false
 let queueEpoch = 0
+let dailyResumeTimer: ReturnType<typeof setTimeout> | undefined
+
+function clearDailyResumeTimer(): void {
+  clearTimeout(dailyResumeTimer)
+  dailyResumeTimer = undefined
+}
 /** User-controlled pause. When true, processNext stops handing pending
  *  tasks to the LLM. If a task is in flight, pauseProcessing aborts it
  *  and returns it to pending so token spend stops promptly. The drain-
@@ -210,6 +218,7 @@ function upsertQueuedIngestTask(
   projectId: string,
   sourcePath: string,
   folderContext: string,
+  throttleDaily?: true,
 ): string {
   if (queue.length === 0 && activeRuns.size === 0) {
     resetQueueAccounting()
@@ -222,6 +231,10 @@ function upsertQueuedIngestTask(
   )
 
   if (pendingOrStopped) {
+    if (!throttleDaily) {
+      delete pendingOrStopped.throttleDaily
+      delete pendingOrStopped.readyAt
+    }
     pendingOrStopped.sourcePath = normalizedSourcePath
     pendingOrStopped.folderContext = folderContext || pendingOrStopped.folderContext
     pendingOrStopped.status = "pending"
@@ -256,6 +269,7 @@ function upsertQueuedIngestTask(
     addedAt: Date.now(),
     error: null,
     retryCount: 0,
+    ...(throttleDaily ? { throttleDaily } : {}),
   }
   queue.push(task)
   return task.id
@@ -321,7 +335,7 @@ export async function enqueueIngest(
  */
 export async function enqueueBatch(
   projectId: string,
-  files: Array<{ sourcePath: string; folderContext: string }>,
+  files: Array<{ sourcePath: string; folderContext: string; throttleDaily?: true }>,
 ): Promise<string[]> {
   if (!currentProjectId || currentProjectId !== projectId) {
     throw new Error(
@@ -331,7 +345,7 @@ export async function enqueueBatch(
 
   const ids: string[] = []
   for (const file of files) {
-    ids.push(upsertQueuedIngestTask(projectId, file.sourcePath, file.folderContext))
+    ids.push(upsertQueuedIngestTask(projectId, file.sourcePath, file.folderContext, file.throttleDaily))
   }
 
   await saveQueue(currentProjectPath)
@@ -349,7 +363,7 @@ export async function enqueueBatch(
 export async function enqueueInactiveProjectBatch(
   projectId: string,
   projectPath: string,
-  files: Array<{ sourcePath: string; folderContext: string }>,
+  files: Array<{ sourcePath: string; folderContext: string; throttleDaily?: true }>,
 ): Promise<string[]> {
   if (currentProjectId === projectId) {
     return enqueueBatch(projectId, files)
@@ -392,6 +406,7 @@ export async function enqueueInactiveProjectBatch(
         addedAt: Date.now(),
         error: null,
         retryCount: 0,
+        ...(file.throttleDaily ? { throttleDaily: file.throttleDaily } : {}),
       }
       persisted.push(task)
       ids.push(task.id)
@@ -468,6 +483,8 @@ export async function retryTask(taskId: string): Promise<void> {
   task.status = "pending"
   task.error = null
   task.retryCount = 0
+  delete task.readyAt
+  delete task.throttleDaily
   await saveQueue(currentProjectPath)
   processNext(currentProjectId)
 }
@@ -486,6 +503,8 @@ export async function retryTasks(taskIds: readonly string[]): Promise<number> {
     task.status = "pending"
     task.error = null
     task.retryCount = 0
+    delete task.readyAt
+    delete task.throttleDaily
     requeued += 1
   }
   if (requeued === 0) return 0
@@ -507,6 +526,8 @@ export async function retryAllFailedTasks(): Promise<number> {
     task.status = "pending"
     task.error = null
     task.retryCount = 0
+    delete task.readyAt
+    delete task.throttleDaily
     requeued++
   }
 
@@ -770,6 +791,7 @@ export async function cancelAllTasks(): Promise<number> {
  */
 export function pauseProcessing(): void {
   clearUsageLimitAutoResume()
+  clearDailyResumeTimer()
   paused = true
   const processingTasks = queue.filter(
     (task) => task.projectId === currentProjectId && task.status === "processing",
@@ -852,6 +874,7 @@ export function getQueueSummary(): {
 export function clearQueueState(): void {
   queueEpoch += 1
   clearUsageLimitAutoResume()
+  clearDailyResumeTimer()
   for (const run of activeRuns.values()) {
     run.controller.abort()
     run.releaseCommitTurn()
@@ -889,6 +912,7 @@ export function clearQueueState(): void {
  */
 export async function pauseQueue(): Promise<void> {
   clearUsageLimitAutoResume()
+  clearDailyResumeTimer()
   if (!currentProjectId || !currentProjectPath) {
     // Nothing to pause (no active project)
     return
@@ -968,6 +992,7 @@ export async function restoreQueue(
   activeRuns.clear()
   scheduling = false
   clearUsageLimitAutoResume()
+  clearDailyResumeTimer()
   // Every project loads un-paused. Pause is a current-session control;
   // it does not carry across project switches or app restarts.
   paused = false
@@ -1215,6 +1240,19 @@ async function startTask(projectId: string, task: IngestTask): Promise<boolean> 
     return true
   }
 
+  if (task.throttleDaily) {
+    const identity = sourceIdentityForPath(projectPath, task.sourcePath)
+    const readyAt = await dailyIngestReadyAt(projectPath, identity, task.sourcePath)
+    if (currentProjectId !== projectId || queueEpoch !== startEpoch || paused) return false
+    if (task.status !== "pending" || !queue.includes(task)) return true
+    if (task.throttleDaily && readyAt > Date.now()) {
+      task.readyAt = readyAt
+      await saveQueue(projectPath)
+      return true
+    }
+  }
+  delete task.readyAt
+
   const llmConfig = getTaskLlmConfig("ingest")
   if (!hasUsableLlm(llmConfig)) {
     blockedOnLlmConfig = true
@@ -1267,24 +1305,29 @@ async function processNext(projectId: string): Promise<void> {
     blockedOnLlmConfig = false
   }
   const epoch = queueEpoch
+  const isAvailable = (task: IngestTask) =>
+    !activeRuns.has(task.id) && (!task.throttleDaily || !queue.some((other) =>
+      other.projectId === projectId &&
+      activeRuns.has(other.id) &&
+      sameQueuedSourcePath(other.sourcePath, task.sourcePath)
+    ))
   scheduling = true
   try {
     while (activeRuns.size < workerLimit && currentProjectId === projectId && !paused && !blockedOnLlmConfig) {
       const next = queue.find((task) =>
         task.projectId === projectId &&
         task.status === "pending" &&
-        !activeRuns.has(task.id)
+        (task.readyAt ?? 0) <= Date.now() &&
+        isAvailable(task)
       )
       if (!next) break
       if (!(await startTask(projectId, next))) break
     }
 
-    const hasRunnablePending = queue.some((task) =>
-      task.projectId === projectId &&
-      task.status === "pending" &&
-      !activeRuns.has(task.id)
+    const hasPending = queue.some((task) =>
+      task.projectId === projectId && task.status === "pending"
     )
-    if (activeRuns.size === 0 && !hasRunnablePending) {
+    if (activeRuns.size === 0 && !hasPending) {
       const pathAtDrain = currentProjectPath
       onQueueDrained(projectId, pathAtDrain, epoch).catch((err) =>
         console.error("[Ingest Queue] sweep failed:", err)
@@ -1292,18 +1335,19 @@ async function processNext(projectId: string): Promise<void> {
     }
   } finally {
     scheduling = false
-    const hasRunnable = queue.some((task) =>
-      task.projectId === projectId &&
-      task.status === "pending" &&
-      !activeRuns.has(task.id)
-    )
-    const hasAnyPending = queue.some((task) =>
-      task.projectId === projectId && task.status === "pending"
-    )
-    const needsDrain = processedSinceDrain && activeRuns.size === 0 && !hasAnyPending
-    const hasWorkerCapacity = activeRuns.size < workerLimit
-    if (currentProjectId === projectId && !paused && !blockedOnLlmConfig && ((hasWorkerCapacity && hasRunnable) || needsDrain)) {
-      queueMicrotask(() => void processNext(projectId))
+    if (currentProjectId === projectId && queueEpoch === epoch) {
+      clearDailyResumeTimer()
+      if (!paused && !blockedOnLlmConfig && activeRuns.size < workerLimit) {
+        const pending = queue.filter((task) => task.projectId === projectId && task.status === "pending")
+        const nextReadyAt = pending.reduce((next, task) =>
+          isAvailable(task) ? Math.min(next, task.readyAt ?? 0) : next, Infinity)
+        const delay = nextReadyAt - Date.now()
+        if (delay <= 0 || (processedSinceDrain && activeRuns.size === 0 && pending.length === 0)) {
+          queueMicrotask(() => void processNext(projectId))
+        } else if (Number.isFinite(delay)) {
+          dailyResumeTimer = setTimeout(() => void processNext(projectId), delay)
+        }
+      }
     }
   }
 }

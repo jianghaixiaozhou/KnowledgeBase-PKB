@@ -20,6 +20,7 @@ const STATE_REL_PATH: &str = ".llm-wiki/cloud-sync-state.json";
 
 static ACTIVE_SYNC_PROJECTS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 static LAST_POLL_BY_PROJECT: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+static DAILY_FILE_LOCK: Mutex<()> = Mutex::new(());
 
 fn active_sync_projects() -> &'static Mutex<HashSet<String>> {
     ACTIVE_SYNC_PROJECTS.get_or_init(|| Mutex::new(HashSet::new()))
@@ -47,6 +48,33 @@ pub fn normalized_text_sha256(text: &str) -> String {
     let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
     let trimmed = normalized.trim_end();
     sha256_hex(trimmed.as_bytes())
+}
+
+// Successive exports may arrive over different channels. Use the timestamp
+// to order revisions while comparing the rest of the report for equality.
+fn mobile_daily_revision(
+    text: &str,
+) -> Option<(String, chrono::DateTime<chrono::FixedOffset>, String)> {
+    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+    let (header, body) = normalized.strip_prefix("---\n")?.split_once("\n---\n")?;
+    let field = |key| {
+        header
+            .lines()
+            .find_map(|line| line.strip_prefix(key))
+            .map(|value| value.trim().trim_matches(['"', '\'']))
+    };
+    if field("type:")? != "mobile-daily" {
+        return None;
+    }
+    let id = field("arkmind_id:")?.to_owned();
+    let updated = chrono::DateTime::parse_from_rfc3339(field("updated_at:")?).ok()?;
+    let stable_header = header
+        .lines()
+        .filter(|line| !line.starts_with("updated_at:"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let hash = normalized_text_sha256(&format!("---\n{stable_header}\n---\n{body}"));
+    Some((id, updated, hash))
 }
 
 pub fn load_config(project_path: &Path) -> CloudSyncConfig {
@@ -88,6 +116,14 @@ pub fn save_state(project_path: &Path, state: &CloudSyncState) -> Result<(), Str
     write_atomic(&path, json.as_bytes())
 }
 
+fn save_webdav_state(project_path: &Path, mut state: CloudSyncState) -> Result<(), String> {
+    let _guard = DAILY_FILE_LOCK
+        .lock()
+        .map_err(|_| "Daily sync lock poisoned".to_string())?;
+    state.lan_daily_hashes = load_state(project_path).lan_daily_hashes;
+    save_state(project_path, &state)
+}
+
 pub fn write_atomic(target: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("Failed to create parent dir: {e}"))?;
@@ -127,6 +163,28 @@ fn conflict_path_for(target: &Path) -> PathBuf {
         .and_then(|s| s.to_str())
         .unwrap_or("daily");
     target.with_file_name(format!("{stem}.mobile-conflict.md"))
+}
+
+fn is_outbound_feed_file(remote_dir: &str, feed_dir: &str, rel_path: &str) -> bool {
+    let remote_dir = remote_dir.trim_matches('/');
+    let feed_dir = feed_dir.trim_matches('/');
+    if remote_dir == feed_dir {
+        return rel_path == "attention-digest.md";
+    }
+    let feed_prefix = if remote_dir.is_empty() {
+        feed_dir
+    } else if let Some(relative_feed) = feed_dir
+        .strip_prefix(remote_dir)
+        .and_then(|tail| tail.strip_prefix('/'))
+    {
+        relative_feed
+    } else {
+        return false;
+    };
+    !feed_prefix.is_empty()
+        && rel_path
+            .strip_prefix(feed_prefix)
+            .is_some_and(|tail| tail.starts_with('/'))
 }
 
 pub fn get_status(project_path: &Path) -> CloudSyncStatus {
@@ -388,7 +446,7 @@ async fn run_sync_inner(project_path: &Path) -> Result<CloudSyncRunReport, Strin
     // Verify credentials and auto-create remote daily directory (fixes Jianguoyun 409 AncestorsNotFound)
     if let Err(err) = webdav::check_auth(&client, &cfg.webdav_url, &cfg.username, &cfg.password).await {
         state.last_error = Some(err.clone());
-        let _ = save_state(project_path, &state);
+        let _ = save_webdav_state(project_path, state);
         return Err(err);
     }
     // Build unified sync target list: primary daily folder + user-configured extra mappings
@@ -421,7 +479,7 @@ async fn run_sync_inner(project_path: &Path) -> Result<CloudSyncRunReport, Strin
         {
             if is_primary {
                 state.last_error = Some(err.clone());
-                let _ = save_state(project_path, &state);
+                let _ = save_webdav_state(project_path, state);
                 return Err(err);
             }
             continue;
@@ -441,7 +499,7 @@ async fn run_sync_inner(project_path: &Path) -> Result<CloudSyncRunReport, Strin
             Err(err) => {
                 if is_primary {
                     state.last_error = Some(err.clone());
-                    let _ = save_state(project_path, &state);
+                    let _ = save_webdav_state(project_path, state);
                     return Err(err);
                 }
                 continue;
@@ -451,6 +509,10 @@ async fn run_sync_inner(project_path: &Path) -> Result<CloudSyncRunReport, Strin
         let local_root = project_path.join(&local_subdir);
 
         for rf in remote_files {
+            if is_outbound_feed_file(&remote_dir, &cfg.remote_feed_dir, &rf.rel_path) {
+                skipped += 1;
+                continue;
+            }
             let state_key = if is_primary {
                 rf.rel_path.clone()
             } else {
@@ -494,24 +556,50 @@ async fn run_sync_inner(project_path: &Path) -> Result<CloudSyncRunReport, Strin
                 .to_string_lossy()
                 .replace('\\', "/");
 
+            let _guard = DAILY_FILE_LOCK
+                .lock()
+                .map_err(|_| "Daily sync lock poisoned".to_string())?;
+            let mut baseline_hash = remote_hash.clone();
             if !local_target.is_file() {
                 write_atomic(&local_target, remote_content.as_bytes())?;
                 downloaded += 1;
                 newly_written_paths.push(local_target.clone());
             } else {
-                let local_bytes = fs::read(&local_target).unwrap_or_default();
+                let local_bytes = fs::read(&local_target)
+                    .map_err(|e| format!("Failed to read local daily file: {e}"))?;
                 let local_hash = sha256_hex(&local_bytes);
-                let local_norm_hash = normalized_text_sha256(&String::from_utf8_lossy(&local_bytes));
-                if local_hash == remote_hash || local_norm_hash == remote_norm_hash {
+                let local_text = String::from_utf8_lossy(&local_bytes);
+                let local_norm_hash = normalized_text_sha256(&local_text);
+                let daily_revisions = mobile_daily_revision(&local_text)
+                    .zip(mobile_daily_revision(&remote_content))
+                    .filter(|(local, remote)| local.0 == remote.0);
+                let same_daily_content = daily_revisions
+                    .as_ref()
+                    .is_some_and(|(local, remote)| local.2 == remote.2);
+                if local_hash == remote_hash
+                    || local_norm_hash == remote_norm_hash
+                    || same_daily_content
+                {
+                    baseline_hash = local_norm_hash;
                     skipped += 1;
                 } else {
                     let prev_hash = state
                         .files
                         .get(&state_key)
                         .map(|r| r.last_synced_hash.as_str());
-                    if prev_hash == Some(local_hash.as_str())
-                        || prev_hash == Some(local_norm_hash.as_str())
-                    {
+                    let from_webdav = prev_hash == Some(local_hash.as_str())
+                        || prev_hash == Some(local_norm_hash.as_str());
+                    let from_lan = !from_webdav
+                        && daily_revisions.is_some()
+                        && load_state(project_path).lan_daily_hashes.get(&local_rel)
+                            == Some(&local_norm_hash);
+                    let remote_is_older = daily_revisions
+                        .as_ref()
+                        .is_some_and(|(local, remote)| local.1 > remote.1);
+                    if (from_lan || from_webdav) && remote_is_older {
+                        baseline_hash = local_norm_hash;
+                        skipped += 1;
+                    } else if from_webdav || from_lan {
                         write_atomic(&local_target, remote_content.as_bytes())?;
                         updated += 1;
                         newly_written_paths.push(local_target.clone());
@@ -542,7 +630,7 @@ async fn run_sync_inner(project_path: &Path) -> Result<CloudSyncRunReport, Strin
                 SyncedFileRecord {
                     remote_path: state_key,
                     local_rel_path: local_rel,
-                    last_synced_hash: remote_hash,
+                    last_synced_hash: baseline_hash,
                     remote_etag: effective_etag,
                     synced_at: now.clone(),
                 },
@@ -671,7 +759,7 @@ async fn run_sync_inner(project_path: &Path) -> Result<CloudSyncRunReport, Strin
 
     state.last_sync_at = Some(now.clone());
     state.last_error = None;
-    save_state(project_path, &state)?;
+    save_webdav_state(project_path, state)?;
 
     let message = format!(
         "同步完成：新增 {downloaded} 篇、更新 {updated} 篇、跳过 {skipped} 篇{}",
@@ -843,25 +931,69 @@ pub fn receive_lan_daily_markdown(
     };
 
     let target_abs = project_path.join(&rel_sub);
-    if let Some(parent) = target_abs.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("Failed to create LAN daily dir: {e}"))?;
+    {
+        let _guard = DAILY_FILE_LOCK
+            .lock()
+            .map_err(|_| "Daily sync lock poisoned".to_string())?;
+        let mut state = load_state(project_path);
+        let incoming_hash = normalized_text_sha256(markdown);
+        if target_abs.is_file() {
+            let local = fs::read_to_string(&target_abs)
+                .map_err(|e| format!("Failed to read local daily file: {e}"))?;
+            let local_hash = normalized_text_sha256(&local);
+            let revisions = mobile_daily_revision(&local)
+                .zip(mobile_daily_revision(markdown))
+                .filter(|(local, incoming)| local.0 == incoming.0);
+            if local_hash == incoming_hash
+                || revisions
+                    .as_ref()
+                    .is_some_and(|(local, incoming)| local.2 == incoming.2)
+            {
+                if state.lan_daily_hashes.get(&rel_sub) != Some(&local_hash) {
+                    state.lan_daily_hashes.insert(rel_sub.clone(), local_hash);
+                    save_state(project_path, &state)?;
+                }
+                return Ok(rel_sub);
+            }
+            if revisions.is_some_and(|(local, incoming)| local.1 > incoming.1) {
+                return Ok(rel_sub);
+            }
+        }
+        write_atomic(&target_abs, markdown.as_bytes())?;
+        state.lan_daily_hashes.insert(rel_sub.clone(), incoming_hash);
+        save_state(project_path, &state)?;
     }
-    let tmp_path = target_abs.with_extension("md.lan.tmp");
-    fs::write(&tmp_path, markdown.as_bytes())
-        .map_err(|e| format!("Failed to write temp LAN daily file: {e}"))?;
-    fs::rename(&tmp_path, &target_abs)
-        .or_else(|_| {
-            fs::copy(&tmp_path, &target_abs)?;
-            let _ = fs::remove_file(&tmp_path);
-            Ok::<_, std::io::Error>(())
-        })
-        .map_err(|e| format!("Failed to finalize LAN daily file: {e}"))?;
 
     // Trigger SAG2 fast index + themed extraction immediately
     crate::sag_index::on_source_file_added(&target_abs);
 
     Ok(rel_sub)
+}
+
+#[cfg(test)]
+mod daily_sync_tests {
+    use super::{is_outbound_feed_file, mobile_daily_revision};
+
+    #[test]
+    fn outbound_feed_matches_directory_boundaries() {
+        assert!(is_outbound_feed_file("ArkMind", "ArkMind/feed", "feed/attention-digest.md"));
+        assert!(!is_outbound_feed_file("ArkMind", "ArkMind/feed", "feed-archive/report.md"));
+        assert!(!is_outbound_feed_file("ArkMind", "ArkMind2/feed", "feed/report.md"));
+        assert!(!is_outbound_feed_file("ArkMind", "ArkMind", "2026/12月/2026-12-10.md"));
+    }
+
+    #[test]
+    fn successive_mobile_exports_keep_the_same_content_hash() {
+        let report = "---\narkmind_id: \"daily-2026-12-10\"\ntype: \"mobile-daily\"\n\
+                      updated_at: \"2026-12-10T09:00:00+08:00\"\n---\n# Report\nBody";
+        let (_, first_time, first_hash) = mobile_daily_revision(report).unwrap();
+        let newer = report.replace("T09:00", "T11:00").replace('\n', "\r\n");
+        let (_, newer_time, newer_hash) = mobile_daily_revision(&newer).unwrap();
+        assert!(first_time < newer_time);
+        assert_eq!(first_hash, newer_hash);
+        let (_, _, edited_hash) = mobile_daily_revision(&newer.replace("Body", "Edited")).unwrap();
+        assert_ne!(first_hash, edited_hash);
+    }
 }
 
 /// Fast bidirectional sync for personal todos ONLY (`{remote_feed_dir}/todos.json`).

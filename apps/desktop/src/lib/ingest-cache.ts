@@ -21,6 +21,38 @@ function normalizeContentForHash(content: string): string {
   return content.replace(/\r\n/g, "\n").replace(/\r/g, "\n").trimEnd()
 }
 
+function normalizeSourceForHash(sourceIdentity: string, content: string): string {
+  const normalized = normalizeContentForHash(content)
+  if (!/\.md$/i.test(sourceIdentity) || !normalized.startsWith("---\n")) {
+    return normalized
+  }
+  const end = normalized.indexOf("\n---\n", 3)
+  if (end < 0) return normalized
+
+  const frontmatter = normalized.slice(4, end)
+  let volatileField: RegExp
+  if (/^type:[ \t]*["']?mobile-daily["']?[ \t]*$/m.test(frontmatter)) {
+    volatileField = /^updated_at:[ \t]*["']?\d{4}-\d{2}-\d{2}T[^\n]+$/u
+  } else if (/(?:^|\/)Resound-Memory\//i.test(normalizePath(sourceIdentity))) {
+    volatileField = /^更新:[ \t]*["']?\d{4}-\d{2}-\d{2}[ T][^\n]+$/u
+  } else {
+    return normalized
+  }
+
+  const stableFrontmatter = frontmatter.split("\n").filter((line) => !volatileField.test(line))
+  return ["---", ...stableFrontmatter, normalized.slice(end + 1)].join("\n")
+}
+
+async function sourceHashes(sourceIdentity: string, content: string): Promise<string[]> {
+  return Promise.all(
+    [...new Set([
+      normalizeSourceForHash(sourceIdentity, content),
+      normalizeContentForHash(content),
+      content,
+    ])].map(sha256),
+  )
+}
+
 async function sha256(content: string): Promise<string> {
   const encoder = new TextEncoder()
   const data = encoder.encode(content)
@@ -30,6 +62,7 @@ async function sha256(content: string): Promise<string> {
 }
 
 const cacheLocks = new Map<string, Promise<void>>()
+const DAILY_INGEST_INTERVAL_MS = 60 * 60 * 1000
 
 async function withCacheLock<T>(projectPath: string, fn: () => Promise<T>): Promise<T> {
   const key = normalizePath(projectPath).toLowerCase()
@@ -92,6 +125,34 @@ export async function listIngestedSourceIdentities(projectPath: string): Promise
   return Object.keys(cache.entries)
 }
 
+/** Delay automatic re-ingest of today's continuously edited reports. */
+export async function dailyIngestReadyAt(
+  projectPath: string,
+  identity: string,
+  sourcePath: string,
+  now = Date.now(),
+): Promise<number> {
+  const date = new Date(now).toLocaleDateString("sv-SE")
+  const name = normalizePath(identity).split("/").pop() ?? ""
+  if (name !== date + ".md" && !(name.startsWith(date + "-") && name.endsWith("_daily-record.md"))) {
+    return 0
+  }
+  const { entries } = await loadCache(projectPath)
+  const timestamp = entries[identity]?.timestamp
+  if (!timestamp || timestamp > now || timestamp + DAILY_INGEST_INTERVAL_MS <= now) return 0
+  try {
+    const absolute = isAbsolutePath(sourcePath) ? sourcePath : projectPath + "/" + sourcePath
+    const content = await readFile(absolute)
+    // Only reports with a recognized producer header are subject to the cooldown.
+    if (normalizeSourceForHash(identity, content) !== normalizeContentForHash(content)) {
+      return timestamp + DAILY_INGEST_INTERVAL_MS
+    }
+  } catch {
+    // Let the normal ingest path handle read errors.
+  }
+  return 0
+}
+
 async function saveCache(projectPath: string, cache: CacheData): Promise<void> {
   try {
     await writeFile(cachePath(projectPath), JSON.stringify(cache, null, 2))
@@ -118,9 +179,8 @@ export async function checkIngestCache(
   sourceContent: string,
 ): Promise<string[] | null> {
   const cache = await loadCache(projectPath)
-  const rawHash = await sha256(sourceContent)
-  const normHash = await sha256(normalizeContentForHash(sourceContent))
-  const entry = findCacheEntry(cache.entries, sourceFileName, [rawHash, normHash])
+  const hashes = await sourceHashes(sourceFileName, sourceContent)
+  const entry = findCacheEntry(cache.entries, sourceFileName, hashes)
   if (!entry) return null
 
   const pp = normalizePath(projectPath)
@@ -152,7 +212,7 @@ export async function saveIngestCache(
   sourceContent: string,
   filesWritten: string[],
 ): Promise<void> {
-  const hash = await sha256(normalizeContentForHash(sourceContent))
+  const hash = await sha256(normalizeSourceForHash(sourceFileName, sourceContent))
   await withCacheLock(projectPath, async () => {
     const cache = await loadCache(projectPath)
     const newEntries = { ...cache.entries }
@@ -224,9 +284,8 @@ export async function isTextSourceAlreadyIngested(
     const content = await readFile(fullPath)
     if (!content) return false
     const cache = await loadCache(pp)
-    const rawHash = await sha256(content)
-    const normHash = await sha256(normalizeContentForHash(content))
-    const entry = findCacheEntry(cache.entries, sourceIdentity, [rawHash, normHash])
+    const hashes = await sourceHashes(sourceIdentity, content)
+    const entry = findCacheEntry(cache.entries, sourceIdentity, hashes)
     if (!entry) return false
     if (entry.filesWritten.length === 0) return true
     for (const filePath of entry.filesWritten) {

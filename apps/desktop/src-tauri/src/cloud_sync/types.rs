@@ -206,6 +206,8 @@ pub struct CloudSyncState {
     pub last_sync_at: Option<String>,
     pub last_error: Option<String>,
     pub files: BTreeMap<String, SyncedFileRecord>,
+    #[serde(default)]
+    pub lan_daily_hashes: BTreeMap<String, String>,
 }
 
 impl Default for CloudSyncState {
@@ -215,6 +217,7 @@ impl Default for CloudSyncState {
             last_sync_at: None,
             last_error: None,
             files: BTreeMap::new(),
+            lan_daily_hashes: BTreeMap::new(),
         }
     }
 }

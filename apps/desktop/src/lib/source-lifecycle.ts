@@ -269,7 +269,7 @@ export async function enqueueSourceIngest(
   project: WikiProject,
   sourcePaths: string[],
   llmConfig: LlmConfig,
-  options: { sourceRoot?: string; rootContext?: string; parsingConcurrency?: number } = {},
+  options: { sourceRoot?: string; rootContext?: string; parsingConcurrency?: number; throttleDaily?: true } = {},
 ): Promise<string[]> {
   // Extraction can be expensive (OCR and Office parsers in particular).
   // Do not parse a batch that cannot proceed to ingest because no usable
@@ -283,6 +283,7 @@ export async function enqueueSourceIngest(
     )
     .map((sourcePath) => ({
       sourcePath,
+      ...(options.throttleDaily ? { throttleDaily: true as const } : {}),
       folderContext: withRootContext(
         folderContextForSourcePath(sourcePath, options.sourceRoot),
         options.rootContext,

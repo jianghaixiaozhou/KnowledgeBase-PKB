@@ -372,6 +372,7 @@ async function enqueueRawSourceChanges(
     if (activeProject) {
       await enqueueSourceIngest(project, paths, useWikiStore.getState().llmConfig, {
         parsingConcurrency: config.parsingConcurrency,
+        throttleDaily: true,
       })
     } else {
       await enqueueInactiveProjectBatch(
@@ -379,6 +380,7 @@ async function enqueueRawSourceChanges(
         project.path,
         paths.map((sourcePath) => ({
           sourcePath,
+          throttleDaily: true,
           folderContext: folderContextForSourcePath(sourcePath),
         })),
       )

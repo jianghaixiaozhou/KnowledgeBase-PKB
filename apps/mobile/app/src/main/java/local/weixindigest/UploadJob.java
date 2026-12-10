@@ -6,6 +6,7 @@ import android.app.job.JobScheduler;
 import android.app.job.JobService;
 import android.content.ComponentName;
 import android.content.Context;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -198,6 +199,19 @@ public final class UploadJob extends JobService {
         }
     }
 
+    private static List<EventQueue.TodoItem> dailyTodosForExport(EventQueue queue, String day) {
+        List<EventQueue.TodoItem> result = new ArrayList<>();
+        for (EventQueue.TodoItem item : queue.todosForScopeAndTarget(
+                EventQueue.TodoItem.SCOPE_DAILY, day)) {
+            // Desktop-inferred todos already have their own sync channel. Including
+            // them in exported source material feeds the inference back to desktop.
+            if (!EventQueue.TodoItem.ORIGIN_DESKTOP.equals(item.origin)) {
+                result.add(item);
+            }
+        }
+        return result;
+    }
+
     static SyncResult syncDay(Context context, String day, boolean forceRegenerate) {
         synchronized (LOCK) {
             Context appCtx = context.getApplicationContext();
@@ -219,8 +233,7 @@ public final class UploadJob extends JobService {
             List<DigestFormatter.Item> items = queue.eventsForDay(day, sources);
             List<EventQueue.MealRecord> meals = queue.mealsForDay(day);
             List<EventQueue.PhotoNoteRecord> photoNotes = queue.photoNotesForDay(day);
-            List<EventQueue.TodoItem> dailyTodos = queue.todosForScopeAndTarget(
-                    EventQueue.TodoItem.SCOPE_DAILY, day);
+            List<EventQueue.TodoItem> dailyTodos = dailyTodosForExport(queue, day);
             String today = SyncScheduler.todayDay(System.currentTimeMillis());
             List<EventQueue.TodoItem> weeklyOpenTodos = day.equals(today)
                     ? queue.openTodosForScopeAndTarget(
@@ -352,8 +365,7 @@ public final class UploadJob extends JobService {
             List<DigestFormatter.Item> items = queue.eventsForDay(today, sources);
             List<EventQueue.MealRecord> meals = queue.mealsForDay(today);
             List<EventQueue.PhotoNoteRecord> photoNotes = queue.photoNotesForDay(today);
-            List<EventQueue.TodoItem> dailyTodos = queue.todosForScopeAndTarget(
-                    EventQueue.TodoItem.SCOPE_DAILY, today);
+            List<EventQueue.TodoItem> dailyTodos = dailyTodosForExport(queue, today);
             List<EventQueue.TodoItem> weeklyOpenTodos = queue.openTodosForScopeAndTarget(
                     EventQueue.TodoItem.SCOPE_WEEKLY, SyncScheduler.weekStartDay(today));
             EventQueue.DailyContext dailyCtx = queue.getDailyContext(today);

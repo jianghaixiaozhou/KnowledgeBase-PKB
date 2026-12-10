@@ -236,6 +236,12 @@ interface ApiConfig {
   allowLanAccess: boolean
   mcpEnabled: boolean
   token: string
+  sourceUploadEnabled?: boolean
+  sourceUploadDefaultSubdir?: string
+  sourceUploadAllowCreateSubdir?: boolean
+  sourceUploadAllowOverwrite?: boolean
+  sourceUploadMaxMb?: number
+  sourceUploadAutoIngest?: boolean
 }
 
 export type CloseBehavior = "ask" | "minimize" | "exit"
@@ -724,6 +730,12 @@ export const useWikiStore = create<WikiState>((set) => ({
     allowLanAccess: false,
     mcpEnabled: false,
     token: "",
+    sourceUploadEnabled: false,
+    sourceUploadDefaultSubdir: "远程上传",
+    sourceUploadAllowCreateSubdir: true,
+    sourceUploadAllowOverwrite: false,
+    sourceUploadMaxMb: 20,
+    sourceUploadAutoIngest: true,
   },
 
   generalConfig: {

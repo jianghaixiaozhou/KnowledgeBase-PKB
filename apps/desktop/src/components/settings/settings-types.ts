@@ -105,6 +105,12 @@ export interface SettingsDraft {
   apiAllowLanAccess: boolean
   apiMcpEnabled: boolean
   apiToken: string
+  apiSourceUploadEnabled: boolean
+  apiSourceUploadDefaultSubdir: string
+  apiSourceUploadAllowCreateSubdir: boolean
+  apiSourceUploadAllowOverwrite: boolean
+  apiSourceUploadMaxMb: number
+  apiSourceUploadAutoIngest: boolean
 }
 
 export type DraftSetter = <K extends keyof SettingsDraft>(

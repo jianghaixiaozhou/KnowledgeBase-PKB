@@ -54,6 +54,37 @@ export interface ApiPageWriteResult {
   existedBefore: boolean
 }
 
+export interface ApiSourceFolder {
+  path: string
+  name: string
+  fileCount: number
+}
+
+export interface ApiSourceFoldersResponse {
+  projectId?: string
+  baseDir: string
+  uploadEnabled: boolean
+  defaultSubdir: string
+  allowCreateSubdir: boolean
+  allowOverwrite: boolean
+  maxSizeMb: number
+  autoIngest: boolean
+  rootFileCount: number
+  folders: ApiSourceFolder[]
+}
+
+export interface ApiSourceUploadResult {
+  projectId?: string
+  path: string
+  subdir: string
+  filename: string
+  bytes: number
+  existedBefore: boolean
+  createdSubdir: boolean
+  sagIndexed: boolean
+  ingestTriggered: boolean
+}
+
 export interface ApiChatReference {
   title: string
   path: string
@@ -159,6 +190,10 @@ export interface ApiHealth {
   authRequired?: boolean
   authConfigured?: boolean
   allowUnauthenticated?: boolean
+  sourceUploadEnabled?: boolean
+  sourceUploadDefaultSubdir?: string
+  sourceUploadAllowCreateSubdir?: boolean
+  sourceUploadMaxMb?: number
   tokenSource?: string
   [key: string]: unknown
 }
@@ -342,6 +377,67 @@ export class LlmWikiApiClient {
     return this.request(`/projects/${encodeURIComponent(projectId)}/sources/rescan`, {
       method: "POST",
     })
+  }
+
+  async sourceFolders(projectId = "current"): Promise<ApiSourceFoldersResponse> {
+    const json = await this.request(`/projects/${encodeURIComponent(projectId)}/sources/folders`)
+    const folders = Array.isArray(json.folders)
+      ? json.folders.map((entry) => {
+          const obj = requireObject(entry, "source folder")
+          return {
+            path: String(obj.path ?? ""),
+            name: String(obj.name ?? ""),
+            fileCount: numberOrUndefined(obj.fileCount) ?? 0,
+          }
+        })
+      : []
+    return {
+      projectId: typeof json.projectId === "string" ? json.projectId : undefined,
+      baseDir: typeof json.baseDir === "string" ? json.baseDir : "raw/sources",
+      uploadEnabled: json.uploadEnabled === true,
+      defaultSubdir: typeof json.defaultSubdir === "string" ? json.defaultSubdir : "",
+      allowCreateSubdir: json.allowCreateSubdir !== false,
+      allowOverwrite: json.allowOverwrite === true,
+      maxSizeMb: numberOrUndefined(json.maxSizeMb) ?? 20,
+      autoIngest: json.autoIngest !== false,
+      rootFileCount: numberOrUndefined(json.rootFileCount) ?? 0,
+      folders,
+    }
+  }
+
+  async uploadSource(
+    options: {
+      filename: string
+      subdir?: string
+      content?: string
+      contentBase64?: string
+      overwrite?: boolean
+      triggerIngest?: boolean
+    },
+    projectId = "current",
+  ): Promise<ApiSourceUploadResult> {
+    const json = await this.request(`/projects/${encodeURIComponent(projectId)}/sources/upload`, {
+      method: "POST",
+      body: {
+        filename: options.filename,
+        ...(options.subdir !== undefined ? { subdir: options.subdir } : {}),
+        ...(options.content !== undefined ? { content: options.content } : {}),
+        ...(options.contentBase64 !== undefined ? { contentBase64: options.contentBase64 } : {}),
+        ...(options.overwrite !== undefined ? { overwrite: options.overwrite } : {}),
+        ...(options.triggerIngest !== undefined ? { triggerIngest: options.triggerIngest } : {}),
+      },
+    })
+    return {
+      projectId: typeof json.projectId === "string" ? json.projectId : undefined,
+      path: requireString(json.path, "source upload result.path"),
+      subdir: typeof json.subdir === "string" ? json.subdir : "",
+      filename: requireString(json.filename, "source upload result.filename"),
+      bytes: requireNumber(json.bytes, "source upload result.bytes"),
+      existedBefore: json.existedBefore === true,
+      createdSubdir: json.createdSubdir === true,
+      sagIndexed: json.sagIndexed === true,
+      ingestTriggered: json.ingestTriggered === true,
+    }
   }
 
   async embedPage(path: string, projectId = "current", force = false): Promise<ApiPageEmbeddingResult> {

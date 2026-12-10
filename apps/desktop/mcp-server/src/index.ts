@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { readFile } from "node:fs/promises"
+import { basename } from "node:path"
 import { Server } from "@modelcontextprotocol/sdk/server/index.js"
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import {
@@ -16,6 +18,7 @@ import {
   type ApiChatResponse,
   type ApiSearchResult,
   type ApiProject,
+  type ApiSourceFoldersResponse,
 } from "./api-client.js"
 import { VERSION } from "./version.js"
 import { McpProjectBinding, withActiveProject } from "./project-binding.js"
@@ -201,6 +204,35 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
         additionalProperties: false,
       },
     },
+    {
+      name: "llm_wiki_list_source_folders",
+      description: "List existing subdirectories under raw/sources/ along with file counts and upload policy (defaultSubdir, allowCreateSubdir, maxSizeMb). Call this BEFORE llm_wiki_upload_source so you can pick the best matching existing folder or decide whether to create a new subfolder.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          project_id: { type: "string", description: "Project UUID, project path, or 'current'. Defaults to current." },
+        },
+        additionalProperties: false,
+      },
+    },
+    {
+      name: "llm_wiki_upload_source",
+      description: "Upload a raw source file into raw/sources/ (supports UTF-8 text via content, binary via content_base64, or reading a file directly from local_file_path). Best practice: call llm_wiki_list_source_folders first, then choose the best existing subdir or pass a concise new subfolder name to create automatically.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          project_id: { type: "string", description: "Project UUID, project path, or 'current'. Defaults to current." },
+          filename: { type: "string", description: "Target filename (e.g. 'meeting-2026-12-11.md' or 'report.pdf'). Optional if local_file_path is provided." },
+          subdir: { type: "string", description: "Relative subdirectory under raw/sources/ (e.g. '工作日报' or '技术资料/架构'). Omit to use the configured default folder." },
+          content: { type: "string", description: "UTF-8 text file content." },
+          content_base64: { type: "string", description: "Base64-encoded binary file content (for PDF, DOCX, images, etc.)." },
+          local_file_path: { type: "string", description: "Local file path on the MCP client machine to read and upload automatically." },
+          overwrite: { type: "boolean", description: "Defaults to false. Set true to replace an existing file (requires overwrite enabled in desktop Settings)." },
+          trigger_ingest: { type: "boolean", description: "Whether to trigger Wiki ingest after upload. Omit to use desktop Settings default." },
+        },
+        additionalProperties: false,
+      },
+    },
   ],
 }))
 
@@ -321,6 +353,60 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           content,
           scope.id,
           boolArg(args.allow_overwrite, false),
+        )
+        return textResult(withActiveProject(JSON.stringify(result, null, 2), scope.project, scope.id))
+      }
+      case "llm_wiki_list_source_folders": {
+        await assertMcpEnabled()
+        const scope = await resolveProjectScope(args)
+        const folders = await client.sourceFolders(scope.id)
+        return textResult(withActiveProject(formatSourceFolders(folders), scope.project, scope.id))
+      }
+      case "llm_wiki_upload_source": {
+        await assertMcpEnabled()
+        const scope = await resolveProjectScope(args)
+        const localFilePath = optionalStringArg(args.local_file_path)
+        let filename = optionalStringArg(args.filename)
+        let content = typeof args.content === "string" ? args.content : undefined
+        let contentBase64 = optionalStringArg(args.content_base64)
+
+        if (localFilePath) {
+          let buf: Buffer
+          try {
+            buf = await readFile(localFilePath)
+          } catch (err) {
+            throw new McpError(
+              ErrorCode.InvalidParams,
+              `Failed to read local_file_path '${localFilePath}': ${err instanceof Error ? err.message : String(err)}`,
+            )
+          }
+          content = undefined
+          contentBase64 = buf.toString("base64")
+          if (!filename) {
+            filename = basename(localFilePath)
+          }
+        }
+
+        if (!filename) {
+          throw new McpError(ErrorCode.InvalidParams, "filename is required (or provide local_file_path)")
+        }
+        if (content === undefined && contentBase64 === undefined) {
+          throw new McpError(
+            ErrorCode.InvalidParams,
+            "One of content, content_base64, or local_file_path is required",
+          )
+        }
+
+        const result = await client.uploadSource(
+          {
+            filename,
+            subdir: optionalStringArg(args.subdir),
+            content,
+            contentBase64,
+            overwrite: typeof args.overwrite === "boolean" ? args.overwrite : undefined,
+            triggerIngest: typeof args.trigger_ingest === "boolean" ? args.trigger_ingest : undefined,
+          },
+          scope.id,
         )
         return textResult(withActiveProject(JSON.stringify(result, null, 2), scope.project, scope.id))
       }
@@ -583,6 +669,30 @@ function formatGraph(graph: { nodes: ApiGraphNode[]; edges: Array<{ source: stri
       .slice(0, 30)
       .map((node) => `- ${node.label} (${node.type}, ${node.linkCount ?? 0} links)${node.path ? ` — ${node.path}` : ""}`),
   ]
+  return lines.join("\n")
+}
+
+function formatSourceFolders(response: ApiSourceFoldersResponse): string {
+  const lines = [
+    "# Source folders (raw/sources)",
+    "",
+    `Upload enabled: ${response.uploadEnabled ? "yes" : "no"}`,
+    `Default subdir: ${response.defaultSubdir || "(root)"}`,
+    `Allow create new subdir: ${response.allowCreateSubdir ? "yes" : "no"}`,
+    `Allow overwrite: ${response.allowOverwrite ? "yes" : "no"}`,
+    `Max file size: ${response.maxSizeMb} MB`,
+    `Auto ingest: ${response.autoIngest ? "yes" : "no"}`,
+    `Root files: ${response.rootFileCount}`,
+    "",
+    "## Existing subdirectories",
+  ]
+  if (response.folders.length === 0) {
+    lines.push("(none yet — pass a concise new subdir name or omit subdir to use defaultSubdir)")
+  } else {
+    for (const folder of response.folders) {
+      lines.push(`- ${folder.path} (${folder.fileCount} files)`)
+    }
+  }
   return lines.join("\n")
 }
 

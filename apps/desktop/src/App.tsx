@@ -403,6 +403,30 @@ function App() {
                 ? savedApi.mcpEnabled
                 : false,
             token: typeof savedApi.token === "string" ? savedApi.token : "",
+            sourceUploadEnabled:
+              typeof savedApi.sourceUploadEnabled === "boolean"
+                ? savedApi.sourceUploadEnabled
+                : false,
+            sourceUploadDefaultSubdir:
+              typeof savedApi.sourceUploadDefaultSubdir === "string"
+                ? savedApi.sourceUploadDefaultSubdir
+                : "远程上传",
+            sourceUploadAllowCreateSubdir:
+              typeof savedApi.sourceUploadAllowCreateSubdir === "boolean"
+                ? savedApi.sourceUploadAllowCreateSubdir
+                : true,
+            sourceUploadAllowOverwrite:
+              typeof savedApi.sourceUploadAllowOverwrite === "boolean"
+                ? savedApi.sourceUploadAllowOverwrite
+                : false,
+            sourceUploadMaxMb:
+              typeof savedApi.sourceUploadMaxMb === "number" && Number.isFinite(savedApi.sourceUploadMaxMb)
+                ? Math.min(100, Math.max(1, Math.round(savedApi.sourceUploadMaxMb)))
+                : 20,
+            sourceUploadAutoIngest:
+              typeof savedApi.sourceUploadAutoIngest === "boolean"
+                ? savedApi.sourceUploadAutoIngest
+                : true,
           })
         }
         const savedGeneral = await loadGeneralConfig()

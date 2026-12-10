@@ -4,6 +4,7 @@ import {
   Eye,
   EyeOff,
   ExternalLink,
+  FolderUp,
   RefreshCw,
   Server,
   ShieldAlert,
@@ -16,6 +17,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { API_SERVER_BASE_URL, API_SERVER_HEALTH_URL } from "@/lib/api-server-constants"
 import { generateApiToken } from "@/lib/api-token"
+import { getLanIps } from "@/lib/cloud-sync"
 import { useWikiStore } from "@/stores/wiki-store"
 import type { SettingsDraft, DraftSetter } from "../settings-types"
 
@@ -52,6 +54,8 @@ export const API_ENDPOINTS: Array<{ method: "GET" | "POST" | "PATCH"; path: stri
   { method: "POST", path: "/api/v1/projects/{id}/reviews/resolve", noteKey: "endpointBulkResolveNote" },
   { method: "POST", path: "/api/v1/projects/{id}/search", noteKey: "endpointSearchNote" },
   { method: "GET", path: "/api/v1/projects/{id}/graph", noteKey: "endpointGraphNote" },
+  { method: "GET", path: "/api/v1/projects/{id}/sources/folders", noteKey: "endpointSourceFoldersNote" },
+  { method: "POST", path: "/api/v1/projects/{id}/sources/upload", noteKey: "endpointSourceUploadNote" },
   { method: "POST", path: "/api/v1/projects/{id}/sources/rescan", noteKey: "endpointRescanNote" },
   { method: "POST", path: "/api/v1/projects/{id}/pages/embed", noteKey: "endpointEmbedPageNote" },
   { method: "POST", path: "/api/v1/projects/{id}/chat", noteKey: "endpointChatNote" },
@@ -61,11 +65,13 @@ export const API_ENDPOINTS: Array<{ method: "GET" | "POST" | "PATCH"; path: stri
 export function ApiServerSection({ draft, setDraft }: Props) {
   const { t } = useTranslation()
   const [showToken, setShowToken] = useState(false)
-  const [copiedField, setCopiedField] = useState<"token" | "curl" | "chat" | "mcp" | null>(null)
+  const [copiedField, setCopiedField] = useState<"token" | "curl" | "chat" | "mcp" | "uploadPrompt" | null>(null)
   const [serverStatus, setServerStatus] = useState<string>("...")
   const [health, setHealth] = useState<ApiHealth | null>(null)
   const [mcpEntryPath, setMcpEntryPath] = useState<string | null>(null)
   const [mcpPathError, setMcpPathError] = useState<string | null>(null)
+  const [lanIps, setLanIps] = useState<string[]>([])
+  const [remoteHost, setRemoteHost] = useState<string>("127.0.0.1")
   const persistedApiConfig = useWikiStore((s) => s.apiConfig)
 
   useEffect(() => {
@@ -95,6 +101,17 @@ export function ApiServerSection({ draft, setDraft }: Props) {
         if (!alive) return
         setMcpEntryPath(null)
         setMcpPathError(err instanceof Error ? err.message : String(err))
+      })
+    getLanIps()
+      .then((ips) => {
+        if (!alive) return
+        setLanIps(ips)
+        if (ips.length > 0) {
+          setRemoteHost((prev) => (prev === "127.0.0.1" ? ips[0] : prev))
+        }
+      })
+      .catch(() => {
+        if (alive) setLanIps([])
       })
     return () => {
       alive = false
@@ -140,15 +157,27 @@ export function ApiServerSection({ draft, setDraft }: Props) {
   -d '{"message":"Summarize this knowledge base.","stream":true}'`
   }, [draft.apiToken, health?.tokenSource])
 
+  const remoteBaseUrl = useMemo(() => {
+    const cleanHost = (draft.apiAllowLanAccess ? remoteHost : "127.0.0.1").trim() || "127.0.0.1"
+    if (cleanHost.startsWith("http://") || cleanHost.startsWith("https://")) {
+      return cleanHost.replace(/\/+$/, "")
+    }
+    return cleanHost.includes(":") ? `http://${cleanHost}` : `http://${cleanHost}:19828`
+  }, [draft.apiAllowLanAccess, remoteHost])
+
   const sampleMcpConfig = useMemo(() => {
     if (!mcpEntryPath) return ""
-    const env = health?.tokenSource === "env"
-      ? { LLM_WIKI_API_TOKEN: "<same value as the LLM Wiki process environment>" }
-      : draft.apiToken
-        ? { LLM_WIKI_API_TOKEN: draft.apiToken }
-        : draft.apiAllowUnauthenticated
-          ? {}
-          : { LLM_WIKI_API_TOKEN: "<your-token>" }
+    const env: Record<string, string> = {}
+    if (draft.apiAllowLanAccess && remoteBaseUrl !== API_SERVER_BASE_URL) {
+      env.LLM_WIKI_API_BASE_URL = remoteBaseUrl
+    }
+    if (health?.tokenSource === "env") {
+      env.LLM_WIKI_API_TOKEN = "<same value as the LLM Wiki process environment>"
+    } else if (draft.apiToken) {
+      env.LLM_WIKI_API_TOKEN = draft.apiToken
+    } else if (!draft.apiAllowUnauthenticated) {
+      env.LLM_WIKI_API_TOKEN = "<your-token>"
+    }
     return JSON.stringify(
       {
         mcpServers: {
@@ -162,14 +191,68 @@ export function ApiServerSection({ draft, setDraft }: Props) {
       null,
       2,
     )
-  }, [draft.apiAllowUnauthenticated, draft.apiToken, health?.tokenSource, mcpEntryPath])
+  }, [draft.apiAllowLanAccess, draft.apiAllowUnauthenticated, draft.apiToken, health?.tokenSource, mcpEntryPath, remoteBaseUrl])
+
+  const remoteUploadPrompt = useMemo(() => {
+    const tokenVal =
+      health?.tokenSource === "env"
+        ? "$LLM_WIKI_API_TOKEN"
+        : draft.apiToken.trim() || "<your-token>"
+    const defaultSubdir = draft.apiSourceUploadDefaultSubdir.trim() || "远程上传"
+    const subdirRule = draft.apiSourceUploadAllowCreateSubdir
+      ? `优先选择最匹配的已有子目录；如果没有合适分类，可自主创建一个简明的新子目录名作为 subdir；若省略 subdir 则落盘到默认目录「${defaultSubdir}」。`
+      : `请从已返回的 folders 中选择一个最匹配的已有子目录（当前已禁止创建新目录），或省略 subdir 落盘到默认目录「${defaultSubdir}」。`
+    return [
+      "你现在具备向我的 ArkMind / LLM Wiki 知识库远程上传原始资料文件（raw/sources/）的能力：",
+      "",
+      `- 服务地址：${remoteBaseUrl}`,
+      `- 认证方式：Authorization: Bearer ${tokenVal}`,
+      `- 单文件大小上限：${draft.apiSourceUploadMaxMb} MB`,
+      `- 覆盖已有文件：${draft.apiSourceUploadAllowOverwrite ? "允许（需传 overwrite: true）" : "禁止（同名文件将返回 409）"}`,
+      `- 上传后自动入库：${draft.apiSourceUploadAutoIngest ? "开启" : "关闭"}`,
+      "",
+      "【标准两步上传流程（重要）】",
+      "1. 先查询当前知识库 raw/sources/ 下的已有目录结构：",
+      "   - 若已接入 MCP：直接调用工具 `llm_wiki_list_source_folders`",
+      `   - 若通过 HTTP 调用：`,
+      `     curl -H "Authorization: Bearer ${tokenVal}" ${remoteBaseUrl}/api/v1/projects/current/sources/folders`,
+      "",
+      `2. ${subdirRule}`,
+      "   - 若已接入 MCP：调用 `llm_wiki_upload_source`（支持传 `content` 文本、`content_base64` 二进制或 `local_file_path` 本地路径，以及 `subdir` 与 `filename`）",
+      "   - 若通过 HTTP 上传文本（JSON）：",
+      `     curl -X POST "${remoteBaseUrl}/api/v1/projects/current/sources/upload" \\`,
+      `       -H "Authorization: Bearer ${tokenVal}" \\`,
+      `       -H "Content-Type: application/json" \\`,
+      `       -d '{"filename":"笔记.md","subdir":"${defaultSubdir}","content":"# 标题\\n正文内容"}'`,
+      "   - 若通过 HTTP 上传 PDF/Word/图片等二进制文件（multipart/form-data）：",
+      `     curl -X POST "${remoteBaseUrl}/api/v1/projects/current/sources/upload" \\`,
+      `       -H "Authorization: Bearer ${tokenVal}" \\`,
+      `       -F "subdir=${defaultSubdir}" \\`,
+      `       -F "file=@/path/to/report.pdf"`,
+    ].join("\n")
+  }, [
+    draft.apiSourceUploadAllowCreateSubdir,
+    draft.apiSourceUploadAllowOverwrite,
+    draft.apiSourceUploadAutoIngest,
+    draft.apiSourceUploadDefaultSubdir,
+    draft.apiSourceUploadMaxMb,
+    draft.apiToken,
+    health?.tokenSource,
+    remoteBaseUrl,
+  ])
 
   const hasUnsavedApiConfig =
     persistedApiConfig.enabled !== draft.apiEnabled ||
     persistedApiConfig.allowUnauthenticated !== draft.apiAllowUnauthenticated ||
     persistedApiConfig.allowLanAccess !== draft.apiAllowLanAccess ||
     persistedApiConfig.mcpEnabled !== draft.apiMcpEnabled ||
-    persistedApiConfig.token !== draft.apiToken.trim()
+    persistedApiConfig.token !== draft.apiToken.trim() ||
+    (persistedApiConfig.sourceUploadEnabled === true) !== draft.apiSourceUploadEnabled ||
+    (persistedApiConfig.sourceUploadDefaultSubdir ?? "远程上传") !== draft.apiSourceUploadDefaultSubdir.trim() ||
+    (persistedApiConfig.sourceUploadAllowCreateSubdir !== false) !== draft.apiSourceUploadAllowCreateSubdir ||
+    (persistedApiConfig.sourceUploadAllowOverwrite === true) !== draft.apiSourceUploadAllowOverwrite ||
+    (persistedApiConfig.sourceUploadMaxMb ?? 20) !== draft.apiSourceUploadMaxMb ||
+    (persistedApiConfig.sourceUploadAutoIngest !== false) !== draft.apiSourceUploadAutoIngest
 
   const handleCopyCurl = useCallback(async () => {
     try {
@@ -201,6 +284,16 @@ export function ApiServerSection({ draft, setDraft }: Props) {
       console.error("[api-settings] copy MCP config failed:", err)
     }
   }, [mcpEntryPath, sampleMcpConfig])
+
+  const handleCopyUploadPrompt = useCallback(async () => {
+    try {
+      await navigator.clipboard.writeText(remoteUploadPrompt)
+      setCopiedField("uploadPrompt")
+      setTimeout(() => setCopiedField(null), 1500)
+    } catch (err) {
+      console.error("[api-settings] copy upload prompt failed:", err)
+    }
+  }, [remoteUploadPrompt])
 
   const handleOpenHealth = useCallback(() => {
     void openUrl(API_SERVER_HEALTH_URL).catch((err) => {
@@ -610,7 +703,167 @@ export function ApiServerSection({ draft, setDraft }: Props) {
         </div>
       </div>
 
-      {/* ── MCP ──────────────────────────────────────────────────── */}
+      {/* ── Remote Source Upload (HTTP + MCP) ─────────────────────── */}
+      <div className="space-y-4 rounded-lg border border-border/60 bg-muted/20 p-4">
+        <div className="flex items-start justify-between gap-3">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 text-sm font-semibold">
+              <FolderUp className="h-4 w-4 text-muted-foreground" />
+              {t("settings.sections.apiServer.sourceUploadTitle", {
+                defaultValue: "源文件远程上传（HTTP + MCP）",
+              })}
+            </div>
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              {t("settings.sections.apiServer.sourceUploadDesc", {
+                defaultValue:
+                  "允许其他机器的 AI 智能体或脚本通过同一套 Bearer Token 查询 raw/sources/ 目录并上传原始文件（文本或 PDF/Word/图片二进制），落盘后立即更新 SAG2 索引。",
+              })}
+            </p>
+          </div>
+          <label className="flex shrink-0 cursor-pointer items-center gap-2 rounded-md border border-border/60 bg-background/60 px-2.5 py-1.5 text-xs font-medium">
+            <input
+              type="checkbox"
+              checked={draft.apiSourceUploadEnabled}
+              onChange={(event) => setDraft("apiSourceUploadEnabled", event.target.checked)}
+              className="h-4 w-4"
+            />
+            <span>{draft.apiSourceUploadEnabled ? "已开启" : "已关闭"}</span>
+          </label>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="space-y-1">
+            <Label htmlFor="api-source-upload-subdir" className="text-xs">
+              默认兜底子目录（调用方未指定 subdir 时使用）
+            </Label>
+            <Input
+              id="api-source-upload-subdir"
+              value={draft.apiSourceUploadDefaultSubdir}
+              onChange={(event) => setDraft("apiSourceUploadDefaultSubdir", event.target.value)}
+              placeholder="远程上传"
+              className="h-8 text-xs"
+            />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="api-source-upload-max-mb" className="text-xs">
+              单文件大小上限（MB，1–100）
+            </Label>
+            <Input
+              id="api-source-upload-max-mb"
+              type="number"
+              min={1}
+              max={100}
+              value={draft.apiSourceUploadMaxMb}
+              onChange={(event) => {
+                const n = Number.parseInt(event.target.value, 10)
+                setDraft(
+                  "apiSourceUploadMaxMb",
+                  Number.isFinite(n) ? Math.min(100, Math.max(1, n)) : 20,
+                )
+              }}
+              className="h-8 text-xs"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          <label className="flex items-start gap-2 rounded-md border border-border/50 bg-background/40 px-2.5 py-2 text-xs">
+            <input
+              type="checkbox"
+              checked={draft.apiSourceUploadAllowCreateSubdir}
+              onChange={(event) => setDraft("apiSourceUploadAllowCreateSubdir", event.target.checked)}
+              className="mt-0.5 h-3.5 w-3.5"
+            />
+            <span>允许智能体自动创建新子目录</span>
+          </label>
+          <label className="flex items-start gap-2 rounded-md border border-border/50 bg-background/40 px-2.5 py-2 text-xs">
+            <input
+              type="checkbox"
+              checked={draft.apiSourceUploadAllowOverwrite}
+              onChange={(event) => setDraft("apiSourceUploadAllowOverwrite", event.target.checked)}
+              className="mt-0.5 h-3.5 w-3.5"
+            />
+            <span>允许覆盖同名文件</span>
+          </label>
+          <label className="flex items-start gap-2 rounded-md border border-border/50 bg-background/40 px-2.5 py-2 text-xs">
+            <input
+              type="checkbox"
+              checked={draft.apiSourceUploadAutoIngest}
+              onChange={(event) => setDraft("apiSourceUploadAutoIngest", event.target.checked)}
+              className="mt-0.5 h-3.5 w-3.5"
+            />
+            <span>上传后自动触发 Wiki 入库</span>
+          </label>
+        </div>
+
+        <div className="space-y-2 rounded-md border border-border/50 bg-background/50 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 className="text-xs font-semibold">跨机 AI 接入指令（直接发给另一台机器的智能体）</h4>
+              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                包含地址、Token 与「先查已有目录 → 选目录或新建目录 → 上传」完整说明。
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={handleCopyUploadPrompt}
+              disabled={hasUnsavedApiConfig || !draft.apiSourceUploadEnabled}
+              className="gap-1.5"
+            >
+              <Copy className="h-3.5 w-3.5" />
+              {copiedField === "uploadPrompt"
+                ? t("settings.sections.apiServer.copied", { defaultValue: "Copied" })
+                : "复制跨机 AI 接入指令"}
+            </Button>
+          </div>
+
+          {draft.apiAllowLanAccess && (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="text-[11px] text-muted-foreground">本机远程地址（局域网 / Tailscale IP）：</span>
+              <Input
+                value={remoteHost}
+                onChange={(event) => setRemoteHost(event.target.value)}
+                placeholder="例如 192.168.1.10 或 100.x.y.z"
+                className="h-7 w-52 font-mono text-xs"
+              />
+              {lanIps.map((ip) => (
+                <button
+                  key={ip}
+                  type="button"
+                  onClick={() => setRemoteHost(ip)}
+                  className={`rounded border px-1.5 py-0.5 font-mono text-[11px] transition-colors ${
+                    remoteHost === ip
+                      ? "border-primary bg-primary/10 text-primary"
+                      : "border-border/60 bg-background hover:bg-muted"
+                  }`}
+                >
+                  {ip}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {!draft.apiAllowLanAccess && (
+            <div className="text-[11px] text-amber-700 dark:text-amber-400">
+              提示：若要从另一台机器上传，请同时勾选上方「允许 API 和 Clip server 局域网访问」并保存重启应用。
+            </div>
+          )}
+
+          <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-all rounded-md bg-background/60 px-3 py-2 text-[11px] font-mono leading-relaxed">
+            {hasUnsavedApiConfig
+              ? t("settings.sections.apiServer.saveFirstExample", {
+                  defaultValue: "Save settings first, then copy an example request.",
+                })
+              : !draft.apiSourceUploadEnabled
+                ? "请先开启上方「源文件远程上传」开关并保存设置，即可复制跨机 AI 接入指令。"
+                : remoteUploadPrompt}
+          </pre>
+        </div>
+      </div>
+
+            {/* ── MCP ──────────────────────────────────────────────────── */}
       <div className="space-y-3 rounded-lg border border-border/60 bg-muted/20 p-4">
         <label className="flex items-start gap-3">
           <input

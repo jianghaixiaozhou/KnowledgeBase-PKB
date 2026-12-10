@@ -28,6 +28,11 @@ const MAX_CHAT_BODY_BYTES: usize = 40 * 1024 * 1024;
 // transport boundary above the authoritative 2 MiB decoded-content limit.
 const MAX_PAGE_WRITE_BODY_BYTES: usize = 6 * 2 * 1024 * 1024 + 16 * 1024;
 const MAX_FILE_CONTENT_BYTES: u64 = 2 * 1024 * 1024;
+const DEFAULT_SOURCE_UPLOAD_SUBDIR: &str = "远程上传";
+const DEFAULT_SOURCE_UPLOAD_MAX_MB: u64 = 20;
+const HARD_MAX_SOURCE_UPLOAD_MB: u64 = 100;
+const MAX_SOURCE_UPLOAD_SUBDIR_DEPTH: usize = 6;
+const MAX_SOURCE_FOLDERS_LIST: usize = 500;
 const DEFAULT_MAX_FILES: usize = 2_000;
 const HARD_MAX_FILES: usize = 10_000;
 const DEFAULT_MAX_REVIEWS: usize = 200;
@@ -222,15 +227,38 @@ fn process_request(app: AppHandle, mut request: tiny_http::Request) {
         })
         .collect();
 
-    let body = match read_body(&mut request, body_limit_for_request(&method, &url)) {
-        Ok(body) => body,
+    let (path, query) = split_url(&url);
+    let max_body_bytes = body_limit_for_request(&app, &method, &path);
+    let raw_body = match read_body_bytes(&mut request, max_body_bytes) {
+        Ok(bytes) => bytes,
         Err(err) => {
-            respond_error(request, 400, &err, origin.as_deref());
+            let status = if err.contains("too large") { 413 } else { 400 };
+            respond_error(request, status, &err, origin.as_deref());
             return;
         }
     };
 
-    let (path, query) = split_url(&url);
+    if let Some(project_id) = source_upload_project_id(&method, &path) {
+        let project_id = project_id.to_string();
+        let query_owned = query.to_string();
+        let response = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            handle_source_upload_request(&app, &project_id, &query_owned, &raw_body, &headers)
+        }))
+        .unwrap_or_else(|payload| {
+            eprintln!("[API Server] source upload request panicked: {payload:?}");
+            err(500, "Internal API server error")
+        });
+        respond_json(request, response.status, response.body, origin.as_deref());
+        return;
+    }
+
+    let body = match String::from_utf8(raw_body) {
+        Ok(body) => body,
+        Err(_) => {
+            respond_error(request, 400, "Request body must be UTF-8", origin.as_deref());
+            return;
+        }
+    };
     if wants_streaming_chat(&method, &path, &body, &headers) {
         if !api_enabled(&app) {
             respond_error(
@@ -322,6 +350,12 @@ fn handle_request(
             "mcpEnabled": api_mcp_enabled(app),
             "allowUnauthenticated": api_allow_unauthenticated(app),
             "allowLanAccess": api_allow_lan_access(app),
+            "sourceUploadEnabled": api_source_upload_enabled(app),
+            "sourceUploadDefaultSubdir": api_source_upload_default_subdir(app),
+            "sourceUploadAllowCreateSubdir": api_source_upload_allow_create_subdir(app),
+            "sourceUploadAllowOverwrite": api_source_upload_allow_overwrite(app),
+            "sourceUploadMaxMb": api_source_upload_max_mb(app),
+            "sourceUploadAutoIngest": api_source_upload_auto_ingest(app),
             "agent": {
                 "chat": true,
                 "streaming": true,
@@ -410,6 +444,9 @@ fn handle_request(
             handle_lan_sync_todos(app, project_id, "{}")
         }
         (&Method::Get, ["projects", project_id, "graph"]) => handle_graph(app, project_id, query),
+        (&Method::Get, ["projects", project_id, "sources", "folders"]) => {
+            handle_source_folders(app, project_id)
+        }
         (&Method::Post, ["projects", project_id, "sources", "rescan"]) => {
             handle_rescan(app, project_id)
         }
@@ -473,8 +510,21 @@ fn is_token_required_request(method: &Method, path: &str) -> bool {
     method == &Method::Post
         && matches!(
             parts.as_slice(),
-            ["projects", _, "pages", "embed"] | ["projects", _, "pages", "write"]
+            ["projects", _, "pages", "embed"]
+                | ["projects", _, "pages", "write"]
+                | ["projects", _, "sources", "upload"]
         )
+}
+
+fn source_upload_project_id<'a>(method: &Method, path: &'a str) -> Option<&'a str> {
+    if method != &Method::Post {
+        return None;
+    }
+    let parts = api_path_parts(path)?;
+    match parts.as_slice() {
+        ["projects", project_id, "sources", "upload"] => Some(*project_id),
+        _ => None,
+    }
 }
 
 fn chat_project_id<'a>(method: &Method, path: &'a str) -> Option<&'a str> {
@@ -527,20 +577,28 @@ fn wants_streaming_chat(
     }
 }
 
-fn body_limit_for_request(method: &Method, url: &str) -> usize {
-    let (path, _) = split_url(url);
-    let parts = api_path_parts(&path);
+fn body_limit_for_request(app: &AppHandle, method: &Method, path: &str) -> usize {
+    let parts = api_path_parts(path);
     if method != &Method::Post {
         return MAX_BODY_BYTES;
     }
     match parts.as_deref() {
         Some(["projects", _, "chat"]) => MAX_CHAT_BODY_BYTES,
         Some(["projects", _, "pages", "write"]) => MAX_PAGE_WRITE_BODY_BYTES,
+        Some(["projects", _, "sources", "upload"]) => {
+            let max_bytes = api_source_upload_max_mb(app) as usize * 1024 * 1024;
+            // Allow base64 JSON expansion (~4/3) or multipart framing overhead;
+            // decoded file bytes are strictly checked against max_bytes later.
+            max_bytes.saturating_mul(4) / 3 + 2 * 1024 * 1024
+        }
         _ => MAX_BODY_BYTES,
     }
 }
 
-fn read_body(request: &mut tiny_http::Request, max_body_bytes: usize) -> Result<String, String> {
+fn read_body_bytes(
+    request: &mut tiny_http::Request,
+    max_body_bytes: usize,
+) -> Result<Vec<u8>, String> {
     let mut limited = request.as_reader().take(max_body_bytes as u64 + 1);
     let mut bytes = Vec::new();
     limited
@@ -549,7 +607,7 @@ fn read_body(request: &mut tiny_http::Request, max_body_bytes: usize) -> Result<
     if bytes.len() > max_body_bytes {
         return Err("Request body too large".to_string());
     }
-    String::from_utf8(bytes).map_err(|_| "Request body must be UTF-8".to_string())
+    Ok(bytes)
 }
 
 fn respond_error(request: tiny_http::Request, status: u16, message: &str, origin: Option<&str>) {
@@ -744,6 +802,75 @@ fn api_mcp_enabled(app: &AppHandle) -> bool {
         .and_then(|v| v.get("mcpEnabled"))
         .and_then(Value::as_bool)
         .unwrap_or(false)
+}
+
+fn api_source_upload_enabled(app: &AppHandle) -> bool {
+    let Some(parsed) = load_app_state(app) else {
+        return false;
+    };
+    parsed
+        .get("apiConfig")
+        .and_then(|v| v.get("sourceUploadEnabled"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+fn api_source_upload_default_subdir(app: &AppHandle) -> String {
+    let raw = load_app_state(app)
+        .and_then(|parsed| {
+            parsed
+                .get("apiConfig")
+                .and_then(|v| v.get("sourceUploadDefaultSubdir"))
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned)
+        })
+        .unwrap_or_else(|| DEFAULT_SOURCE_UPLOAD_SUBDIR.to_string());
+    raw.trim().to_string()
+}
+
+fn api_source_upload_allow_create_subdir(app: &AppHandle) -> bool {
+    let Some(parsed) = load_app_state(app) else {
+        return true;
+    };
+    parsed
+        .get("apiConfig")
+        .and_then(|v| v.get("sourceUploadAllowCreateSubdir"))
+        .and_then(Value::as_bool)
+        .unwrap_or(true)
+}
+
+fn api_source_upload_allow_overwrite(app: &AppHandle) -> bool {
+    let Some(parsed) = load_app_state(app) else {
+        return false;
+    };
+    parsed
+        .get("apiConfig")
+        .and_then(|v| v.get("sourceUploadAllowOverwrite"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+fn api_source_upload_max_mb(app: &AppHandle) -> u64 {
+    load_app_state(app)
+        .and_then(|parsed| {
+            parsed
+                .get("apiConfig")
+                .and_then(|v| v.get("sourceUploadMaxMb"))
+                .and_then(Value::as_u64)
+        })
+        .unwrap_or(DEFAULT_SOURCE_UPLOAD_MAX_MB)
+        .clamp(1, HARD_MAX_SOURCE_UPLOAD_MB)
+}
+
+fn api_source_upload_auto_ingest(app: &AppHandle) -> bool {
+    let Some(parsed) = load_app_state(app) else {
+        return true;
+    };
+    parsed
+        .get("apiConfig")
+        .and_then(|v| v.get("sourceUploadAutoIngest"))
+        .and_then(Value::as_bool)
+        .unwrap_or(true)
 }
 
 fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
@@ -3112,6 +3239,546 @@ fn invalidate_graph_cache(project_path: &str) {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SourceUploadJsonRequest {
+    filename: String,
+    #[serde(default, alias = "folder")]
+    subdir: Option<String>,
+    #[serde(default)]
+    content: Option<String>,
+    #[serde(default, alias = "content_base64")]
+    content_base64: Option<String>,
+    #[serde(default)]
+    overwrite: Option<bool>,
+    #[serde(default, alias = "autoIngest", alias = "trigger_ingest")]
+    trigger_ingest: Option<bool>,
+}
+
+struct ParsedSourceUpload {
+    filename: String,
+    subdir: Option<String>,
+    bytes: Vec<u8>,
+    overwrite: Option<bool>,
+    trigger_ingest: Option<bool>,
+}
+
+fn has_illegal_path_chars(segment: &str) -> bool {
+    segment.chars().any(|c| {
+        c == '\0'
+            || c == '/'
+            || c == '\\'
+            || c == ':'
+            || c == '<'
+            || c == '>'
+            || c == '"'
+            || c == '|'
+            || c == '?'
+            || c == '*'
+            || c.is_control()
+    })
+}
+
+fn sanitize_source_filename(raw: &str) -> Result<String, String> {
+    let name = raw.trim();
+    if name.is_empty() {
+        return Err("filename is required".to_string());
+    }
+    if name.len() > 200 {
+        return Err("filename is too long (max 200 bytes)".to_string());
+    }
+    if name == "." || name == ".." || name.starts_with('.') {
+        return Err("hidden or relative filenames are not allowed".to_string());
+    }
+    if has_illegal_path_chars(name) {
+        return Err("filename contains illegal path characters".to_string());
+    }
+    Ok(name.to_string())
+}
+
+fn sanitize_source_subdir(raw: &str) -> Result<String, String> {
+    let normalized = raw.trim().replace('\\', "/");
+    let trimmed = normalized.trim_matches('/');
+    let stripped = trimmed
+        .strip_prefix("raw/sources/")
+        .or_else(|| trimmed.strip_prefix("raw/sources"))
+        .unwrap_or(trimmed)
+        .trim_matches('/');
+    if stripped.is_empty() {
+        return Ok(String::new());
+    }
+    let mut clean_segments = Vec::new();
+    for segment in stripped.split('/') {
+        let seg = segment.trim();
+        if seg.is_empty() || seg == "." || seg == ".." || seg.starts_with('.') {
+            return Err(format!("invalid subdir segment: '{segment}'"));
+        }
+        if seg.len() > 120 {
+            return Err("subdir segment is too long".to_string());
+        }
+        if has_illegal_path_chars(seg) {
+            return Err(format!("subdir segment contains illegal characters: '{seg}'"));
+        }
+        clean_segments.push(seg.to_string());
+    }
+    if clean_segments.len() > MAX_SOURCE_UPLOAD_SUBDIR_DEPTH {
+        return Err(format!(
+            "subdir exceeds maximum depth of {MAX_SOURCE_UPLOAD_SUBDIR_DEPTH}"
+        ));
+    }
+    Ok(clean_segments.join("/"))
+}
+
+fn extract_multipart_boundary(content_type: &str) -> Option<String> {
+    for part in content_type.split(';').skip(1) {
+        let trimmed = part.trim();
+        if let Some(rest) = trimmed
+            .strip_prefix("boundary=")
+            .or_else(|| trimmed.strip_prefix("BOUNDARY="))
+        {
+            let value = rest.trim().trim_matches('"').trim();
+            if !value.is_empty() {
+                return Some(value.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn find_bytes(haystack: &[u8], needle: &[u8], start: usize) -> Option<usize> {
+    if needle.is_empty() || start >= haystack.len() || needle.len() > haystack.len() - start {
+        return None;
+    }
+    haystack[start..]
+        .windows(needle.len())
+        .position(|w| w == needle)
+        .map(|pos| start + pos)
+}
+
+fn parse_content_disposition_param(header_value: &str, key: &str) -> Option<String> {
+    let prefix = format!("{key}=");
+    for part in header_value.split(';').skip(1) {
+        let trimmed = part.trim();
+        if trimmed.len() >= prefix.len()
+            && trimmed[..prefix.len()].eq_ignore_ascii_case(&prefix)
+        {
+            let raw_val = trimmed[prefix.len()..].trim();
+            let unquoted = raw_val
+                .strip_prefix('"')
+                .and_then(|s| s.strip_suffix('"'))
+                .unwrap_or(raw_val);
+            return Some(unquoted.to_string());
+        }
+    }
+    None
+}
+
+fn parse_bool_field(value: &str) -> Option<bool> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "true" | "1" | "yes" | "on" => Some(true),
+        "false" | "0" | "no" | "off" => Some(false),
+        _ => None,
+    }
+}
+
+fn parse_multipart_source_upload(
+    body: &[u8],
+    boundary: &str,
+) -> Result<ParsedSourceUpload, String> {
+    let delimiter = format!("--{boundary}").into_bytes();
+    let mut pos = find_bytes(body, &delimiter, 0)
+        .ok_or_else(|| "Invalid multipart body: boundary not found".to_string())?;
+
+    let mut file_bytes: Option<Vec<u8>> = None;
+    let mut file_header_name: Option<String> = None;
+    let mut explicit_filename: Option<String> = None;
+    let mut subdir: Option<String> = None;
+    let mut overwrite: Option<bool> = None;
+    let mut trigger_ingest: Option<bool> = None;
+
+    loop {
+        pos += delimiter.len();
+        if pos + 2 <= body.len() && &body[pos..pos + 2] == b"--" {
+            break;
+        }
+        if pos + 2 <= body.len() && &body[pos..pos + 2] == b"\r\n" {
+            pos += 2;
+        } else if pos < body.len() && body[pos] == b'\n' {
+            pos += 1;
+        } else {
+            return Err("Invalid multipart body: malformed boundary line ending".to_string());
+        }
+
+        let (header_end, body_start) = if let Some(idx) = find_bytes(body, b"\r\n\r\n", pos) {
+            (idx, idx + 4)
+        } else if let Some(idx) = find_bytes(body, b"\n\n", pos) {
+            (idx, idx + 2)
+        } else {
+            return Err("Invalid multipart body: missing part headers".to_string());
+        };
+
+        let next_delim = find_bytes(body, &delimiter, body_start)
+            .ok_or_else(|| "Invalid multipart body: unterminated part".to_string())?;
+
+        let mut part_end = next_delim;
+        if part_end >= body_start + 2 && &body[part_end - 2..part_end] == b"\r\n" {
+            part_end -= 2;
+        } else if part_end >= body_start + 1 && body[part_end - 1] == b'\n' {
+            part_end -= 1;
+        }
+
+        let header_text = String::from_utf8_lossy(&body[pos..header_end]);
+        let mut field_name: Option<String> = None;
+        let mut part_filename: Option<String> = None;
+        for line in header_text.lines() {
+            if let Some((k, v)) = line.split_once(':') {
+                if k.trim().eq_ignore_ascii_case("content-disposition") {
+                    field_name = parse_content_disposition_param(v, "name");
+                    part_filename = parse_content_disposition_param(v, "filename");
+                }
+            }
+        }
+
+        let part_data = &body[body_start..part_end];
+        if let Some(name) = field_name.as_deref() {
+            match name {
+                "file" => {
+                    file_bytes = Some(part_data.to_vec());
+                    if let Some(fname) = part_filename {
+                        // Strip any client-side directory prefix in multipart filename
+                        let base = fname
+                            .rsplit(['/', '\\'])
+                            .next()
+                            .unwrap_or(&fname)
+                            .to_string();
+                        if !base.trim().is_empty() {
+                            file_header_name = Some(base);
+                        }
+                    }
+                }
+                "filename" => {
+                    let s = String::from_utf8_lossy(part_data).trim().to_string();
+                    if !s.is_empty() {
+                        explicit_filename = Some(s);
+                    }
+                }
+                "subdir" | "folder" => {
+                    let s = String::from_utf8_lossy(part_data).trim().to_string();
+                    subdir = Some(s);
+                }
+                "overwrite" => {
+                    overwrite = parse_bool_field(&String::from_utf8_lossy(part_data));
+                }
+                "triggerIngest" | "trigger_ingest" | "autoIngest" => {
+                    trigger_ingest = parse_bool_field(&String::from_utf8_lossy(part_data));
+                }
+                _ => {}
+            }
+        }
+
+        pos = next_delim;
+    }
+
+    let bytes = file_bytes.ok_or_else(|| "multipart field 'file' is required".to_string())?;
+    let filename = explicit_filename
+        .or(file_header_name)
+        .ok_or_else(|| "filename is required (provide in multipart file header or 'filename' field)".to_string())?;
+
+    Ok(ParsedSourceUpload {
+        filename,
+        subdir,
+        bytes,
+        overwrite,
+        trigger_ingest,
+    })
+}
+
+fn parse_source_upload_payload(
+    raw_body: &[u8],
+    headers: &[(String, String)],
+) -> Result<ParsedSourceUpload, String> {
+    let content_type = headers
+        .iter()
+        .find(|(k, _)| k == "content-type")
+        .map(|(_, v)| v.as_str())
+        .unwrap_or("");
+
+    if content_type
+        .to_ascii_lowercase()
+        .starts_with("multipart/form-data")
+    {
+        let boundary = extract_multipart_boundary(content_type)
+            .ok_or_else(|| "Missing multipart boundary in Content-Type header".to_string())?;
+        return parse_multipart_source_upload(raw_body, &boundary);
+    }
+
+    let text = std::str::from_utf8(raw_body)
+        .map_err(|_| "JSON request body must be valid UTF-8".to_string())?;
+    let req: SourceUploadJsonRequest =
+        serde_json::from_str(text).map_err(|e| format!("Invalid JSON body: {e}"))?;
+
+    let bytes = if let Some(b64) = req.content_base64 {
+        use base64::Engine as _;
+        let cleaned: String = b64.chars().filter(|c| !c.is_whitespace()).collect();
+        base64::engine::general_purpose::STANDARD
+            .decode(cleaned)
+            .map_err(|e| format!("Invalid base64 in contentBase64: {e}"))?
+    } else if let Some(content) = req.content {
+        content.into_bytes()
+    } else {
+        return Err("Either 'content' or 'contentBase64' is required".to_string());
+    };
+
+    Ok(ParsedSourceUpload {
+        filename: req.filename,
+        subdir: req.subdir,
+        bytes,
+        overwrite: req.overwrite,
+        trigger_ingest: req.trigger_ingest,
+    })
+}
+
+fn handle_source_folders(app: &AppHandle, project_id: &str) -> ApiResponse {
+    let project = match resolve_project(app, project_id) {
+        Ok(project) => project,
+        Err(e) => return err(404, e),
+    };
+    let sources_root = Path::new(&project.path).join("raw").join("sources");
+    let mut folder_counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut root_file_count: usize = 0;
+
+    if sources_root.is_dir() {
+        for entry in WalkDir::new(&sources_root)
+            .min_depth(1)
+            .max_depth(MAX_SOURCE_UPLOAD_SUBDIR_DEPTH + 1)
+            .into_iter()
+            .filter_entry(|e| {
+                let name = e.file_name().to_string_lossy();
+                !name.starts_with('.')
+            })
+            .flatten()
+        {
+            let Ok(rel) = entry.path().strip_prefix(&sources_root) else {
+                continue;
+            };
+            let rel_str = rel.to_string_lossy().replace('\\', "/");
+            if entry.file_type().is_dir() {
+                if folder_counts.len() < MAX_SOURCE_FOLDERS_LIST {
+                    folder_counts.entry(rel_str).or_insert(0);
+                }
+            } else if entry.file_type().is_file() {
+                match rel.parent() {
+                    Some(parent) if !parent.as_os_str().is_empty() => {
+                        let parent_str = parent.to_string_lossy().replace('\\', "/");
+                        if let Some(count) = folder_counts.get_mut(&parent_str) {
+                            *count += 1;
+                        } else if folder_counts.len() < MAX_SOURCE_FOLDERS_LIST {
+                            folder_counts.insert(parent_str, 1);
+                        }
+                    }
+                    _ => {
+                        root_file_count += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    let folders: Vec<Value> = folder_counts
+        .into_iter()
+        .map(|(rel_path, file_count)| {
+            let name = rel_path
+                .rsplit('/')
+                .next()
+                .unwrap_or(&rel_path)
+                .to_string();
+            json!({
+                "path": rel_path,
+                "name": name,
+                "fileCount": file_count,
+            })
+        })
+        .collect();
+
+    ok(json!({
+        "ok": true,
+        "projectId": project.id,
+        "baseDir": "raw/sources",
+        "uploadEnabled": api_source_upload_enabled(app),
+        "defaultSubdir": api_source_upload_default_subdir(app),
+        "allowCreateSubdir": api_source_upload_allow_create_subdir(app),
+        "allowOverwrite": api_source_upload_allow_overwrite(app),
+        "maxSizeMb": api_source_upload_max_mb(app),
+        "autoIngest": api_source_upload_auto_ingest(app),
+        "rootFileCount": root_file_count,
+        "folders": folders,
+    }))
+}
+
+fn handle_source_upload_request(
+    app: &AppHandle,
+    project_id: &str,
+    query: &str,
+    raw_body: &[u8],
+    headers: &[(String, String)],
+) -> ApiResponse {
+    if !api_enabled(app) {
+        return err(503, "API server is disabled in Settings → API Server");
+    }
+    // Uploading source files always requires a valid Bearer/API token,
+    // even when read-oriented endpoints allow unauthenticated access.
+    if !is_token_authorized(app, query, headers) {
+        return err(401, "Unauthorized");
+    }
+    if !api_source_upload_enabled(app) {
+        return err(
+            403,
+            "Source upload is disabled in Settings → API + MCP",
+        );
+    }
+
+    let project = match resolve_project(app, project_id) {
+        Ok(project) => project,
+        Err(e) => return err(404, e),
+    };
+
+    let parsed = match parse_source_upload_payload(raw_body, headers) {
+        Ok(parsed) => parsed,
+        Err(e) => return err(400, e),
+    };
+
+    let max_mb = api_source_upload_max_mb(app);
+    let max_bytes = max_mb as usize * 1024 * 1024;
+    if parsed.bytes.len() > max_bytes {
+        return err(
+            413,
+            format!(
+                "File size ({} bytes) exceeds configured limit of {} MB",
+                parsed.bytes.len(),
+                max_mb
+            ),
+        );
+    }
+
+    let filename = match sanitize_source_filename(&parsed.filename) {
+        Ok(name) => name,
+        Err(e) => return err(400, e),
+    };
+
+    let raw_subdir = match parsed.subdir {
+        Some(ref s) if !s.trim().is_empty() => s.clone(),
+        _ => api_source_upload_default_subdir(app),
+    };
+    let subdir = match sanitize_source_subdir(&raw_subdir) {
+        Ok(dir) => dir,
+        Err(e) => return err(400, e),
+    };
+
+    let sources_root = Path::new(&project.path).join("raw").join("sources");
+    let target_dir = if subdir.is_empty() {
+        sources_root.clone()
+    } else {
+        sources_root.join(&subdir)
+    };
+
+    let subdir_existed = target_dir.is_dir();
+    if !subdir_existed && !subdir.is_empty() && !api_source_upload_allow_create_subdir(app) {
+        return err(
+            403,
+            format!(
+                "Subdirectory '{subdir}' does not exist and creating new subdirectories is disabled in Settings"
+            ),
+        );
+    }
+
+    if let Err(e) = fs::create_dir_all(&target_dir) {
+        return err(500, format!("Failed to create target directory: {e}"));
+    }
+
+    let dest_abs = target_dir.join(&filename);
+    let existed_before = dest_abs.exists();
+    if existed_before {
+        if !api_source_upload_allow_overwrite(app) {
+            return err(
+                409,
+                format!("File '{filename}' already exists and overwrite is disabled in Settings"),
+            );
+        }
+        if !parsed.overwrite.unwrap_or(false) {
+            return err(
+                409,
+                format!("File '{filename}' already exists; pass overwrite=true to replace"),
+            );
+        }
+    }
+
+    let tmp_name = format!(".upload-{}.tmp", Uuid::new_v4());
+    let tmp_abs = target_dir.join(tmp_name);
+    if let Err(e) = fs::write(&tmp_abs, &parsed.bytes) {
+        return err(500, format!("Failed to write uploaded file: {e}"));
+    }
+    if existed_before {
+        let _ = fs::remove_file(&dest_abs);
+    }
+    if let Err(e) = fs::rename(&tmp_abs, &dest_abs) {
+        let _ = fs::remove_file(&tmp_abs);
+        return err(500, format!("Failed to finalize uploaded file: {e}"));
+    }
+
+    // Immediately update SAG2 fast index for the newly uploaded source file.
+    crate::sag_index::on_source_file_added(&dest_abs);
+    invalidate_graph_cache(&project.path);
+
+    let rel_path = if subdir.is_empty() {
+        format!("raw/sources/{filename}")
+    } else {
+        format!("raw/sources/{subdir}/{filename}")
+    };
+
+    let _ = app.emit(
+        "arkmind:source-uploaded",
+        json!({
+            "projectId": project.id,
+            "path": rel_path,
+            "subdir": subdir,
+            "filename": filename,
+            "bytes": parsed.bytes.len(),
+        }),
+    );
+
+    let should_ingest = parsed
+        .trigger_ingest
+        .unwrap_or_else(|| api_source_upload_auto_ingest(app));
+    if should_ingest {
+        let app_clone = app.clone();
+        let pid = project.id.clone();
+        let ppath = project.path.clone();
+        let watch_cfg = load_source_watch_config(app, &project.id);
+        thread::spawn(move || {
+            let _ = commands::file_sync::rescan_project_files(
+                app_clone,
+                pid,
+                ppath,
+                watch_cfg,
+                None,
+            );
+        });
+    }
+
+    ok(json!({
+        "ok": true,
+        "projectId": project.id,
+        "path": rel_path,
+        "subdir": subdir,
+        "filename": filename,
+        "bytes": parsed.bytes.len(),
+        "existedBefore": existed_before,
+        "createdSubdir": !subdir_existed && !subdir.is_empty(),
+        "sagIndexed": true,
+        "ingestTriggered": should_ingest,
+    }))
+}
+
 fn handle_rescan(app: &AppHandle, project_id: &str) -> ApiResponse {
     let project = match resolve_project(app, project_id) {
         Ok(project) => project,
@@ -4321,5 +4988,37 @@ mod tests {
         assert_eq!(config.model, "live-model");
         assert_eq!(config.api_key, "live-secret");
         assert_eq!(config.custom_endpoint, "https://live.example/v1");
+    }
+
+    #[test]
+    fn sanitize_source_upload_paths_blocks_traversal_and_normalizes() {
+        assert_eq!(sanitize_source_filename("report.md").unwrap(), "report.md");
+        assert!(sanitize_source_filename("../secret.md").is_err());
+        assert!(sanitize_source_filename(".env").is_err());
+        assert!(sanitize_source_filename("a/b.md").is_err());
+
+        assert_eq!(sanitize_source_subdir("工作日报").unwrap(), "工作日报");
+        assert_eq!(
+            sanitize_source_subdir("raw/sources/技术文档\\架构/").unwrap(),
+            "技术文档/架构"
+        );
+        assert_eq!(sanitize_source_subdir("").unwrap(), "");
+        assert!(sanitize_source_subdir("../outside").is_err());
+        assert!(sanitize_source_subdir(".llm-wiki").is_err());
+        assert!(sanitize_source_subdir("C:/Windows").is_err());
+    }
+
+    #[test]
+    fn multipart_source_upload_parses_file_and_fields() {
+        let boundary = "----TestBoundary123";
+        let payload = format!(
+            "--{b}\r\nContent-Disposition: form-data; name=\"subdir\"\r\n\r\n技术资料/架构\r\n--{b}\r\nContent-Disposition: form-data; name=\"overwrite\"\r\n\r\ntrue\r\n--{b}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"spec.md\"\r\nContent-Type: text/markdown\r\n\r\n# Hello\nWorld\r\n--{b}--\r\n",
+            b = boundary
+        );
+        let parsed = parse_multipart_source_upload(payload.as_bytes(), boundary).unwrap();
+        assert_eq!(parsed.filename, "spec.md");
+        assert_eq!(parsed.subdir.as_deref(), Some("技术资料/架构"));
+        assert_eq!(parsed.overwrite, Some(true));
+        assert_eq!(parsed.bytes, b"# Hello\nWorld");
     }
 }

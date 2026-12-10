@@ -236,6 +236,18 @@ function initialDraft(
     apiAllowLanAccess: apiConfig.allowLanAccess,
     apiMcpEnabled: apiConfig.mcpEnabled,
     apiToken: apiConfig.token,
+    apiSourceUploadEnabled: apiConfig.sourceUploadEnabled === true,
+    apiSourceUploadDefaultSubdir:
+      typeof apiConfig.sourceUploadDefaultSubdir === "string"
+        ? apiConfig.sourceUploadDefaultSubdir
+        : "远程上传",
+    apiSourceUploadAllowCreateSubdir: apiConfig.sourceUploadAllowCreateSubdir !== false,
+    apiSourceUploadAllowOverwrite: apiConfig.sourceUploadAllowOverwrite === true,
+    apiSourceUploadMaxMb:
+      typeof apiConfig.sourceUploadMaxMb === "number" && Number.isFinite(apiConfig.sourceUploadMaxMb)
+        ? Math.min(100, Math.max(1, Math.round(apiConfig.sourceUploadMaxMb)))
+        : 20,
+    apiSourceUploadAutoIngest: apiConfig.sourceUploadAutoIngest !== false,
     autostart: generalConfig.autostart,
     closeBehavior: generalConfig.closeBehavior,
     uiLanguage,
@@ -502,6 +514,12 @@ export function SettingsView({ onSwitchProject }: { onSwitchProject?: () => void
       allowLanAccess: draft.apiAllowLanAccess,
       mcpEnabled: draft.apiMcpEnabled,
       token: draft.apiToken.trim(),
+      sourceUploadEnabled: draft.apiSourceUploadEnabled,
+      sourceUploadDefaultSubdir: draft.apiSourceUploadDefaultSubdir.trim(),
+      sourceUploadAllowCreateSubdir: draft.apiSourceUploadAllowCreateSubdir,
+      sourceUploadAllowOverwrite: draft.apiSourceUploadAllowOverwrite,
+      sourceUploadMaxMb: Math.min(100, Math.max(1, Math.round(Number(draft.apiSourceUploadMaxMb) || 20))),
+      sourceUploadAutoIngest: draft.apiSourceUploadAutoIngest,
     }
     const newGeneralConfig = {
       autostart: draft.autostart,

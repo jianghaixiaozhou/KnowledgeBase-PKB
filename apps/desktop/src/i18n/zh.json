@@ -903,6 +903,8 @@
         "endpointBulkResolveNote": "批量解决 Review 项。JSON body：{ ids, action? }。返回 { resolved, notFound, count }。",
         "endpointSearchNote": "JSON body：{ query, topK?, includeContent?, queryEmbedding? }。配置嵌入后使用统一的关键词 + 向量检索。",
         "endpointGraphNote": "?q=…&nodeType=…&limit=N —— 基于 wiki/*.md 的双链图谱。",
+        "endpointSourceFoldersNote": "列出 raw/sources/ 下已有子目录及文件数、默认目录与上传策略（建议上传前先查询）。",
+        "endpointSourceUploadNote": "上传原始源文件到 raw/sources/（支持 JSON 文本/Base64 或 multipart 二进制，自动更新 SAG2 索引）。始终需要 Token。",
         "endpointRescanNote": "使用你的资料文件夹监控配置触发后端重新扫描。",
         "endpointEmbedPageNote": "为一个已有的 wiki/*.md 页面建立向量索引。JSON body：{ path, force? }。返回 revision 和写入的分块数量。始终需要 Token。",
         "endpointChatNote": "Agent 对话。默认返回 JSON；使用 stream: true 或 Accept: text/event-stream 可启用 SSE 流式输出。此接口始终需要 Token。",

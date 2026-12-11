@@ -228,7 +228,7 @@ fn process_request(app: AppHandle, mut request: tiny_http::Request) {
         .collect();
 
     let (path, query) = split_url(&url);
-    let max_body_bytes = body_limit_for_request(&app, &method, &path);
+    let max_body_bytes = body_limit_for_request_with_app(&app, &method, &url);
     let raw_body = match read_body_bytes(&mut request, max_body_bytes) {
         Ok(bytes) => bytes,
         Err(err) => {
@@ -577,8 +577,25 @@ fn wants_streaming_chat(
     }
 }
 
-fn body_limit_for_request(app: &AppHandle, method: &Method, path: &str) -> usize {
-    let parts = api_path_parts(path);
+fn source_upload_body_limit_for_mb(max_mb: u64) -> usize {
+    let max_bytes = max_mb.clamp(1, HARD_MAX_SOURCE_UPLOAD_MB) as usize * 1024 * 1024;
+    // Allow base64 JSON expansion (~4/3) or multipart framing overhead;
+    // decoded file bytes are strictly checked against max_bytes later.
+    max_bytes.saturating_mul(4) / 3 + 2 * 1024 * 1024
+}
+
+fn body_limit_for_request_with_app(app: &AppHandle, method: &Method, url: &str) -> usize {
+    let (path, _) = split_url(url);
+    let parts = api_path_parts(&path);
+    if method == &Method::Post && matches!(parts.as_deref(), Some(["projects", _, "sources", "upload"])) {
+        return source_upload_body_limit_for_mb(api_source_upload_max_mb(app));
+    }
+    body_limit_for_request(method, url)
+}
+
+fn body_limit_for_request(method: &Method, url: &str) -> usize {
+    let (path, _) = split_url(url);
+    let parts = api_path_parts(&path);
     if method != &Method::Post {
         return MAX_BODY_BYTES;
     }
@@ -586,10 +603,7 @@ fn body_limit_for_request(app: &AppHandle, method: &Method, path: &str) -> usize
         Some(["projects", _, "chat"]) => MAX_CHAT_BODY_BYTES,
         Some(["projects", _, "pages", "write"]) => MAX_PAGE_WRITE_BODY_BYTES,
         Some(["projects", _, "sources", "upload"]) => {
-            let max_bytes = api_source_upload_max_mb(app) as usize * 1024 * 1024;
-            // Allow base64 JSON expansion (~4/3) or multipart framing overhead;
-            // decoded file bytes are strictly checked against max_bytes later.
-            max_bytes.saturating_mul(4) / 3 + 2 * 1024 * 1024
+            source_upload_body_limit_for_mb(DEFAULT_SOURCE_UPLOAD_MAX_MB)
         }
         _ => MAX_BODY_BYTES,
     }

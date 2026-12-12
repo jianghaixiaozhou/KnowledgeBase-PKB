@@ -1077,20 +1077,10 @@ fn normalize_path(path: &str) -> String {
 }
 
 fn handle_files(app: &AppHandle, project_id: &str, query: &str) -> ApiResponse {
-    let started_at = Instant::now();
     let project = match resolve_project(app, project_id) {
         Ok(project) => project,
         Err(e) => return err(404, e),
     };
-    let idem_key = header_idempotency_key(headers);
-    let idem_cache_key = idem_key
-        .as_ref()
-        .map(|k| format!("upload:{}:{k}", project.id));
-    if let Some(ref ck) = idem_cache_key {
-        if let Some(cached) = idempotency_lookup(ck) {
-            return ok(cached);
-        }
-    }
     let params = parse_query(query);
     let root = params.get("root").map(String::as_str).unwrap_or("wiki");
     let recursive = params
@@ -3804,10 +3794,20 @@ fn handle_source_upload_request(
         );
     }
 
+    let started_at = Instant::now();
     let project = match resolve_project(app, project_id) {
         Ok(project) => project,
         Err(e) => return err(404, e),
     };
+    let idem_key = header_idempotency_key(headers);
+    let idem_cache_key = idem_key
+        .as_ref()
+        .map(|k| format!("upload:{}:{k}", project.id));
+    if let Some(ref ck) = idem_cache_key {
+        if let Some(cached) = idempotency_lookup(ck) {
+            return ok(cached);
+        }
+    }
 
     let parsed = match parse_source_upload_payload(raw_body, headers) {
         Ok(parsed) => parsed,

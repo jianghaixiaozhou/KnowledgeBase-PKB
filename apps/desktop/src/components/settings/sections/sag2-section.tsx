@@ -22,11 +22,17 @@ import { useReviewStore } from "@/stores/review-store"
 import { loadReviewItems } from "@/lib/persist"
 import { refreshProjectFileTree } from "@/lib/project-file-tree-refresh"
 import {
+  AUTONOMOUS_GOVERNANCE_INTERVAL_OPTIONS,
+  computeNextRunLabel,
+  loadAutonomousGovernanceStatus,
+  runAutonomousGovernanceCycle,
+  type AutonomousGovernanceStatus,
+} from "@/lib/autonomous-governance"
+import {
   deleteExtractionRule,
   extractAllSources,
   getAttentionReport,
   getAutoPilotStatus,
-  runAutoPilotNow,
   getSagConfig,
   getSagIndexStatus,
   listExtractionRules,
@@ -66,7 +72,9 @@ const DEFAULT_CONFIG: SagSearchConfig = {
   autoEvolveExtractionRules: true,
   autoRuleVolumeThreshold: 5,
   autoPilotEnabled: false,
-  autoPilotIntervalMins: 30,
+  autoPilotIntervalMins: 1440,
+  autoPilotSemanticLint: true,
+  autoPilotAutoFix: true,
 }
 
 const JEV_PRESETS = [
@@ -102,7 +110,9 @@ export function Sag2Section() {
   const [rules, setRules] = useState<ExtractionRule[]>([])
   const [report, setReport] = useState<SagAttentionReport | null>(null)
   const [autoPilot, setAutoPilot] = useState<AutoPilotStatus | null>(null)
+  const [autoGovStatus, setAutoGovStatus] = useState<AutonomousGovernanceStatus | null>(null)
   const [runningAutoPilot, setRunningAutoPilot] = useState(false)
+  const [autoPilotStep, setAutoPilotStep] = useState<string>("")
 
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -123,18 +133,20 @@ export function Sag2Section() {
     if (!projectPath) return
     setLoading(true)
     try {
-      const [cfg, st, rl, rpt, ap] = await Promise.all([
+      const [cfg, st, rl, rpt, ap, ag] = await Promise.all([
         getSagConfig(projectPath),
         getSagIndexStatus(projectPath).catch(() => null),
         listExtractionRules(projectPath).catch(() => []),
         getAttentionReport(projectPath).catch(() => null),
         getAutoPilotStatus(projectPath).catch(() => null),
+        loadAutonomousGovernanceStatus(projectPath).catch(() => null),
       ])
       setConfig(cfg)
       setStatus(st)
       setRules(rl)
       setReport(rpt)
       setAutoPilot(ap)
+      setAutoGovStatus(ag)
     } catch (err) {
       setFeedback({ kind: "err", text: `加载 SAG2 配置失败：${String(err)}` })
     } finally {
@@ -177,16 +189,22 @@ export function Sag2Section() {
   const handleRunAutoPilotNow = async () => {
     if (!projectPath) return
     setRunningAutoPilot(true)
+    setAutoPilotStep("正在启动全自动治理（待审消化 + 结构修复 + LLM 语义检查）...")
     setFeedback(null)
     try {
-      const res = await runAutoPilotNow(projectPath)
-      setFeedback({ kind: "ok", text: res.message })
+      const { status: govStatus, backendReport } = await runAutonomousGovernanceCycle(projectPath, {
+        onProgress: (step) => setAutoPilotStep(step),
+      })
+      setAutoGovStatus(govStatus)
+      const parts = [backendReport?.message, govStatus.lastMessage].filter(Boolean)
+      setFeedback({ kind: "ok", text: parts.join(" ｜ ") || "全自动治理已完成" })
       await syncReviewsAfterAutoPilot()
       await loadAll()
     } catch (err) {
       setFeedback({ kind: "err", text: `全自动托管执行失败：${String(err)}` })
     } finally {
       setRunningAutoPilot(false)
+      setAutoPilotStep("")
     }
   }
 
@@ -379,7 +397,7 @@ export function Sag2Section() {
               <span>全自动治理与审核托管（Auto-Pilot）</span>
             </div>
             <p className="text-xs text-muted-foreground leading-relaxed">
-              打开总开关后无需人工干预：系统将按周期（及每次手机日报同步落盘后）自动提取新资料、自动写入高共现 [[wikilink]]、自动消化待审核队列并为高频知识盲区生成草稿页。
+              打开总开关后完全免人工值守：系统将按设定周期自动完成待审核事项消化、结构断链/孤页修复、LLM 语义检查与自动修订、高共现 [[wikilink]] 连边以及高频盲区草稿补全。
             </p>
           </div>
           <ToggleSwitch
@@ -389,29 +407,59 @@ export function Sag2Section() {
           />
         </div>
 
+        <div className="flex flex-wrap items-center gap-4 border-t border-border/70 pt-3 text-xs">
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={config.autoPilotSemanticLint !== false}
+              onChange={(e) => {
+                const next = { ...config, autoPilotSemanticLint: e.target.checked }
+                setConfig(next)
+                void handleSaveConfig(next)
+              }}
+              className="rounded border-input"
+            />
+            <span>定时自动执行 LLM 语义检查</span>
+          </label>
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={config.autoPilotAutoFix !== false}
+              onChange={(e) => {
+                const next = { ...config, autoPilotAutoFix: e.target.checked }
+                setConfig(next)
+                void handleSaveConfig(next)
+              }}
+              className="rounded border-input"
+            />
+            <span>自动修复结构/语义问题并消化待审事项</span>
+          </label>
+        </div>
+
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/70 pt-3">
           <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
             <span>巡检周期：</span>
             <select
               className="rounded-md border bg-background px-2 py-1 text-xs text-foreground"
-              value={config.autoPilotIntervalMins ?? 30}
+              value={config.autoPilotIntervalMins ?? 1440}
               onChange={(e) => {
-                const mins = Number(e.target.value) || 30
+                const mins = Number(e.target.value) || 1440
                 const next = { ...config, autoPilotIntervalMins: mins }
                 setConfig(next)
                 void handleSaveConfig(next)
               }}
             >
-              <option value={15}>每 15 分钟</option>
-              <option value={30}>每 30 分钟（推荐）</option>
-              <option value={60}>每 1 小时</option>
-              <option value={360}>每 6 小时</option>
+              {AUTONOMOUS_GOVERNANCE_INTERVAL_OPTIONS.map((opt) => (
+                <option key={opt.mins} value={opt.mins}>
+                  {opt.label}
+                </option>
+              ))}
             </select>
             <span>
-              累计托管 <strong className="text-foreground">{autoPilot?.totalRuns ?? 0}</strong> 次
-              {" · "}自动消化审核 <strong className="text-foreground">{autoPilot?.totalReviewsResolved ?? 0}</strong> 项
-              {" · "}自动连边 <strong className="text-foreground">{autoPilot?.totalLinksApplied ?? 0}</strong> 处
-              {" · "}盲区草稿 <strong className="text-foreground">{autoPilot?.totalDraftsCreated ?? 0}</strong> 篇
+              累计托管 <strong className="text-foreground">{Math.max(autoPilot?.totalRuns ?? 0, autoGovStatus?.totalRuns ?? 0)}</strong> 次
+              {" · "}消化待审 <strong className="text-foreground">{Math.max(autoPilot?.totalReviewsResolved ?? 0, autoGovStatus?.totalReviewsResolved ?? 0)}</strong> 项
+              {" · "}结构修复 <strong className="text-foreground">{autoGovStatus?.totalStructuralFixed ?? 0}</strong>
+              {" · "}LLM 语义修复 <strong className="text-foreground">{autoGovStatus?.totalSemanticFixed ?? 0}</strong>
             </span>
           </div>
           <Button
@@ -422,13 +470,19 @@ export function Sag2Section() {
             className="gap-1.5"
           >
             <Play className="h-3.5 w-3.5" />
-            {runningAutoPilot ? "正在自动托管..." : "立即托管一次"}
+            {runningAutoPilot ? "正在全面治理..." : "立即全自动治理"}
           </Button>
         </div>
-        {autoPilot?.lastRunAt && (
+        {autoPilotStep && (
+          <div className="text-[11px] font-medium text-primary">{autoPilotStep}</div>
+        )}
+        {(autoGovStatus?.lastRunAt || autoPilot?.lastRunAt) && (
           <div className="text-[11px] text-muted-foreground">
-            上次自动托管：{new Date(autoPilot.lastRunAt).toLocaleString()}
-            {autoPilot.lastMessage ? ` · ${autoPilot.lastMessage}` : ""}
+            上次全面治理：{new Date(autoGovStatus?.lastRunAt ?? autoPilot?.lastRunAt ?? "").toLocaleString()}
+            {config.autoPilotEnabled
+              ? ` · 下次预计：${computeNextRunLabel(autoGovStatus?.lastRunAt ?? autoPilot?.lastRunAt, config.autoPilotIntervalMins)}`
+              : " · 自动定时已关闭"}
+            {autoGovStatus?.lastMessage ? ` · ${autoGovStatus.lastMessage}` : autoPilot?.lastMessage ? ` · ${autoPilot.lastMessage}` : ""}
           </div>
         )}
       </div>

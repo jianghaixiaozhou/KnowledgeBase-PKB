@@ -63,7 +63,7 @@ pub fn load_status(project_path: &Path) -> AutoPilotStatus {
         .and_then(|raw| serde_json::from_str::<AutoPilotStatus>(&raw).ok())
         .unwrap_or_default();
     status.enabled = cfg.auto_pilot_enabled;
-    status.interval_mins = cfg.auto_pilot_interval_mins.clamp(5, 1440);
+    status.interval_mins = cfg.auto_pilot_interval_mins.clamp(5, 10080);
     status
 }
 
@@ -292,13 +292,29 @@ pub fn start_autopilot_loop(app: tauri::AppHandle) {
             if !cfg.auto_pilot_enabled {
                 continue;
             }
-            let wait_secs = cfg.auto_pilot_interval_mins.clamp(5, 1440) * 60;
+            let wait_secs = cfg.auto_pilot_interval_mins.clamp(5, 10080) * 60;
             let key = project_key(&project_path);
             let should_run = {
                 match last_run_map().lock() {
                     Ok(map) => match map.get(&key) {
                         Some(last) => last.elapsed() >= Duration::from_secs(wait_secs),
-                        None => true,
+                        None => {
+                            let persisted = load_status(&project_path);
+                            match persisted
+                                .last_run_at
+                                .as_deref()
+                                .and_then(|ts| chrono::DateTime::parse_from_rfc3339(ts).ok())
+                            {
+                                Some(last_dt) => {
+                                    let elapsed_secs =
+                                        (chrono::Utc::now() - last_dt.with_timezone(&chrono::Utc))
+                                            .num_seconds()
+                                            .max(0) as u64;
+                                    elapsed_secs >= wait_secs
+                                }
+                                None => true,
+                            }
+                        }
                     },
                     Err(_) => false,
                 }

@@ -90,9 +90,15 @@ pub struct SagSearchConfig {
     /// Master switch for hands-free autonomous governance & review resolution (Auto-Pilot).
     #[serde(default)]
     pub auto_pilot_enabled: bool,
-    /// Background Auto-Pilot interval in minutes (default: 30).
+    /// Background Auto-Pilot interval in minutes (default: 1440 = once daily).
     #[serde(default = "default_autopilot_interval_mins")]
     pub auto_pilot_interval_mins: u64,
+    /// Run LLM semantic lint automatically during scheduled governance cycles.
+    #[serde(default = "default_true")]
+    pub auto_pilot_semantic_lint: bool,
+    /// Automatically fix structural & semantic lint findings and resolve handled reviews.
+    #[serde(default = "default_true")]
+    pub auto_pilot_auto_fix: bool,
 }
 
 fn default_true() -> bool {
@@ -129,7 +135,7 @@ fn default_volume_threshold() -> usize {
     5
 }
 fn default_autopilot_interval_mins() -> u64 {
-    30
+    1440
 }
 
 impl Default for SagSearchConfig {
@@ -160,6 +166,8 @@ impl Default for SagSearchConfig {
             auto_rule_volume_threshold: default_volume_threshold(),
             auto_pilot_enabled: false,
             auto_pilot_interval_mins: default_autopilot_interval_mins(),
+            auto_pilot_semantic_lint: true,
+            auto_pilot_auto_fix: true,
         }
     }
 }

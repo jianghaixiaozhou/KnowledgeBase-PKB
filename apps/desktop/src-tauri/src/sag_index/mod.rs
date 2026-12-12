@@ -320,7 +320,7 @@ fn lifecycle_multiplier_for_frontmatter(head: &str, today_ymd: &str) -> f64 {
         let val = v
             .trim()
             .trim_matches('"')
-            .trim_matches(''')
+            .trim_matches('\'')
             .to_ascii_lowercase();
         if key == "status" {
             if matches!(val.as_str(), "deprecated" | "archived" | "obsolete" | "retired") {

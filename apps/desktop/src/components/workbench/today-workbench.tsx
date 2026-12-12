@@ -46,12 +46,22 @@ import {
 import {
   getAttentionReport,
   getAutoPilotStatus,
+  getSagConfig,
   getSagIndexStatus,
-  runKnowledgeGovernance,
+  saveSagConfig,
   type SagAttentionReport,
   type AutoPilotStatus,
   type SagIndexStatus,
+  type SagSearchConfig,
 } from "@/lib/sag-index"
+import {
+  AUTONOMOUS_GOVERNANCE_INTERVAL_OPTIONS,
+  AUTONOMOUS_GOVERNANCE_UPDATED_EVENT,
+  computeNextRunLabel,
+  loadAutonomousGovernanceStatus,
+  runAutonomousGovernanceCycle,
+  type AutonomousGovernanceStatus,
+} from "@/lib/autonomous-governance"
 import { getCloudSyncStatus, runCloudSyncNow, syncTodosNow, type CloudSyncStatus } from "@/lib/cloud-sync"
 import { normalizePath } from "@/lib/path-utils"
 import type { FileNode } from "@/types/wiki"
@@ -125,6 +135,9 @@ export function TodayWorkbench() {
 
   const [attentionReport, setAttentionReport] = useState<SagAttentionReport | null>(null)
   const [autoPilot, setAutoPilot] = useState<AutoPilotStatus | null>(null)
+  const [sagConfig, setSagConfig] = useState<SagSearchConfig | null>(null)
+  const [autoGovStatus, setAutoGovStatus] = useState<AutonomousGovernanceStatus | null>(null)
+  const [governanceStep, setGovernanceStep] = useState<string>("")
   const [sagStatus, setSagStatus] = useState<SagIndexStatus | null>(null)
   const [cloudStatus, setCloudStatus] = useState<CloudSyncStatus | null>(null)
   const [runningGovernance, setRunningGovernance] = useState(false)
@@ -387,17 +400,21 @@ export function TodayWorkbench() {
     showNotice(`已清空自动抓取项，保留 ${getVisibleTodos(next).length} 条手动待办`)
   }
 
-  // Load SAG attention governance, Auto-Pilot, index stats, and cloud sync status
+  // Load SAG attention governance, Auto-Pilot, autonomous governance status, index stats, and cloud sync status
   const loadDashboardMetrics = useCallback(async () => {
     if (!project?.path) return
-    const [attRes, apRes, idxRes, csRes] = await Promise.allSettled([
+    const [attRes, apRes, cfgRes, govRes, idxRes, csRes] = await Promise.allSettled([
       getAttentionReport(project.path),
       getAutoPilotStatus(project.path),
+      getSagConfig(project.path),
+      loadAutonomousGovernanceStatus(project.path),
       getSagIndexStatus(project.path),
       getCloudSyncStatus(project.path),
     ])
     if (attRes.status === "fulfilled") setAttentionReport(attRes.value)
     if (apRes.status === "fulfilled") setAutoPilot(apRes.value)
+    if (cfgRes.status === "fulfilled") setSagConfig(cfgRes.value)
+    if (govRes.status === "fulfilled") setAutoGovStatus(govRes.value)
     if (idxRes.status === "fulfilled") setSagStatus(idxRes.value)
     if (csRes.status === "fulfilled") setCloudStatus(csRes.value)
   }, [project?.path])
@@ -406,21 +423,73 @@ export function TodayWorkbench() {
     void loadDashboardMetrics()
   }, [loadDashboardMetrics, dataVersion])
 
+  useEffect(() => {
+    const onAutoGovUpdated = () => {
+      void loadDashboardMetrics()
+    }
+    window.addEventListener(AUTONOMOUS_GOVERNANCE_UPDATED_EVENT, onAutoGovUpdated)
+    return () => window.removeEventListener(AUTONOMOUS_GOVERNANCE_UPDATED_EVENT, onAutoGovUpdated)
+  }, [loadDashboardMetrics])
+
   const handleRunGovernance = async () => {
     if (!project?.path || runningGovernance) return
     setRunningGovernance(true)
+    setGovernanceStep("正在启动全自动治理（待审消化 + 结构修复 + LLM 语义检查）...")
     try {
-      const res = await runKnowledgeGovernance(project.path)
-      setAttentionReport(res.report)
-      showNotice(
-        `治理完成：新增 ${res.reviewsAdded} 项审阅，自动关联 ${res.linksAutoApplied} 条`,
-      )
+      const { status: govStatus } = await runAutonomousGovernanceCycle(project.path, {
+        onProgress: (step) => setGovernanceStep(step),
+      })
+      setAutoGovStatus(govStatus)
+      showNotice(`全自动治理完成：${govStatus.lastMessage}`)
       bumpDataVersion()
       await loadDashboardMetrics()
     } catch (err) {
       showNotice(`运行治理失败：${String(err)}`)
     } finally {
       setRunningGovernance(false)
+      setGovernanceStep("")
+    }
+  }
+
+  const handleToggleAutoPilotQuick = async () => {
+    if (!project?.path || !sagConfig) return
+    const nextEnabled = !sagConfig.autoPilotEnabled
+    const nextCfg: SagSearchConfig = {
+      ...sagConfig,
+      autoPilotEnabled: nextEnabled,
+      autoGovernanceEnabled: nextEnabled ? true : sagConfig.autoGovernanceEnabled,
+      governanceAutoApplyLinks: nextEnabled ? true : sagConfig.governanceAutoApplyLinks,
+      autoPilotSemanticLint: sagConfig.autoPilotSemanticLint ?? true,
+      autoPilotAutoFix: sagConfig.autoPilotAutoFix ?? true,
+      autoPilotIntervalMins: sagConfig.autoPilotIntervalMins ?? 1440,
+    }
+    try {
+      await saveSagConfig(project.path, nextCfg)
+      setSagConfig(nextCfg)
+      showNotice(
+        nextEnabled
+          ? "已开启全自动定时治理（含待审消化与 LLM 语义自动修复）"
+          : "已切换为手动治理模式",
+      )
+      await loadDashboardMetrics()
+    } catch (err) {
+      showNotice(`切换自动治理失败：${String(err)}`)
+    }
+  }
+
+  const handleChangeGovernanceInterval = async (mins: number) => {
+    if (!project?.path || !sagConfig) return
+    const nextCfg: SagSearchConfig = {
+      ...sagConfig,
+      autoPilotIntervalMins: mins,
+    }
+    try {
+      await saveSagConfig(project.path, nextCfg)
+      setSagConfig(nextCfg)
+      showNotice("已更新自动治理巡检周期")
+      await loadDashboardMetrics()
+    } catch (err) {
+      showNotice(`更新巡检周期失败：${String(err)}`)
     }
   }
 
@@ -979,7 +1048,7 @@ export function TodayWorkbench() {
                   <div>
                     <h2 className="text-sm font-semibold text-foreground">动态治理关注状态</h2>
                     <p className="text-[11px] text-muted-foreground">
-                      SAG 注意力追踪与 Auto-Pilot 自动演化
+                      待审事项消化 · LLM 语义检查 · 定时全自动修复
                     </p>
                   </div>
                 </div>
@@ -994,31 +1063,88 @@ export function TodayWorkbench() {
                   ) : (
                     <Play className="h-3 w-3" />
                   )}
-                  <span>运行治理</span>
+                  <span>{runningGovernance ? "治理修复中..." : "立即全自动治理"}</span>
                 </button>
               </div>
 
-              <div className="border border-border/80 bg-background/80 mt-4 flex items-center justify-between rounded-xl px-3.5 py-2.5">
-                <div className="flex items-center gap-2">
+              <div className="border border-border/80 bg-background/80 mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl px-3.5 py-2.5">
+                <button
+                  type="button"
+                  onClick={() => void handleToggleAutoPilotQuick()}
+                  className="flex items-center gap-2 text-left"
+                  title="点击切换定时全自动治理开关"
+                >
                   <span
                     className={`h-2 w-2 rounded-full ${
-                      autoPilot?.enabled ? "bg-emerald-500" : "bg-muted-foreground/50"
+                      (sagConfig?.autoPilotEnabled ?? autoPilot?.enabled)
+                        ? "bg-emerald-500"
+                        : "bg-muted-foreground/50"
                     }`}
                   />
                   <span className="text-xs font-medium text-foreground">
-                    Auto-Pilot {autoPilot?.enabled ? "自动驾驶运行中" : "手动模式"}
+                    {(sagConfig?.autoPilotEnabled ?? autoPilot?.enabled)
+                      ? "全自动托管运行中"
+                      : "手动模式（点击开启自动修复）"}
                   </span>
+                </button>
+                <div className="flex items-center gap-2">
+                  <select
+                    aria-label="自动治理巡检周期"
+                    value={sagConfig?.autoPilotIntervalMins ?? autoPilot?.intervalMins ?? 1440}
+                    onChange={(e) => void handleChangeGovernanceInterval(Number(e.target.value) || 1440)}
+                    className="rounded-md border border-border bg-card px-2 py-0.5 text-[11px] text-foreground"
+                  >
+                    {AUTONOMOUS_GOVERNANCE_INTERVAL_OPTIONS.map((opt) => (
+                      <option key={opt.mins} value={opt.mins}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => setActiveView("lint")}
+                    className="text-[11px] font-medium text-primary hover:underline"
+                  >
+                    详情 →
+                  </button>
                 </div>
+              </div>
+
+              {governanceStep && (
+                <div className="mt-2.5 rounded-lg border border-primary/25 bg-primary/5 px-3 py-1.5 text-[11px] text-primary">
+                  {governanceStep}
+                </div>
+              )}
+
+              <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                <button
+                  type="button"
+                  onClick={() => setActiveView("review")}
+                  className="bg-background/70 rounded-xl border border-border/80 p-2.5 text-center hover:border-primary/35"
+                >
+                  <div
+                    className={`text-base font-semibold ${
+                      pendingReviews.length > 0
+                        ? "text-amber-600 dark:text-amber-400"
+                        : "text-emerald-600 dark:text-emerald-400"
+                    }`}
+                  >
+                    {pendingReviews.length}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-muted-foreground">待审事项</div>
+                </button>
                 <button
                   type="button"
                   onClick={() => setActiveView("lint")}
-                  className="text-[11px] font-medium text-primary hover:underline"
+                  className="bg-background/70 rounded-xl border border-border/80 p-2.5 text-center hover:border-primary/35"
                 >
-                  管理治理 →
+                  <div className="text-base font-semibold text-emerald-600 dark:text-emerald-400">
+                    {autoGovStatus && autoGovStatus.totalRuns > 0
+                      ? `${autoGovStatus.lastStructuralFixed + autoGovStatus.lastSemanticFixed}/${autoGovStatus.lastStructuralFound + autoGovStatus.lastSemanticFound}`
+                      : "就绪"}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-muted-foreground">语义/结构已修</div>
                 </button>
-              </div>
-
-              <div className="mt-3 grid grid-cols-3 gap-2">
                 <button
                   type="button"
                   onClick={() => setActiveView("lint")}
@@ -1039,16 +1165,6 @@ export function TodayWorkbench() {
                     <span>{attentionReport?.emergingLinks.length ?? 0}</span>
                   </div>
                   <div className="mt-0.5 text-[11px] text-muted-foreground">新兴关联</div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveView("review")}
-                  className="bg-background/70 rounded-xl border border-border/80 p-2.5 text-center hover:border-primary/35"
-                >
-                  <div className="text-base font-semibold text-amber-600 dark:text-amber-400">
-                    {pendingReviews.length}
-                  </div>
-                  <div className="mt-0.5 text-[11px] text-muted-foreground">待审建议</div>
                 </button>
               </div>
 
@@ -1078,9 +1194,20 @@ export function TodayWorkbench() {
                 )}
               </div>
 
-              {autoPilot && autoPilot.totalRuns > 0 && (
-                <div className="mt-3.5 border-t border-border/70 pt-2.5 text-[11px] text-muted-foreground">
-                  累计自动治理 {autoPilot.totalRuns} 轮 · 自动建链 {autoPilot.totalLinksApplied} · 消化审核 {autoPilot.totalReviewsResolved} · 补全草稿 {autoPilot.totalDraftsCreated}
+              {(autoGovStatus?.lastRunAt || (autoPilot && autoPilot.totalRuns > 0)) && (
+                <div className="mt-3.5 space-y-1 border-t border-border/70 pt-2.5 text-[11px] text-muted-foreground">
+                  <div>
+                    上次治理：{new Date(autoGovStatus?.lastRunAt ?? autoPilot?.lastRunAt ?? "").toLocaleString()}
+                    {(sagConfig?.autoPilotEnabled ?? autoPilot?.enabled)
+                      ? ` · 下次预计：${computeNextRunLabel(autoGovStatus?.lastRunAt ?? autoPilot?.lastRunAt, sagConfig?.autoPilotIntervalMins ?? autoPilot?.intervalMins)}`
+                      : ""}
+                  </div>
+                  {autoGovStatus?.lastMessage && (
+                    <div className="text-foreground/80">{autoGovStatus.lastMessage}</div>
+                  )}
+                  <div>
+                    累计自动治理 {Math.max(autoPilot?.totalRuns ?? 0, autoGovStatus?.totalRuns ?? 0)} 轮 · 消化待审 {Math.max(autoPilot?.totalReviewsResolved ?? 0, autoGovStatus?.totalReviewsResolved ?? 0)} · 结构修复 {autoGovStatus?.totalStructuralFixed ?? 0} · LLM 语义修复 {autoGovStatus?.totalSemanticFixed ?? 0} · 自动建链 {autoPilot?.totalLinksApplied ?? 0}
+                  </div>
                 </div>
               )}
             </section>

@@ -701,19 +701,45 @@ function App() {
         const pp = useWikiStore.getState().project?.path
         if (!pp) return
         try {
-          const { loadReviewItems } = await import("@/lib/persist")
-          const { useReviewStore } = await import("@/stores/review-store")
-          const fresh = await loadReviewItems(pp)
-          useReviewStore.getState().setItems(fresh)
+          const { runAutonomousGovernanceCycle } = await import("@/lib/autonomous-governance")
+          await runAutonomousGovernanceCycle(pp, { skipBackendAutopilot: true })
         } catch {
-          // ignore
+          try {
+            const { loadReviewItems } = await import("@/lib/persist")
+            const { useReviewStore } = await import("@/stores/review-store")
+            const fresh = await loadReviewItems(pp)
+            useReviewStore.getState().setItems(fresh)
+          } catch {
+            // ignore
+          }
         }
       }),
     ).then((fn) => {
       unlisten = fn
     })
+
+    // Periodic check for scheduled full-cycle autonomous governance (reviews + structural & LLM semantic lint + auto-fix)
+    const runScheduledCheck = async () => {
+      const pp = useWikiStore.getState().project?.path
+      if (!pp) return
+      try {
+        const { maybeRunScheduledAutonomousGovernance } = await import("@/lib/autonomous-governance")
+        await maybeRunScheduledAutonomousGovernance(pp)
+      } catch {
+        // ignore
+      }
+    }
+    const initialDelay = window.setTimeout(() => {
+      void runScheduledCheck()
+    }, 15_000)
+    const scheduleTimer = window.setInterval(() => {
+      void runScheduledCheck()
+    }, 5 * 60_000)
+
     return () => {
       if (unlisten) unlisten()
+      window.clearTimeout(initialDelay)
+      window.clearInterval(scheduleTimer)
     }
   }, [])
 

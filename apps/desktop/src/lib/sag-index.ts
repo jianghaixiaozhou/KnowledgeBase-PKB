@@ -29,6 +29,8 @@ export interface SagSearchConfig {
   autoRuleVolumeThreshold: number
   autoPilotEnabled?: boolean
   autoPilotIntervalMins?: number
+  autoPilotSemanticLint?: boolean
+  autoPilotAutoFix?: boolean
 }
 
 export interface SagIndexStatus {

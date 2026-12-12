@@ -2795,9 +2795,9 @@ fn project_context_for_retrieval_mode(
         // be a soft guarantee rather than source-only context isolation.
         project.overview = None;
         project.schema = None;
-                ontology: None,
-            feedback_rules: None,
-        }
+        project.ontology = None;
+        project.feedback_rules = None;
+    }
     project
 }
 

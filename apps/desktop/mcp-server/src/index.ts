@@ -233,6 +233,18 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
         additionalProperties: false,
       },
     },
+    {
+      name: "llm_wiki_audit_log",
+      description: "Inspect recent Harness governance audit records (external HTTP/MCP writes, permission tiers, targets, byte sizes, and latency).",
+      inputSchema: {
+        type: "object",
+        properties: {
+          project_id: { type: "string", description: "Project UUID, project path, or 'current'. Defaults to current." },
+          limit: { type: "number", description: "Maximum audit entries to return (1-200). Defaults to 30." },
+        },
+        additionalProperties: false,
+      },
+    },
   ],
 }))
 
@@ -409,6 +421,12 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           scope.id,
         )
         return textResult(withActiveProject(JSON.stringify(result, null, 2), scope.project, scope.id))
+      }
+      case "llm_wiki_audit_log": {
+        await assertMcpEnabled()
+        const scope = await resolveProjectScope(args)
+        const audit = await client.auditLog(scope.id, numberArg(args.limit) ?? 30)
+        return textResult(withActiveProject(JSON.stringify(audit, null, 2), scope.project, scope.id))
       }
       default:
         throw new McpError(ErrorCode.MethodNotFound, `Unknown tool: ${request.params.name}`)

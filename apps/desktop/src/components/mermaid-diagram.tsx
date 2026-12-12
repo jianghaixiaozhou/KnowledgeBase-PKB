@@ -6,7 +6,18 @@ interface MermaidDiagramProps {
   code: string
 }
 
+const MAX_SVG_CACHE_ENTRIES = 30
 const svgCache = new Map<string, string>()
+
+function setBoundedSvgCache(key: string, value: string): void {
+  if (svgCache.has(key)) svgCache.delete(key)
+  svgCache.set(key, value)
+  while (svgCache.size > MAX_SVG_CACHE_ENTRIES) {
+    const oldest = svgCache.keys().next().value
+    if (oldest === undefined) break
+    svgCache.delete(oldest)
+  }
+}
 
 export function MermaidDiagram({ code }: MermaidDiagramProps) {
   const { t } = useTranslation()
@@ -79,7 +90,7 @@ export function MermaidDiagram({ code }: MermaidDiagramProps) {
         try {
           const { svg: rendered } = await mermaid.render(id, code, renderHost)
           if (!cancelled) {
-            svgCache.set(code, rendered)
+            setBoundedSvgCache(code, rendered)
             setSvg(rendered)
             setError(null)
           }

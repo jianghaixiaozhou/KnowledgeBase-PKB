@@ -59,6 +59,10 @@ static IN_FLIGHT_PAGE_EMBEDS: AtomicUsize = AtomicUsize::new(0);
 static APP_STATE_CACHE: OnceLock<Mutex<Option<CachedAppState>>> = OnceLock::new();
 static RATE_LIMIT: OnceLock<Mutex<VecDeque<Instant>>> = OnceLock::new();
 static GRAPH_CACHE: OnceLock<Mutex<HashMap<String, Arc<CachedGraph>>>> = OnceLock::new();
+static IDEMPOTENCY_CACHE: OnceLock<Mutex<HashMap<String, (Instant, Value)>>> = OnceLock::new();
+const IDEMPOTENCY_TTL: Duration = Duration::from_secs(600);
+const IDEMPOTENCY_MAX_ENTRIES: usize = 256;
+const AUDIT_LOG_MAX_LINES: usize = 500;
 
 #[derive(Clone)]
 struct CachedAppState {
@@ -444,6 +448,9 @@ fn handle_request(
             handle_lan_sync_todos(app, project_id, "{}")
         }
         (&Method::Get, ["projects", project_id, "graph"]) => handle_graph(app, project_id, query),
+        (&Method::Get, ["projects", project_id, "audit"]) => {
+            handle_audit_log(app, project_id, query)
+        }
         (&Method::Get, ["projects", project_id, "sources", "folders"]) => {
             handle_source_folders(app, project_id)
         }
@@ -651,7 +658,7 @@ fn respond_json(request: tiny_http::Request, status: u16, body: Value, origin: O
 }
 
 fn cors_headers(origin: Option<&str>) -> Vec<Header> {
-    local_cors_headers(origin, "Content-Type, Authorization, X-LLM-Wiki-Token")
+    local_cors_headers(origin, "Content-Type, Authorization, X-LLM-Wiki-Token, Idempotency-Key")
 }
 
 fn split_url(url: &str) -> (String, &str) {
@@ -1070,10 +1077,20 @@ fn normalize_path(path: &str) -> String {
 }
 
 fn handle_files(app: &AppHandle, project_id: &str, query: &str) -> ApiResponse {
+    let started_at = Instant::now();
     let project = match resolve_project(app, project_id) {
         Ok(project) => project,
         Err(e) => return err(404, e),
     };
+    let idem_key = header_idempotency_key(headers);
+    let idem_cache_key = idem_key
+        .as_ref()
+        .map(|k| format!("upload:{}:{k}", project.id));
+    if let Some(ref ck) = idem_cache_key {
+        if let Some(cached) = idempotency_lookup(ck) {
+            return ok(cached);
+        }
+    }
     let params = parse_query(query);
     let root = params.get("root").map(String::as_str).unwrap_or("wiki");
     let recursive = params
@@ -2029,11 +2046,29 @@ fn handle_write_page(app: &AppHandle, project_id: &str, body: &str) -> ApiRespon
         &req.content,
         req.allow_overwrite,
     ) {
-        Ok(result) => ok(json!({
-            "ok": true,
-            "projectId": project.id,
-            "result": result,
-        })),
+        Ok(result) => {
+            let tier = if result.existed_before {
+                "high_risk"
+            } else {
+                "restricted_write"
+            };
+            append_audit_log(
+                &project.path,
+                "POST",
+                "/pages/write",
+                tier,
+                200,
+                Some(&result.path),
+                Some(result.bytes),
+                None,
+                0,
+            );
+            ok(json!({
+                "ok": true,
+                "projectId": project.id,
+                "result": result,
+            }))
+        }
         Err(error) => {
             let lower = error.to_ascii_lowercase();
             let status = if lower.contains("without allowoverwrite") {
@@ -3552,6 +3587,124 @@ fn parse_source_upload_payload(
     })
 }
 
+fn header_idempotency_key(headers: &[(String, String)]) -> Option<String> {
+    headers
+        .iter()
+        .find(|(k, _)| k == "idempotency-key")
+        .map(|(_, v)| v.trim().to_string())
+        .filter(|v| !v.is_empty() && v.len() <= 128)
+}
+
+fn idempotency_lookup(cache_key: &str) -> Option<Value> {
+    let lock = IDEMPOTENCY_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut map = lock.lock().ok()?;
+    let now = Instant::now();
+    map.retain(|_, (ts, _)| now.duration_since(*ts) < IDEMPOTENCY_TTL);
+    map.get(cache_key).map(|(_, val)| {
+        let mut cloned = val.clone();
+        if let Some(obj) = cloned.as_object_mut() {
+            obj.insert("idempotentReplay".to_string(), Value::Bool(true));
+        }
+        cloned
+    })
+}
+
+fn idempotency_store(cache_key: String, response_body: &Value) {
+    let lock = IDEMPOTENCY_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(mut map) = lock.lock() {
+        let now = Instant::now();
+        map.retain(|_, (ts, _)| now.duration_since(*ts) < IDEMPOTENCY_TTL);
+        if map.len() >= IDEMPOTENCY_MAX_ENTRIES {
+            if let Some(oldest_key) = map
+                .iter()
+                .min_by_key(|(_, (ts, _))| *ts)
+                .map(|(k, _)| k.clone())
+            {
+                map.remove(&oldest_key);
+            }
+        }
+        map.insert(cache_key, (now, response_body.clone()));
+    }
+}
+
+fn append_audit_log(
+    project_path: &str,
+    method: &str,
+    endpoint: &str,
+    tier: &str,
+    status: u16,
+    target: Option<&str>,
+    bytes: Option<usize>,
+    idempotency_key: Option<&str>,
+    duration_ms: u128,
+) {
+    let dir = Path::new(project_path).join(".llm-wiki");
+    if fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let log_path = dir.join("api-audit.jsonl");
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let record = json!({
+        "ts": ts,
+        "method": method,
+        "path": endpoint,
+        "tier": tier,
+        "status": status,
+        "target": target,
+        "bytes": bytes,
+        "idempotencyKey": idempotency_key,
+        "durationMs": duration_ms as u64,
+    });
+    if let Ok(mut file) = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_path)
+    {
+        use std::io::Write;
+        let _ = writeln!(file, "{}", record);
+    }
+    if let Ok(content) = fs::read_to_string(&log_path) {
+        let lines: Vec<&str> = content.lines().collect();
+        if lines.len() > AUDIT_LOG_MAX_LINES + 100 {
+            let trimmed = lines[lines.len() - AUDIT_LOG_MAX_LINES..].join("\n") + "\n";
+            let _ = fs::write(&log_path, trimmed);
+        }
+    }
+}
+
+fn handle_audit_log(app: &AppHandle, project_id: &str, query: &str) -> ApiResponse {
+    let project = match resolve_project(app, project_id) {
+        Ok(project) => project,
+        Err(e) => return err(404, e),
+    };
+    let params = parse_query(query);
+    let limit = params
+        .get("limit")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(50)
+        .clamp(1, 200);
+    let log_path = Path::new(&project.path)
+        .join(".llm-wiki")
+        .join("api-audit.jsonl");
+    let mut entries: Vec<Value> = Vec::new();
+    if let Ok(content) = fs::read_to_string(&log_path) {
+        for line in content.lines().rev().take(limit) {
+            if let Ok(val) = serde_json::from_str::<Value>(line) {
+                entries.push(val);
+            }
+        }
+    }
+    ok(json!({
+        "ok": true,
+        "projectId": project.id,
+        "count": entries.len(),
+        "entries": entries,
+    }))
+}
+
 fn handle_source_folders(app: &AppHandle, project_id: &str) -> ApiResponse {
     let project = match resolve_project(app, project_id) {
         Ok(project) => project,
@@ -3779,7 +3932,12 @@ fn handle_source_upload_request(
         });
     }
 
-    ok(json!({
+    let tier = if existed_before {
+        "high_risk"
+    } else {
+        "restricted_write"
+    };
+    let response_body = json!({
         "ok": true,
         "projectId": project.id,
         "path": rel_path,
@@ -3790,7 +3948,23 @@ fn handle_source_upload_request(
         "createdSubdir": !subdir_existed && !subdir.is_empty(),
         "sagIndexed": true,
         "ingestTriggered": should_ingest,
-    }))
+        "governanceTier": tier,
+    });
+    if let Some(ck) = idem_cache_key {
+        idempotency_store(ck, &response_body);
+    }
+    append_audit_log(
+        &project.path,
+        "POST",
+        "/sources/upload",
+        tier,
+        200,
+        Some(&rel_path),
+        Some(parsed.bytes.len()),
+        idem_key.as_deref(),
+        started_at.elapsed().as_millis(),
+    );
+    ok(response_body)
 }
 
 fn handle_rescan(app: &AppHandle, project_id: &str) -> ApiResponse {

@@ -264,7 +264,8 @@ pub async fn search_project_sag2(
     let index_ms = sync_start.elapsed().as_millis() as u64;
 
     let search_start = Instant::now();
-    let retrieval = sag2::retrieve_multihop(&store, query, &cfg).await?;
+    let mut retrieval = sag2::retrieve_multihop(&store, query, &cfg).await?;
+    apply_lifecycle_metadata_rerank(project_path, query, &mut retrieval.candidates);
     let store_for_graph = store.clone();
     let graph_docs = tokio::task::spawn_blocking(move || store_for_graph.load_graph_docs())
         .await
@@ -279,6 +280,106 @@ pub async fn search_project_sag2(
         index_ms,
         search_ms,
     })
+}
+
+fn query_requests_historical_content(query: &str) -> bool {
+    let lower = query.to_lowercase();
+    [
+        "历史",
+        "以前",
+        "旧版",
+        "作废",
+        "废弃",
+        "过期",
+        "deprecated",
+        "archived",
+        "obsolete",
+        "history",
+        "historical",
+        "legacy",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw))
+}
+
+fn lifecycle_multiplier_for_frontmatter(head: &str, today_ymd: &str) -> f64 {
+    let mut lines = head.lines();
+    if lines.next().map(str::trim) != Some("---") {
+        return 1.0;
+    }
+    let mut mult: f64 = 1.0;
+    for line in lines.take(30) {
+        let trimmed = line.trim();
+        if trimmed == "---" {
+            break;
+        }
+        let Some((k, v)) = trimmed.split_once(':') else {
+            continue;
+        };
+        let key = k.trim().to_ascii_lowercase();
+        let val = v
+            .trim()
+            .trim_matches('"')
+            .trim_matches(''')
+            .to_ascii_lowercase();
+        if key == "status" {
+            if matches!(val.as_str(), "deprecated" | "archived" | "obsolete" | "retired") {
+                mult = mult.min(0.25);
+            } else if val == "draft" {
+                mult = mult.min(0.75);
+            }
+        } else if key == "confidence" && val == "low" {
+            mult = mult.min(0.75);
+        } else if (key == "effective_to" || key == "valid_until") && val.len() >= 10 {
+            let date_part = &val[..10];
+            if date_part.as_bytes().get(4) == Some(&b'-')
+                && date_part.as_bytes().get(7) == Some(&b'-')
+                && date_part < today_ymd
+            {
+                mult = mult.min(0.35);
+            }
+        }
+    }
+    mult
+}
+
+fn apply_lifecycle_metadata_rerank(
+    project_path: &Path,
+    query: &str,
+    candidates: &mut [ChunkCandidate],
+) {
+    if candidates.is_empty() || query_requests_historical_content(query) {
+        return;
+    }
+    let today_ymd = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let mut cache: std::collections::HashMap<String, f64> = std::collections::HashMap::new();
+    let mut any_changed = false;
+
+    for cand in candidates.iter_mut() {
+        let mult = *cache.entry(cand.path.clone()).or_insert_with(|| {
+            let abs = project_path.join(&cand.path);
+            let Ok(file) = std::fs::File::open(&abs) else {
+                return 1.0;
+            };
+            use std::io::Read;
+            let mut buf = Vec::with_capacity(1024);
+            let _ = file.take(1024).read_to_end(&mut buf);
+            let head = String::from_utf8_lossy(&buf);
+            lifecycle_multiplier_for_frontmatter(&head, &today_ymd)
+        });
+        if (mult - 1.0).abs() > f64::EPSILON {
+            cand.score *= mult;
+            any_changed = true;
+        }
+    }
+
+    if any_changed {
+        candidates.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+    }
 }
 
 /// Load decayed attention re-ranking boosts for candidate document paths.

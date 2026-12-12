@@ -299,9 +299,17 @@ function makeLayoutWorker(): Worker | null {
 // --- Inner components ---
 
 // Cache computed node positions so re-renders don't re-layout
+const MAX_POSITION_CACHE_ENTRIES = 1_500
 const positionCache = new Map<string, { x: number; y: number }>()
 let lastLayoutDataKey = ""
 let pendingLayoutDataKey = ""
+
+function trimPositionCache(): void {
+  if (positionCache.size > MAX_POSITION_CACHE_ENTRIES) {
+    positionCache.clear()
+    lastLayoutDataKey = ""
+  }
+}
 
 function GraphLoader({
   nodes,
@@ -320,6 +328,7 @@ function GraphLoader({
   const sigma = useSigma()
 
   useEffect(() => {
+    trimPositionCache()
     const dataKey = graphDataKey(nodes, edges, graphSpacing)
     const needsLayout = dataKey !== lastLayoutDataKey && dataKey !== pendingLayoutDataKey
     let cancelled = false

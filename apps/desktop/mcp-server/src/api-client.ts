@@ -85,6 +85,24 @@ export interface ApiSourceUploadResult {
   ingestTriggered: boolean
 }
 
+export interface ApiAuditEntry {
+  ts: number
+  method: string
+  path: string
+  tier: string
+  status: number
+  target?: string
+  bytes?: number
+  idempotencyKey?: string
+  durationMs?: number
+}
+
+export interface ApiAuditResponse {
+  projectId?: string
+  count: number
+  entries: ApiAuditEntry[]
+}
+
 export interface ApiChatReference {
   title: string
   path: string
@@ -437,6 +455,32 @@ export class LlmWikiApiClient {
       createdSubdir: json.createdSubdir === true,
       sagIndexed: json.sagIndexed === true,
       ingestTriggered: json.ingestTriggered === true,
+    }
+  }
+
+  async auditLog(projectId = "current", limit = 30): Promise<ApiAuditResponse> {
+    const params = new URLSearchParams({ limit: String(limit) })
+    const json = await this.request(`/projects/${encodeURIComponent(projectId)}/audit?${params.toString()}`)
+    const entries: ApiAuditEntry[] = Array.isArray(json.entries)
+      ? json.entries.map((entry) => {
+          const obj = requireObject(entry, "audit entry")
+          return {
+            ts: numberOrUndefined(obj.ts) ?? 0,
+            method: String(obj.method ?? ""),
+            path: String(obj.path ?? ""),
+            tier: String(obj.tier ?? "read"),
+            status: numberOrUndefined(obj.status) ?? 200,
+            target: typeof obj.target === "string" ? obj.target : undefined,
+            bytes: numberOrUndefined(obj.bytes),
+            idempotencyKey: typeof obj.idempotencyKey === "string" ? obj.idempotencyKey : undefined,
+            durationMs: numberOrUndefined(obj.durationMs),
+          }
+        })
+      : []
+    return {
+      projectId: typeof json.projectId === "string" ? json.projectId : undefined,
+      count: numberOrUndefined(json.count) ?? entries.length,
+      entries,
     }
   }
 

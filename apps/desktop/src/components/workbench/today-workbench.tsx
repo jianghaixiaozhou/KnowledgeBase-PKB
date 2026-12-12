@@ -36,6 +36,7 @@ import {
   getVisibleTodos,
   loadPersistedTodos,
   markTodoDeleted,
+  recordTodoFeedbackRejection,
   refreshTodosFromKnowledgeBase,
   toggleTodoCompleted,
   savePersistedTodos,
@@ -368,7 +369,11 @@ export function TodayWorkbench() {
   }
 
   const handleDeleteTodo = async (id: string) => {
+    const target = todos.find((it) => it.id === id)
     await persistAndSyncTodos(markTodoDeleted(todos, id))
+    if (project?.path && target) {
+      void recordTodoFeedbackRejection(project.path, target)
+    }
   }
 
   const handlePurgeAutoTodos = async () => {

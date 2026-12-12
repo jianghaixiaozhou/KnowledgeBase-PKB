@@ -541,6 +541,29 @@ fn close_behavior<R: tauri::Runtime>(window: &tauri::Window<R>) -> String {
         .unwrap_or_else(|_| "minimize".to_string())
 }
 
+#[cfg(target_os = "windows")]
+fn trim_process_working_set_async() {
+    std::thread::spawn(|| {
+        // Brief delay lets WebView2 finish hiding its compositor surfaces before trimming.
+        std::thread::sleep(std::time::Duration::from_millis(1200));
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetCurrentProcess() -> *mut std::ffi::c_void;
+            fn SetProcessWorkingSetSize(
+                h_process: *mut std::ffi::c_void,
+                dw_minimum_working_set_size: usize,
+                dw_maximum_working_set_size: usize,
+            ) -> i32;
+        }
+        unsafe {
+            let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+        }
+    });
+}
+
+#[cfg(not(target_os = "windows"))]
+fn trim_process_working_set_async() {}
+
 fn tray_available<R: tauri::Runtime>(window: &tauri::Window<R>) -> bool {
     window
         .state::<TrayAvailabilityState>()
@@ -744,6 +767,7 @@ pub fn run() {
                     "minimize" => {
                         if tray_available(window) {
                             let _ = window.hide();
+                            trim_process_working_set_async();
                         } else {
                             let _ = window.minimize();
                         }
@@ -769,6 +793,7 @@ pub fn run() {
                                 app.exit(0);
                             } else {
                                 let _ = win.hide();
+                                trim_process_working_set_async();
                             }
                         });
                     }

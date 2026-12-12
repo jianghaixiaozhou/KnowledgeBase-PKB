@@ -22,7 +22,7 @@
         "minWidth": 820,
         "minHeight": 540,
         "center": true,
-        "additionalBrowserArgs": "--renderer-process-limit=2 --js-flags=--max-old-space-size=384"
+        "additionalBrowserArgs": "--renderer-process-limit=2 --js-flags=--max-old-space-size=256"
       }
     ],
     "security": {

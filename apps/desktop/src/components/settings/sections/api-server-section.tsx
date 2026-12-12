@@ -56,6 +56,7 @@ export const API_ENDPOINTS: Array<{ method: "GET" | "POST" | "PATCH"; path: stri
   { method: "GET", path: "/api/v1/projects/{id}/graph", noteKey: "endpointGraphNote" },
   { method: "GET", path: "/api/v1/projects/{id}/sources/folders", noteKey: "endpointSourceFoldersNote" },
   { method: "POST", path: "/api/v1/projects/{id}/sources/upload", noteKey: "endpointSourceUploadNote" },
+  { method: "GET", path: "/api/v1/projects/{id}/audit", noteKey: "endpointAuditNote" },
   { method: "POST", path: "/api/v1/projects/{id}/sources/rescan", noteKey: "endpointRescanNote" },
   { method: "POST", path: "/api/v1/projects/{id}/pages/embed", noteKey: "endpointEmbedPageNote" },
   { method: "POST", path: "/api/v1/projects/{id}/chat", noteKey: "endpointChatNote" },
@@ -72,6 +73,11 @@ export function ApiServerSection({ draft, setDraft }: Props) {
   const [mcpPathError, setMcpPathError] = useState<string | null>(null)
   const [lanIps, setLanIps] = useState<string[]>([])
   const [remoteHost, setRemoteHost] = useState<string>("127.0.0.1")
+  const [auditEntries, setAuditEntries] = useState<
+    Array<{ ts: number; method: string; path: string; tier: string; status: number; target?: string; bytes?: number; durationMs?: number }>
+  >([])
+  const [auditLoading, setAuditLoading] = useState(false)
+  const [auditError, setAuditError] = useState<string | null>(null)
   const persistedApiConfig = useWikiStore((s) => s.apiConfig)
 
   useEffect(() => {
@@ -294,6 +300,30 @@ export function ApiServerSection({ draft, setDraft }: Props) {
       console.error("[api-settings] copy upload prompt failed:", err)
     }
   }, [remoteUploadPrompt])
+
+  const handleLoadAudit = useCallback(async () => {
+    setAuditLoading(true)
+    setAuditError(null)
+    try {
+      const headers: Record<string, string> = { Accept: "application/json" }
+      const token = persistedApiConfig.token?.trim()
+      if (token) headers.Authorization = `Bearer ${token}`
+      const res = await fetch(`${API_SERVER_BASE_URL}/api/v1/projects/current/audit?limit=20`, { headers })
+      const data = (await res.json()) as {
+        ok?: boolean
+        error?: string
+        entries?: Array<{ ts: number; method: string; path: string; tier: string; status: number; target?: string; bytes?: number; durationMs?: number }>
+      }
+      if (!res.ok || data.ok === false) {
+        throw new Error(data.error || `HTTP ${res.status}`)
+      }
+      setAuditEntries(Array.isArray(data.entries) ? data.entries : [])
+    } catch (err) {
+      setAuditError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setAuditLoading(false)
+    }
+  }, [persistedApiConfig.token])
 
   const handleOpenHealth = useCallback(() => {
     void openUrl(API_SERVER_HEALTH_URL).catch((err) => {
@@ -930,6 +960,63 @@ export function ApiServerSection({ draft, setDraft }: Props) {
               : sampleMcpConfig}
           </pre>
         </div>
+      </div>
+
+      {/* ── Harness Governance Audit Log ──────────────────────────── */}
+      <div className="space-y-3 rounded-lg border border-border/60 bg-muted/20 p-4">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold">Harness 外部调用审计日志</h3>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              记录最近外部 HTTP / MCP 写入动作（权限等级、落盘路径、字节数与耗时），支持 Idempotency-Key 幂等防重。
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={handleLoadAudit}
+            disabled={auditLoading}
+            className="gap-1.5"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${auditLoading ? "animate-spin" : ""}`} />
+            {auditLoading ? "加载中..." : "刷新审计日志"}
+          </Button>
+        </div>
+        {auditError && (
+          <p className="text-xs text-amber-700 dark:text-amber-400">{auditError}</p>
+        )}
+        {auditEntries.length === 0 && !auditError ? (
+          <p className="text-xs text-muted-foreground">暂无外部写入记录（点击「刷新审计日志」读取当前项目记录）。</p>
+        ) : (
+          <div className="max-h-48 space-y-1 overflow-y-auto text-[11px] font-mono">
+            {auditEntries.map((entry, idx) => (
+              <div
+                key={`${entry.ts}-${idx}`}
+                className="flex flex-wrap items-center gap-2 rounded border border-border/40 bg-background/60 px-2 py-1"
+              >
+                <span className="text-muted-foreground">
+                  {entry.ts ? new Date(entry.ts).toLocaleString() : "-"}
+                </span>
+                <span
+                  className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                    entry.tier === "high_risk"
+                      ? "bg-amber-500/15 text-amber-700 dark:text-amber-400"
+                      : "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
+                  }`}
+                >
+                  {entry.tier}
+                </span>
+                <span>{entry.method} {entry.path}</span>
+                {entry.target && <span className="text-primary">{entry.target}</span>}
+                {typeof entry.bytes === "number" && (
+                  <span className="text-muted-foreground">{entry.bytes} B</span>
+                )}
+                <span className="text-muted-foreground">HTTP {entry.status}</span>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   )

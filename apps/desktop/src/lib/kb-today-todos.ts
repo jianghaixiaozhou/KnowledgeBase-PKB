@@ -1,6 +1,11 @@
 import { readFile, writeFile } from "@/commands/fs"
 import { streamChat } from "@/lib/llm-client"
 import { normalizePath } from "@/lib/path-utils"
+import {
+  appendFeedbackRule,
+  loadFeedbackRules,
+  loadProjectOntology,
+} from "@/lib/ontology"
 import type { LlmConfig } from "@/stores/wiki-store"
 import type { FileNode } from "@/types/wiki"
 
@@ -989,6 +994,28 @@ export function markTodoDeleted(items: SmartTodoItem[], id: string): SmartTodoIt
   return items.map((it) => (it.id === id ? { ...it, deleted: true, updatedAt: now } : it))
 }
 
+/**
+ * FDE feedback loop: when the user deletes an AI-inferred todo, record a concise
+ * negative rule in `.llm-wiki/feedback-rules.md` so future inferences avoid repeating it.
+ */
+export async function recordTodoFeedbackRejection(
+  projectPath: string,
+  item: SmartTodoItem | undefined,
+): Promise<void> {
+  if (!item) return
+  if (item.origin !== "kb-ai" && item.origin !== "mobile-ai") return
+  const cleanTitle = item.title.replace(/\s+/g, " ").trim()
+  if (cleanTitle.length < 4) return
+  try {
+    await appendFeedbackRule(
+      projectPath,
+      `避免再次推荐或拆分为重复待办（用户已手动删除）: ${cleanTitle}`,
+    )
+  } catch {
+    // non-fatal feedback write
+  }
+}
+
 export function toggleTodoCompleted(items: SmartTodoItem[], id: string): SmartTodoItem[] {
   const now = Date.now()
   return items.map((it) => {
@@ -1123,6 +1150,21 @@ export async function inferTodosWithLlm(params: {
     )
     .join("\n")
 
+  const [ontology, feedbackRules] = await Promise.all([
+    loadProjectOntology(projectPath).catch(() => null),
+    loadFeedbackRules(projectPath).catch(() => []),
+  ])
+  const aliasLines = ontology
+    ? Object.entries(ontology.aliases)
+        .slice(0, 30)
+        .map(([alias, canonical]) => `- "${alias}" 统一归并为 "${canonical}"`)
+        .join("\n")
+    : ""
+  const feedbackLines = feedbackRules
+    .slice(-15)
+    .map((rule) => `- ${rule}`)
+    .join("\n")
+
   const todayStr = getLocalTodayDateStr()
   const prompt = [
     `今天是 ${todayStr}。请作为姚福景的【动态待办演化引擎】，阅读下方最新个人记录与近期知识背景，结合当前日期与时间推移，完成两件事：`,
@@ -1142,6 +1184,8 @@ export async function inferTodosWithLlm(params: {
     `- closed_unnecessary（已结束（非必要））：已取消、放弃、过期无需再做或明确非必要`,
     `请仅输出一个合法的 JSON 对象（不要使用 markdown 代码块或多余文字），格式如下：`,
     `{"statusUpdates":[{"id":"已有待办id","status":"completed","title":"可选更精炼标题","evidence":"依据最新记录判断的简短理由"}],"newTodos":[{"title":"新增待办内容","status":"in_progress","evidence":"一句简短判断依据","sourceRelPath":"raw/sources/...（可选）"}]}`,
+    aliasLines ? `\n## 本体实体别名归一化规则（同一实体禁止重复生成多条待办）\n${aliasLines}` : "",
+    feedbackLines ? `\n## 历史人工纠偏规则（必须遵守，避免重犯）\n${feedbackLines}` : "",
     existingSummary ? `\n## 当前已有个人待办（请自动检查其最新状态）\n${existingSummary}` : "",
     contextBlocks ? `\n## 近 7 天个人记录\n${contextBlocks}` : "",
     wikiContextBlocks ? `\n## 近期知识库背景（仅用于辅助判断个人事项进展）\n${wikiContextBlocks}` : "",

@@ -8,6 +8,10 @@ use super::workspace::agent_workspace_display;
 
 const MAX_OVERVIEW_CHARS: usize = 8_000;
 const MAX_SCHEMA_CHARS: usize = 6_000;
+const MAX_ONTOLOGY_CHARS: usize = 4_000;
+const MAX_FEEDBACK_RULES_CHARS: usize = 3_000;
+const MAX_OLDER_DIGEST_CHARS: usize = 2_400;
+const VERBATIM_RECENT_TURNS: usize = 6;
 const MAX_HISTORY_CHARS: usize = 12_000;
 const MAX_REFERENCE_CHARS: usize = 24_000;
 const MAX_SKILL_CHARS: usize = 18_000;
@@ -21,6 +25,8 @@ const MAX_EXPLICIT_FILE_CHARS: usize = 8_000;
 pub struct ProjectContext {
     pub overview: Option<String>,
     pub schema: Option<String>,
+    pub ontology: Option<String>,
+    pub feedback_rules: Option<String>,
     pub agent_workspace: String,
 }
 
@@ -31,6 +37,14 @@ pub fn load_project_context(project_path: &str) -> ProjectContext {
             .or_else(|| read_trimmed(root.join("wiki").join("overview.md"), MAX_OVERVIEW_CHARS)),
         schema: read_trimmed(root.join("schema.md"), MAX_SCHEMA_CHARS)
             .or_else(|| read_trimmed(root.join("wiki").join("schema.md"), MAX_SCHEMA_CHARS)),
+        ontology: read_trimmed(
+            root.join(".llm-wiki").join("ontology.json"),
+            MAX_ONTOLOGY_CHARS,
+        ),
+        feedback_rules: read_trimmed(
+            root.join(".llm-wiki").join("feedback-rules.md"),
+            MAX_FEEDBACK_RULES_CHARS,
+        ),
         agent_workspace: agent_workspace_display(root),
     }
 }
@@ -109,6 +123,18 @@ fn build_system_context(
         out.push_str("\n\nProject schema:\n");
         out.push_str(&trim_chars(schema, MAX_SCHEMA_CHARS));
     }
+    if let Some(ontology) = project.ontology.as_deref().filter(|v| !v.trim().is_empty()) {
+        out.push_str("\n\nProject ontology contract (canonical entity types, aliases, constraints):\n");
+        out.push_str(&trim_chars(ontology, MAX_ONTOLOGY_CHARS));
+    }
+    if let Some(rules) = project
+        .feedback_rules
+        .as_deref()
+        .filter(|v| !v.trim().is_empty())
+    {
+        out.push_str("\n\nLearned user feedback rules (follow strictly):\n");
+        out.push_str(&trim_chars(rules, MAX_FEEDBACK_RULES_CHARS));
+    }
     if !skills.is_empty() {
         match skill_mode {
             AgentSkillMode::Auto => {
@@ -176,17 +202,60 @@ fn render_explicit_skill(skill: &AgentSkill) -> String {
 fn build_user_context(input: AgentContextInput<'_>) -> String {
     let mut out = String::new();
     if !input.history.is_empty() {
-        out.push_str("Recent conversation history:\n");
-        let mut history = String::new();
-        for item in input.history.iter().rev().take(12).rev() {
-            history.push_str(&format!(
-                "{}: {}\n",
-                item.role,
-                collapse_whitespace(&item.content)
-            ));
+        if input.history.len() > VERBATIM_RECENT_TURNS {
+            let split_at = input.history.len() - VERBATIM_RECENT_TURNS;
+            let older = &input.history[..split_at];
+            let recent = &input.history[split_at..];
+
+            let mut digest = String::new();
+            let mut mentioned_paths: std::collections::BTreeSet<String> =
+                std::collections::BTreeSet::new();
+            for item in older.iter().rev().take(12).rev() {
+                let collapsed = collapse_whitespace(&item.content);
+                for token in collapsed.split_whitespace() {
+                    let clean = token.trim_matches(|c: char| {
+                        matches!(c, '(' | ')' | '[' | ']' | '"' | '\'' | ',' | '.' | ';' | '`')
+                    });
+                    if clean.starts_with("wiki/") || clean.starts_with("raw/") {
+                        mentioned_paths.insert(clean.to_string());
+                    }
+                }
+                digest.push_str(&format!(
+                    "- {}: {}\n",
+                    item.role,
+                    trim_chars(&collapsed, 140)
+                ));
+            }
+            out.push_str("Earlier conversation structured digest:\n");
+            if !mentioned_paths.is_empty() {
+                let paths: Vec<String> = mentioned_paths.into_iter().take(12).collect();
+                out.push_str(&format!("Referenced paths: {}\n", paths.join(", ")));
+            }
+            out.push_str(&trim_chars(&digest, MAX_OLDER_DIGEST_CHARS));
+            out.push_str("\n\nRecent conversation history:\n");
+            let mut history = String::new();
+            for item in recent {
+                history.push_str(&format!(
+                    "{}: {}\n",
+                    item.role,
+                    collapse_whitespace(&item.content)
+                ));
+            }
+            out.push_str(&trim_chars(&history, MAX_HISTORY_CHARS));
+            out.push_str("\n\n");
+        } else {
+            out.push_str("Recent conversation history:\n");
+            let mut history = String::new();
+            for item in input.history.iter().rev().take(12).rev() {
+                history.push_str(&format!(
+                    "{}: {}\n",
+                    item.role,
+                    collapse_whitespace(&item.content)
+                ));
+            }
+            out.push_str(&trim_chars(&history, MAX_HISTORY_CHARS));
+            out.push_str("\n\n");
         }
-        out.push_str(&trim_chars(&history, MAX_HISTORY_CHARS));
-        out.push_str("\n\n");
     }
 
     if !input.explicit_files.is_empty() {
@@ -387,6 +456,8 @@ mod tests {
             overview: None,
             schema: None,
             agent_workspace: "/tmp/project/agent-workspace".to_string(),
+                    ontology: None,
+            feedback_rules: None,
         };
         let router = route_query("alpha", AgentMode::Standard, &AgentToolOptions::default());
         let references = vec![AgentReference {
@@ -462,6 +533,8 @@ mod tests {
             overview: None,
             schema: None,
             agent_workspace: "/tmp/project/agent-workspace".to_string(),
+                    ontology: None,
+            feedback_rules: None,
         };
         let router = route_query(
             "real request",
@@ -494,6 +567,8 @@ mod tests {
             overview: Some("Project overview text".to_string()),
             schema: Some("Schema text".to_string()),
             agent_workspace: "/tmp/project/agent-workspace".to_string(),
+                    ontology: None,
+            feedback_rules: None,
         };
         let router = route_query(
             "latest policy",
@@ -525,6 +600,8 @@ mod tests {
             overview: None,
             schema: None,
             agent_workspace: "/tmp/project/agent-workspace".to_string(),
+                    ontology: None,
+            feedback_rules: None,
         };
         let router = route_query(
             "draw an article image",
@@ -604,6 +681,8 @@ mod tests {
             overview: None,
             schema: None,
             agent_workspace: "/tmp/project/agent-workspace".to_string(),
+                    ontology: None,
+            feedback_rules: None,
         };
         let router = route_query(
             "使用这些技能",

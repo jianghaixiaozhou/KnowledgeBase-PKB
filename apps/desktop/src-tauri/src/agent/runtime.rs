@@ -2795,7 +2795,9 @@ fn project_context_for_retrieval_mode(
         // be a soft guarantee rather than source-only context isolation.
         project.overview = None;
         project.schema = None;
-    }
+                ontology: None,
+            feedback_rules: None,
+        }
     project
 }
 
@@ -4786,6 +4788,8 @@ mod tests {
             overview: Some("generated overview evidence".to_string()),
             schema: Some("domain schema evidence".to_string()),
             agent_workspace: "/project/agent-workspace".to_string(),
+                    ontology: None,
+            feedback_rules: None,
         };
 
         let faithful =

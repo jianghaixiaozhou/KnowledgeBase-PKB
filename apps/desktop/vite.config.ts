@@ -22,6 +22,31 @@ export default defineConfig(async () => ({
     __APP_VERSION__: JSON.stringify(pkgJson.version),
   },
 
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id: string) {
+          if (id.includes("node_modules/mermaid")) return "vendor-mermaid"
+          if (id.includes("node_modules/pdfjs-dist")) return "vendor-pdfjs"
+          if (
+            id.includes("node_modules/sigma") ||
+            id.includes("node_modules/@react-sigma") ||
+            id.includes("node_modules/graphology")
+          ) {
+            return "vendor-graph"
+          }
+          if (
+            id.includes("node_modules/@milkdown") ||
+            id.includes("node_modules/katex")
+          ) {
+            return "vendor-editor"
+          }
+          return undefined
+        },
+      },
+    },
+  },
+
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
   // 1. prevent vite from obscuring rust errors

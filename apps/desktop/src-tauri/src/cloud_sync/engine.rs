@@ -1044,8 +1044,9 @@ pub async fn sync_todos_only(project_path: &Path) -> Result<Vec<SyncTodoItem>, S
     let suggestions = load_todo_suggestions(project_path);
     if let Ok(sugg_json) = serde_json::to_string_pretty(&suggestions) {
         let remote_sugg_url = webdav::join_webdav_url(
-            &cfg.server_url,
+            &cfg.webdav_url,
             &format!("{}/todo-suggestions.json", cfg.remote_feed_dir),
+            false,
         );
         let _ = webdav::put_text(
             &client,

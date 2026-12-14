@@ -26,23 +26,36 @@ import { useWikiStore } from "@/stores/wiki-store"
 import { useReviewStore } from "@/stores/review-store"
 import { hasUsableLlm } from "@/lib/has-usable-llm"
 import {
-  ALL_TODO_STATUSES,
   FOCUS_TODO_LIMIT,
-  TODO_STATUS_META,
   sortTodosByRelevance,
   computeKnowledgeTodoFingerprint,
   getLocalTodayDateStr,
-  inferTodosWithLlm,
   getVisibleTodos,
   loadPersistedTodos,
   markTodoDeleted,
   recordTodoFeedbackRejection,
-  refreshTodosFromKnowledgeBase,
   toggleTodoCompleted,
   savePersistedTodos,
   type SmartTodoItem,
-  type TodoStatus,
 } from "@/lib/kb-today-todos"
+import {
+  bucketToWireStatus,
+  classifyAndCaptureInput,
+  generateProactiveBrief,
+  getPendingSuggestions,
+  isNearDuplicateTitle,
+  loadProactivePrefs,
+  loadProactiveSuggestions,
+  prefetchRelatedDocsForTodo,
+  rejectProactiveSuggestion,
+  saveProactivePrefs,
+  saveProactiveSuggestions,
+  toSimpleBucket,
+  type DisturbMode,
+  type ProactiveBriefPrefs,
+  type ProactiveSuggestion,
+  type SimpleTodoBucket,
+} from "@/lib/proactive-brief"
 import {
   getAttentionReport,
   getAutoPilotStatus,
@@ -122,9 +135,16 @@ export function TodayWorkbench() {
   )
 
   const [todos, setTodos] = useState<SmartTodoItem[]>([])
-  const [statusFilter, setStatusFilter] = useState<TodoStatus | "active" | "all">("active")
+  const [bucketTab, setBucketTab] = useState<SimpleTodoBucket>("today")
   const [expandAllActiveTodos, setExpandAllActiveTodos] = useState(false)
   const [newTodoText, setNewTodoText] = useState("")
+  const [captureMode, setCaptureMode] = useState<"auto" | "todo" | "note">("auto")
+  const [suggestions, setSuggestions] = useState<ProactiveSuggestion[]>([])
+  const [suggestionsCollapsed, setSuggestionsCollapsed] = useState(false)
+  const [proactivePrefs, setProactivePrefs] = useState<ProactiveBriefPrefs>({
+    disturbMode: "daily_brief",
+    dailyBriefHour: 9,
+  })
   const [editingTodoId, setEditingTodoId] = useState<string | null>(null)
   const [editingTodoText, setEditingTodoText] = useState("")
   const [lastTodoSyncLabel, setLastTodoSyncLabel] = useState<string>("")
@@ -186,7 +206,16 @@ export function TodayWorkbench() {
   const runAutoEvolveTodos = useCallback(
     async (baseTodos: SmartTodoItem[], force = false, silent = true) => {
       if (!project?.path || !canUseLlm || aiEvolveInFlightRef.current) return
-      const storageKey = `arkmind:todo-auto-evolve:${project.path}`
+      const prefs = await loadProactivePrefs(project.path)
+      setProactivePrefs(prefs)
+      const todayStr = getLocalTodayDateStr()
+      // Respect user's disturbance preference when triggered automatically
+      if (!force) {
+        if (prefs.disturbMode === "quiet") return
+        if (prefs.disturbMode === "daily_brief" && prefs.lastBriefDate === todayStr) return
+      }
+
+      const storageKey = `arkmind:proactive-brief:${project.path}`
       const fp = computeKnowledgeTodoFingerprint(project.path, fileTree)
       const now = Date.now()
       let prevFp = ""
@@ -206,8 +235,8 @@ export function TodayWorkbench() {
       }
 
       const elapsed = now - prevTs
-      const changedAndReady = fp !== prevFp && elapsed >= 90_000
-      const periodicDue = elapsed >= 15 * 60 * 1000
+      const changedAndReady = fp !== prevFp && elapsed >= 180_000
+      const periodicDue = elapsed >= 30 * 60 * 1000
       if (!force && prevTs > 0 && !changedAndReady && !periodicDue) {
         return
       }
@@ -215,16 +244,21 @@ export function TodayWorkbench() {
       aiEvolveInFlightRef.current = true
       setInferringAiTodos(true)
       try {
-        const evolved = await inferTodosWithLlm({
+        const existingSuggestions = await loadProactiveSuggestions(project.path)
+        const result = await generateProactiveBrief({
           projectPath: project.path,
           fileTree,
           llmConfig,
           existingTodos: baseTodos,
+          existingSuggestions,
         })
-        setTodos(evolved)
-        await savePersistedTodos(project.path, evolved)
+        setSuggestions(result.suggestions)
+        if (result.progressUpdatedCount > 0) {
+          setTodos(result.updatedTodos)
+          await savePersistedTodos(project.path, result.updatedTodos)
+        }
         const clock = formatClockNow()
-        const label = `动态演化 ${clock}`
+        const label = `先想一步 ${clock}`
         setLastAiEvolveLabel(label)
         try {
           localStorage.setItem(storageKey, JSON.stringify({ fp, ts: Date.now(), label }))
@@ -233,10 +267,17 @@ export function TodayWorkbench() {
         }
         void pushTodoSyncSilently(project.path)
         if (!silent) {
-          showNotice(`已结合最新知识库动态更新 ${getVisibleTodos(evolved).length} 项个人待办`)
+          const pendingCnt = getPendingSuggestions(result.suggestions).length
+          showNotice(
+            pendingCnt > 0
+              ? `已为你备好 ${pendingCnt} 条候选建议（未改动你的正式清单）`
+              : result.progressUpdatedCount > 0
+                ? `已更新 ${result.progressUpdatedCount} 条事项进展，暂无新增打扰`
+                : "近期记录已巡检，暂无需要打扰你的新建议",
+          )
         }
       } catch (err) {
-        if (!silent) showNotice(`动态生成待办失败：${String(err)}`)
+        if (!silent) showNotice(`生成主动建议失败：${String(err)}`)
       } finally {
         aiEvolveInFlightRef.current = false
         setInferringAiTodos(false)
@@ -245,7 +286,7 @@ export function TodayWorkbench() {
     [project?.path, canUseLlm, fileTree, llmConfig, lastAiEvolveLabel, pushTodoSyncSilently, showNotice],
   )
 
-  // Auto-load, cloud-sync & dynamically refresh smart todos (plus change-aware AI evolution on open/re-entry)
+  // Auto-load & cloud-sync ONLY user's confirmed todos + separate AI suggestions (zero auto-pollution)
   const runLocalTodoRefresh = useCallback(
     async (silent = false, withCloudSync = true, allowAutoAi = true) => {
       if (!project?.path) return
@@ -260,17 +301,34 @@ export function TodayWorkbench() {
             // fallback to local
           }
         }
-        const persisted = await loadPersistedTodos(project.path)
-        const next = await refreshTodosFromKnowledgeBase({
-          projectPath: project.path,
-          fileTree,
-          existingTodos: persisted,
-        })
-        latestTodos = next
-        setTodos(next)
-        await savePersistedTodos(project.path, next)
+        const [persisted, loadedSuggestions, loadedPrefs] = await Promise.all([
+          loadPersistedTodos(project.path),
+          loadProactiveSuggestions(project.path),
+          loadProactivePrefs(project.path),
+        ])
+        // Collapse any legacy near-duplicate items without injecting unconfirmed rule items
+        const deduped: SmartTodoItem[] = []
+        for (const item of persisted) {
+          if (item.deleted) {
+            deduped.push(item)
+            continue
+          }
+          const dup = deduped.find(
+            (kept) => !kept.deleted && isNearDuplicateTitle(item.title, kept.title),
+          )
+          if (!dup) {
+            deduped.push(item)
+          }
+        }
+        latestTodos = deduped
+        setTodos(deduped)
+        setSuggestions(loadedSuggestions)
+        setProactivePrefs(loadedPrefs)
+        if (deduped.length !== persisted.length) {
+          await savePersistedTodos(project.path, deduped)
+        }
         if (!silent) {
-          showNotice(`已同步并实时刷新 ${getVisibleTodos(next).length} 项个人待办`)
+          showNotice(`已同步 ${getVisibleTodos(deduped).length} 项个人待办`)
         }
       } catch (err) {
         if (!silent) showNotice(`刷新待办失败：${String(err)}`)
@@ -281,7 +339,7 @@ export function TodayWorkbench() {
         void runAutoEvolveTodos(latestTodos, false, true)
       }
     },
-    [project?.path, fileTree, canUseLlm, runAutoEvolveTodos, showNotice],
+    [project?.path, canUseLlm, runAutoEvolveTodos, showNotice],
   )
 
   useEffect(() => {
@@ -323,18 +381,13 @@ export function TodayWorkbench() {
   const handleAiInferTodos = async () => {
     if (!project?.path || inferringAiTodos) return
     if (!canUseLlm) {
-      showNotice("请先在「设置 → 模型配置」配置大模型后再使用动态生成待办")
+      showNotice("请先在「设置 → 模型配置」配置大模型后再使用「AI 先想一步」")
       return
     }
-    // First pull latest local/cloud records so AI sees the freshest state
     const persisted = await loadPersistedTodos(project.path)
-    const refreshed = await refreshTodosFromKnowledgeBase({
-      projectPath: project.path,
-      fileTree,
-      existingTodos: persisted,
-    })
-    setTodos(refreshed)
-    await runAutoEvolveTodos(refreshed, true, false)
+    setTodos(persisted)
+    setSuggestionsCollapsed(false)
+    await runAutoEvolveTodos(persisted, true, false)
   }
 
   const persistAndSyncTodos = async (next: SmartTodoItem[]) => {
@@ -348,9 +401,22 @@ export function TodayWorkbench() {
     await persistAndSyncTodos(toggleTodoCompleted(todos, id))
   }
 
-  const handleChangeTodoStatus = async (id: string, status: TodoStatus) => {
+  const handleMoveTodoBucket = async (id: string, targetBucket: SimpleTodoBucket) => {
+    const nextStatus = bucketToWireStatus(targetBucket)
     const next = todos.map((item) =>
-      item.id === id ? { ...item, status, updatedAt: Date.now() } : item,
+      item.id === id
+        ? {
+            ...item,
+            status: nextStatus,
+            evidence:
+              targetBucket === "today"
+                ? "已移至今日聚焦"
+                : targetBucket === "later"
+                  ? "已移至以后 / 等待"
+                  : "已完成",
+            updatedAt: Date.now(),
+          }
+        : item,
     )
     await persistAndSyncTodos(next)
   }
@@ -366,19 +432,103 @@ export function TodayWorkbench() {
   }
 
   const handleAddManualTodo = async () => {
-    const title = newTodoText.trim()
-    if (!project?.path || !title) return
-    const item: SmartTodoItem = {
-      id: `manual-${Date.now()}`,
-      title,
-      status: "not_started",
-      evidence: "手动添加 · 双端实时同步",
+    const raw = newTodoText.trim()
+    if (!project?.path || !raw) return
+    setNewTodoText("")
+    try {
+      const res = await classifyAndCaptureInput({
+        projectPath: project.path,
+        rawText: raw,
+        mode: captureMode,
+        defaultBucket: bucketTab === "later" ? "later" : "today",
+      })
+      if (res.kind === "todo" && res.todoItem) {
+        const dup = todos.find(
+          (t) => !t.deleted && isNearDuplicateTitle(t.title, res.todoItem!.title),
+        )
+        if (dup) {
+          showNotice(`清单中已有相近事项「${dup.title}」，未重复创建`)
+          return
+        }
+        await persistAndSyncTodos([res.todoItem, ...todos])
+        if (res.bucket && res.bucket !== bucketTab) {
+          setBucketTab(res.bucket)
+        }
+      } else {
+        bumpDataVersion()
+      }
+      showNotice(res.summary)
+    } catch (err) {
+      showNotice(`记录失败：${String(err)}`)
+    }
+  }
+
+  const handleAcceptSuggestion = async (sugg: ProactiveSuggestion, targetBucket: "today" | "later" = "today") => {
+    if (!project?.path) return
+    const now = Date.now()
+    const nextSuggestions = suggestions.map((s) =>
+      s.id === sugg.id
+        ? { ...s, status: (targetBucket === "later" ? "deferred" : "accepted") as "accepted" | "deferred" }
+        : s,
+    )
+    setSuggestions(nextSuggestions)
+    await saveProactiveSuggestions(project.path, nextSuggestions)
+
+    if (sugg.kind === "complete_existing" && sugg.targetTodoId) {
+      const nextTodos = todos.map((t) =>
+        t.id === sugg.targetTodoId
+          ? { ...t, status: "completed" as const, evidence: `已确认完成：${sugg.reason}`, updatedAt: now }
+          : t,
+      )
+      await persistAndSyncTodos(nextTodos)
+      showNotice(`已确认完成「${sugg.title}」`)
+      return
+    }
+
+    if (sugg.kind === "topic_digest") {
+      openSearchWithTerm(sugg.title)
+      return
+    }
+
+    const dup = todos.find((t) => !t.deleted && isNearDuplicateTitle(t.title, sugg.title))
+    if (dup) {
+      showNotice(`清单中已有相近事项「${dup.title}」`)
+      return
+    }
+    const newItem: SmartTodoItem = {
+      id: `manual-${now}`,
+      title: sugg.title,
+      status: bucketToWireStatus(targetBucket),
+      evidence: sugg.reason,
+      sourceLabel: sugg.sourceLabel,
       recordDate: getLocalTodayDateStr(),
       origin: "manual",
-      updatedAt: Date.now(),
+      updatedAt: now,
     }
-    setNewTodoText("")
-    await persistAndSyncTodos([item, ...todos])
+    await persistAndSyncTodos([newItem, ...todos])
+    showNotice(targetBucket === "later" ? `已放进「以后 / 等待」` : `已采纳到「今天做」`)
+  }
+
+  const handleRejectSuggestion = async (suggId: string) => {
+    if (!project?.path) return
+    const next = await rejectProactiveSuggestion(project.path, suggestions, suggId)
+    setSuggestions(next)
+    void pushTodoSyncSilently(project.path)
+    showNotice("已忽略并记住偏好，后续不再推荐同类事项")
+  }
+
+  const handleChangeDisturbMode = async (mode: DisturbMode) => {
+    if (!project?.path) return
+    const next = { ...proactivePrefs, disturbMode: mode }
+    setProactivePrefs(next)
+    await saveProactivePrefs(project.path, next)
+    showNotice(
+      mode === "quiet"
+        ? "已切换为「安静模式」：仅手动点击时生成建议"
+        : mode === "daily_brief"
+          ? "已切换为「每日晨报」：每天一次为你备好候选"
+          : "已切换为「积极模式」：记录更新后自动备好建议",
+    )
   }
 
   const handleDeleteTodo = async (id: string) => {
@@ -518,44 +668,30 @@ export function TodayWorkbench() {
 
   const visibleTodos = useMemo(() => getVisibleTodos(todos), [todos])
 
-  const statusCounts = useMemo(() => {
-    const counts: Record<TodoStatus, number> = {
-      in_progress: 0,
-      delayed: 0,
-      incomplete: 0,
-      not_started: 0,
-      pending_confirm: 0,
-      completed: 0,
-      closed_unnecessary: 0,
-    }
+  const pendingSuggestions = useMemo(() => getPendingSuggestions(suggestions), [suggestions])
+
+  const bucketCounts = useMemo(() => {
+    const counts: Record<SimpleTodoBucket, number> = { today: 0, later: 0, done: 0 }
     for (const item of visibleTodos) {
-      if (item.status in counts) {
-        counts[item.status] += 1
-      }
+      counts[toSimpleBucket(item.status)] += 1
     }
     return counts
   }, [visibleTodos])
 
   const filteredTodos = useMemo(() => {
     const ranked = sortTodosByRelevance(visibleTodos)
-    if (statusFilter === "all") return ranked
-    if (statusFilter === "active") {
-      return ranked.filter(
-        (t) => t.status !== "completed" && t.status !== "closed_unnecessary",
-      )
-    }
-    return ranked.filter((t) => t.status === statusFilter)
-  }, [visibleTodos, statusFilter])
+    return ranked.filter((t) => toSimpleBucket(t.status) === bucketTab)
+  }, [visibleTodos, bucketTab])
 
   const displayedTodos = useMemo(() => {
-    if (statusFilter === "active" && !expandAllActiveTodos) {
+    if (bucketTab === "today" && !expandAllActiveTodos) {
       return filteredTodos.slice(0, FOCUS_TODO_LIMIT)
     }
     return filteredTodos
-  }, [filteredTodos, statusFilter, expandAllActiveTodos])
+  }, [filteredTodos, bucketTab, expandAllActiveTodos])
 
   const hiddenOverflowCount =
-    statusFilter === "active" && !expandAllActiveTodos
+    bucketTab === "today" && !expandAllActiveTodos
       ? Math.max(0, filteredTodos.length - FOCUS_TODO_LIMIT)
       : 0
 
@@ -609,12 +745,7 @@ export function TodayWorkbench() {
     setActiveView("search")
   }
 
-  const activeTodoCount =
-    statusCounts.in_progress +
-    statusCounts.delayed +
-    statusCounts.incomplete +
-    statusCounts.not_started +
-    statusCounts.pending_confirm
+  const activeTodoCount = bucketCounts.today + bucketCounts.later
 
   return (
     <div className="h-full overflow-y-auto bg-background">
@@ -677,7 +808,7 @@ export function TodayWorkbench() {
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <button
             type="button"
-            onClick={() => setStatusFilter("active")}
+            onClick={() => setBucketTab("today")}
             className="flex items-center justify-between rounded-2xl border border-border/80 bg-card px-4 py-3 text-left transition-colors hover:border-primary/35"
           >
             <div>
@@ -750,11 +881,11 @@ export function TodayWorkbench() {
                   </span>
                   <div>
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <h2 className="text-sm font-semibold text-foreground">今日待办</h2>
+                      <h2 className="text-sm font-semibold text-foreground">我的清单</h2>
                       {inferringAiTodos ? (
                         <span className="inline-flex items-center gap-1 rounded-full bg-primary/12 px-2 py-0.5 text-[10px] font-medium text-primary">
                           <Wand2 className="h-2.5 w-2.5 animate-pulse" />
-                          <span>正在结合最新知识库动态更新…</span>
+                          <span>正在先想一步…</span>
                         </span>
                       ) : lastAiEvolveLabel ? (
                         <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary">
@@ -768,94 +899,56 @@ export function TodayWorkbench() {
                       )}
                     </div>
                     <p className="text-[11px] text-muted-foreground">
-                      默认仅聚焦最相关的 5 条近期待办，逾 5 天未动自动归档防堆积
+                      仅保留你确认的事项 · AI 候选单独放在建议箱供你挑选
                     </p>
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5">
+                  <select
+                    aria-label="主动打扰偏好"
+                    value={proactivePrefs.disturbMode}
+                    onChange={(e) => void handleChangeDisturbMode(e.target.value as DisturbMode)}
+                    className="rounded-lg border border-border bg-background px-2 py-1 text-[11px] text-foreground/85"
+                    title="控制 AI 主动生成建议的频次"
+                  >
+                    <option value="quiet">安静模式</option>
+                    <option value="daily_brief">每日晨报</option>
+                    <option value="active">积极建议</option>
+                  </select>
                   <button
                     type="button"
-                    onClick={() => void runLocalTodoRefresh(false)}
+                    onClick={() => void runLocalTodoRefresh(false, true, false)}
                     disabled={refreshingTodos}
-                    className="flex items-center gap-1 rounded-lg border border-border px-2.5 py-1 text-xs font-medium text-foreground/85 hover:border-primary/40 hover:text-primary disabled:opacity-50"
-                    title="扫描 raw/sources 个人记录并按日期与语义刷新 7 种待办状态"
+                    className="flex h-7 w-7 items-center justify-center rounded-lg border border-border text-muted-foreground hover:border-primary/40 hover:text-primary disabled:opacity-50"
+                    title="与手机/云端立即同步"
                   >
-                    <RefreshCw className={`h-3 w-3 ${refreshingTodos ? "animate-spin" : ""}`} />
-                    <span>刷新状态</span>
+                    <RefreshCw className={`h-3.5 w-3.5 ${refreshingTodos ? "animate-spin" : ""}`} />
                   </button>
-                  {visibleTodos.some((t) => t.origin !== "manual" && t.origin !== "mobile-manual") && (
-                    <button
-                      type="button"
-                      onClick={() => void handlePurgeAutoTodos()}
-                      className="flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:border-destructive/40 hover:text-destructive"
-                      title="一键清除自动抓取/推测的待办，仅保留手动添加项"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                      <span>清空自动项</span>
-                    </button>
-                  )}
                   <button
                     type="button"
                     onClick={handleAiInferTodos}
                     disabled={inferringAiTodos}
                     className="flex items-center gap-1 rounded-lg bg-primary px-3 py-1 text-xs font-medium text-primary-foreground transition-colors hover:opacity-90 disabled:opacity-50"
-                    title="立即读取最新个人记录与知识库，强制生成并动态刷新全部待办状态"
+                    title="让 AI 结合近期记录先做功课，给出最多 3 条候选建议（不直接修改正式清单）"
                   >
                     <Wand2 className={`h-3 w-3 ${inferringAiTodos ? "animate-pulse" : ""}`} />
-                    <span>{inferringAiTodos ? "动态更新中..." : "动态生成待办"}</span>
+                    <span>{inferringAiTodos ? "分析中..." : "AI 先想一步"}</span>
                   </button>
                 </div>
               </div>
 
-              {/* 7-State Filter Bar */}
-              <div className="mt-4 flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setStatusFilter("active")}
-                  className={`rounded-full px-2.5 py-1 text-[11px] font-medium ${
-                    statusFilter === "active"
-                      ? "bg-foreground text-background"
-                      : "bg-muted/70 text-muted-foreground hover:text-foreground"
-                  }`}
+              {/* Universal One-Line Capture Bar */}
+              <div className="mt-3.5 flex items-center gap-1.5">
+                <select
+                  aria-label="输入分流模式"
+                  value={captureMode}
+                  onChange={(e) => setCaptureMode(e.target.value as "auto" | "todo" | "note")}
+                  className="h-9 shrink-0 rounded-xl border border-border/80 bg-background/80 px-2 text-[11px] font-medium text-foreground/85 focus:border-primary/50 focus:outline-none"
                 >
-                  待处理 ({activeTodoCount})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setStatusFilter("all")}
-                  className={`rounded-full px-2.5 py-1 text-[11px] font-medium ${
-                    statusFilter === "all"
-                      ? "bg-foreground text-background"
-                      : "bg-muted/70 text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  全部 ({visibleTodos.length})
-                </button>
-                {ALL_TODO_STATUSES.map((st) => {
-                  const meta = TODO_STATUS_META[st]
-                  const active = statusFilter === st
-                  return (
-                    <button
-                      key={st}
-                      type="button"
-                      onClick={() => setStatusFilter(st)}
-                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium ${
-                        active
-                          ? meta.badgeClass
-                          : "border-transparent bg-muted/60 text-muted-foreground hover:text-foreground"
-                      }`}
-                    >
-                      <span className={`h-1.5 w-1.5 rounded-full ${meta.dotClass}`} />
-                      <span>
-                        {meta.shortLabel} ({statusCounts[st]})
-                      </span>
-                    </button>
-                  )
-                })}
-              </div>
-
-              {/* Quick Manual Add */}
-              <div className="mt-3.5 flex items-center gap-2">
+                  <option value="auto">智能识别</option>
+                  <option value="todo">记待办</option>
+                  <option value="note">随手记</option>
+                </select>
                 <input
                   type="text"
                   value={newTodoText}
@@ -865,27 +958,153 @@ export function TodayWorkbench() {
                       void handleAddManualTodo()
                     }
                   }}
-                  placeholder="补充一条个人待办（回车添加，后续将随 raw/sources 个人记录自动追踪状态）..."
-                  className="border border-border/80 bg-background/80 min-w-0 flex-1 rounded-xl px-3.5 py-2 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary/50 focus:outline-none"
+                  placeholder="随手说/记一句（如「明天给老张回电话」或「想法：…」），回车自动归类…"
+                  className="border border-border/80 bg-background/80 h-9 min-w-0 flex-1 rounded-xl px-3 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary/50 focus:outline-none"
                 />
                 <button
                   type="button"
                   onClick={() => void handleAddManualTodo()}
                   disabled={!newTodoText.trim()}
-                  className="flex h-8 shrink-0 items-center gap-1 rounded-xl border border-border px-3 text-xs font-medium text-foreground/85 hover:border-primary/40 hover:text-primary disabled:opacity-45"
+                  className="flex h-9 shrink-0 items-center gap-1 rounded-xl border border-border px-3 text-xs font-medium text-foreground/85 hover:border-primary/40 hover:text-primary disabled:opacity-45"
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  <span>添加</span>
+                  <span>记下</span>
                 </button>
               </div>
 
-              {/* Todo Items */}
-              <div className="mt-4 space-y-2">
+              {/* Separate AI Proactive Suggestions Inbox */}
+              {pendingSuggestions.length > 0 && (
+                <div className="mt-3.5 rounded-xl border border-primary/25 bg-primary/[0.04] p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSuggestionsCollapsed((v) => !v)}
+                      className="flex items-center gap-1.5 text-xs font-semibold text-primary"
+                    >
+                      <Wand2 className="h-3.5 w-3.5" />
+                      <span>AI 先想一步 · 建议箱 ({pendingSuggestions.length})</span>
+                    </button>
+                    <span className="text-[10px] text-muted-foreground">
+                      由你决定采纳或忽略，系统会记住偏好
+                    </span>
+                  </div>
+                  {!suggestionsCollapsed && (
+                    <div className="mt-2.5 space-y-2">
+                      {pendingSuggestions.map((sugg) => (
+                        <div
+                          key={sugg.id}
+                          className="flex flex-col gap-2 rounded-lg border border-border/70 bg-card/90 px-3 py-2 sm:flex-row sm:items-center sm:justify-between"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                                  sugg.kind === "complete_existing"
+                                    ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
+                                    : sugg.kind === "topic_digest"
+                                      ? "bg-amber-500/12 text-amber-700 dark:text-amber-300"
+                                      : "bg-primary/10 text-primary"
+                                }`}
+                              >
+                                {sugg.kind === "complete_existing"
+                                  ? "似乎已完成"
+                                  : sugg.kind === "topic_digest"
+                                    ? "专题简报"
+                                    : "新待办候选"}
+                              </span>
+                              <span className="text-xs font-medium text-foreground">
+                                {sugg.title}
+                              </span>
+                            </div>
+                            <p className="mt-0.5 text-[11px] text-muted-foreground">
+                              {sugg.reason}
+                            </p>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleAcceptSuggestion(
+                                  sugg,
+                                  sugg.suggestedBucket === "later" ? "later" : "today",
+                                )
+                              }
+                              className="rounded-lg bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground hover:opacity-90"
+                            >
+                              {sugg.kind === "complete_existing"
+                                ? "✓ 确认完成"
+                                : sugg.kind === "topic_digest"
+                                  ? "查看资料"
+                                  : "✓ 放进今天"}
+                            </button>
+                            {sugg.kind === "new_todo" && (
+                              <button
+                                type="button"
+                                onClick={() => void handleAcceptSuggestion(sugg, "later")}
+                                className="rounded-lg border border-border bg-background px-2 py-1 text-[11px] font-medium text-foreground/80 hover:border-primary/40"
+                              >
+                                以后再说
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => void handleRejectSuggestion(sugg.id)}
+                              className="rounded-lg border border-border bg-background px-2 py-1 text-[11px] text-muted-foreground hover:border-destructive/40 hover:text-destructive"
+                            >
+                              不需要
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Clean 3-State Tabs */}
+              <div className="mt-4 flex items-center gap-1.5">
+                {(
+                  [
+                    { key: "today" as const, label: "今天做", count: bucketCounts.today },
+                    { key: "later" as const, label: "以后 / 等待", count: bucketCounts.later },
+                    { key: "done" as const, label: "已完成", count: bucketCounts.done },
+                  ]
+                ).map((tab) => (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => setBucketTab(tab.key)}
+                    className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                      bucketTab === tab.key
+                        ? "bg-foreground text-background"
+                        : "bg-muted/70 text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {tab.label} ({tab.count})
+                  </button>
+                ))}
+                {visibleTodos.some((t) => t.origin !== "manual" && t.origin !== "mobile-manual") && (
+                  <button
+                    type="button"
+                    onClick={() => void handlePurgeAutoTodos()}
+                    className="ml-auto text-[11px] text-muted-foreground hover:text-destructive"
+                    title="清理历史版本遗留的自动抓取待办，仅保留手动/已采纳项"
+                  >
+                    清理历史自动项
+                  </button>
+                )}
+              </div>
+
+              {/* Clean Todo Items with Context Pre-fetch */}
+              <div className="mt-3.5 space-y-2">
                 {displayedTodos.length > 0 ? (
                   displayedTodos.map((item) => {
-                    const meta = TODO_STATUS_META[item.status]
-                    const mutedText =
-                      item.status === "completed" || item.status === "closed_unnecessary"
+                    const itemBucket = toSimpleBucket(item.status)
+                    const isDone = itemBucket === "done"
+                    const relatedDocs =
+                      !isDone && project?.path
+                        ? prefetchRelatedDocsForTodo(item, fileTree, project.path)
+                        : []
                     return (
                       <div
                         key={item.id}
@@ -895,9 +1114,9 @@ export function TodayWorkbench() {
                           type="button"
                           onClick={() => void handleToggleTodoDone(item.id)}
                           className="mt-0.5 shrink-0 text-muted-foreground transition-colors hover:text-emerald-600"
-                          title={item.status === "completed" ? "点击恢复为进行中" : "一键勾选完成"}
+                          title={isDone ? "恢复到今天做" : "一键勾选完成"}
                         >
-                          {item.status === "completed" ? (
+                          {isDone ? (
                             <CheckCircle2 className="h-4.5 w-4.5 text-emerald-600 dark:text-emerald-400" />
                           ) : (
                             <Circle className="h-4.5 w-4.5" />
@@ -926,17 +1145,12 @@ export function TodayWorkbench() {
                                 }}
                                 title="点击直接编辑标题"
                                 className={`cursor-text text-xs font-medium leading-snug hover:text-primary ${
-                                  mutedText
+                                  isDone
                                     ? "text-muted-foreground line-through"
                                     : "text-foreground"
                                 }`}
                               >
                                 {item.title}
-                              </span>
-                            )}
-                            {item.origin === "kb-ai" && (
-                              <span className="rounded bg-primary/10 px-1.5 py-0.2 text-[10px] font-medium text-primary">
-                                AI 推测
                               </span>
                             )}
                             {(item.origin === "mobile-ai" || item.origin === "mobile-manual") && (
@@ -945,45 +1159,41 @@ export function TodayWorkbench() {
                               </span>
                             )}
                           </div>
-                          <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
-                            {item.recordDate && (
-                              <span className="shrink-0 rounded bg-muted/80 px-1.5 py-0.2 text-[10px] font-medium text-muted-foreground">
-                                {item.recordDate}
-                              </span>
-                            )}
-                            {item.evidence && <span className="truncate">{item.evidence}</span>}
-                            {item.sourcePath && item.sourceLabel && (
-                              <button
-                                type="button"
-                                onClick={() => openPathInPreview(item.sourcePath!)}
-                                className="inline-flex shrink-0 items-center gap-0.5 text-primary hover:underline"
-                              >
-                                <span>《{item.sourceLabel}》</span>
-                                <ArrowUpRight className="h-3 w-3" />
-                              </button>
-                            )}
-                          </div>
+                          {(item.evidence || relatedDocs.length > 0) && (
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+                              {item.evidence && <span className="truncate">{item.evidence}</span>}
+                              {relatedDocs.map((doc) => (
+                                <button
+                                  key={doc.path}
+                                  type="button"
+                                  onClick={() => openPathInPreview(doc.path)}
+                                  className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-primary/8 px-1.5 py-0.5 text-[10px] font-medium text-primary hover:bg-primary/15"
+                                  title={`直达相关资料：${doc.title}`}
+                                >
+                                  <span>📎 {doc.title}</span>
+                                  <ArrowUpRight className="h-2.5 w-2.5" />
+                                </button>
+                              ))}
+                            </div>
+                          )}
                         </div>
 
-                        <div className="flex shrink-0 items-center gap-1.5">
-                          <select
-                            value={item.status}
-                            onChange={(e) =>
-                              void handleChangeTodoStatus(item.id, e.target.value as TodoStatus)
-                            }
-                            aria-label="切换任务状态"
-                            className={`cursor-pointer rounded-lg border px-2 py-1 text-[11px] font-medium focus:outline-none ${meta.badgeClass}`}
-                          >
-                            {ALL_TODO_STATUSES.map((st) => (
-                              <option
-                                key={st}
-                                value={st}
-                                className="bg-card text-foreground"
-                              >
-                                {TODO_STATUS_META[st].label}
-                              </option>
-                            ))}
-                          </select>
+                        <div className="flex shrink-0 items-center gap-1">
+                          {!isDone && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleMoveTodoBucket(
+                                  item.id,
+                                  itemBucket === "today" ? "later" : "today",
+                                )
+                              }
+                              className="rounded-lg border border-border/80 bg-card px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary"
+                              title={itemBucket === "today" ? "移到以后/等待" : "移到今天做"}
+                            >
+                              {itemBucket === "today" ? "→ 以后" : "↑ 今天"}
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => {
@@ -999,7 +1209,7 @@ export function TodayWorkbench() {
                             type="button"
                             onClick={() => void handleDeleteTodo(item.id)}
                             className="flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground/60 opacity-0 transition-opacity hover:bg-destructive/10 hover:text-destructive group-hover:opacity-100"
-                            title="移除该待办"
+                            title="删除该待办"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -1008,27 +1218,29 @@ export function TodayWorkbench() {
                     )
                   })
                 ) : (
-                  <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-border bg-background/50 px-4 py-10 text-center">
-                    <ListChecks className="h-7 w-7 text-muted-foreground/60" />
+                  <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-border bg-background/50 px-4 py-8 text-center">
+                    <ListChecks className="h-6 w-6 text-muted-foreground/60" />
                     <p className="mt-2 text-xs font-medium text-foreground/85">
-                      {visibleTodos.length === 0
-                        ? "暂无今日个人待办"
-                        : "当前状态筛选下暂无待办事项"}
+                      {bucketTab === "today"
+                        ? "今天暂无聚焦待办"
+                        : bucketTab === "later"
+                          ? "暂无以后/等待事项"
+                          : "暂无已完成事项"}
                     </p>
                     <p className="mt-1 max-w-sm text-[11px] text-muted-foreground">
-                      点击右上角「动态生成待办」根据近期记录自动生成最相关待办，或直接在上方输入框手动添加。
+                      在上方随手记一句，或点击右上角「AI 先想一步」从近期记录里挑出真正值得做的事。
                     </p>
                   </div>
                 )}
-                {statusFilter === "active" && filteredTodos.length > FOCUS_TODO_LIMIT && (
+                {bucketTab === "today" && filteredTodos.length > FOCUS_TODO_LIMIT && (
                   <button
                     type="button"
                     onClick={() => setExpandAllActiveTodos((prev) => !prev)}
                     className="w-full rounded-xl border border-dashed border-border/80 py-2 text-center text-xs font-medium text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary"
                   >
                     {expandAllActiveTodos
-                      ? `收起，仅聚焦最相关 ${FOCUS_TODO_LIMIT} 条`
-                      : `展开其余 ${hiddenOverflowCount} 条较早待办（共 ${filteredTodos.length} 条）`}
+                      ? `收起，仅聚焦前 ${FOCUS_TODO_LIMIT} 条`
+                      : `展开其余 ${hiddenOverflowCount} 条（共 ${filteredTodos.length} 条）`}
                   </button>
                 )}
               </div>

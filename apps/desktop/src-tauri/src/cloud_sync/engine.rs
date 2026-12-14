@@ -1040,12 +1040,30 @@ pub async fn sync_todos_only(project_path: &Path) -> Result<Vec<SyncTodoItem>, S
         )
         .await;
     }
+    // Also publish desktop's AI proactive suggestions so mobile renders them without running a competing LLM
+    let suggestions = load_todo_suggestions(project_path);
+    if let Ok(sugg_json) = serde_json::to_string_pretty(&suggestions) {
+        let remote_sugg_url = webdav::join_webdav_url(
+            &cfg.server_url,
+            &format!("{}/todo-suggestions.json", cfg.remote_feed_dir),
+        );
+        let _ = webdav::put_text(
+            &client,
+            &remote_sugg_url,
+            &cfg.username,
+            &cfg.password,
+            &sugg_json,
+            "application/json; charset=utf-8",
+        )
+        .await;
+    }
     Ok(merged)
 }
 
 /// Build the desktop knowledge feed payload (governance digest + wiki-feed snapshot)
 /// for direct LAN pull by ArkMind Mobile.
 const TODAY_TODOS_REL_PATH: &str = ".llm-wiki/today-todos.json";
+const TODO_SUGGESTIONS_REL_PATH: &str = ".llm-wiki/todo-suggestions.json";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1220,8 +1238,61 @@ pub fn load_today_todos(project_path: &Path) -> Vec<SyncTodoItem> {
         .collect()
 }
 
+fn todo_core_topic(norm_key: &str) -> String {
+    const WRAPPERS: &[&str] = &[
+        "回归验证", "定位并验证", "修复并验证", "排查并修复", "排查并验证",
+        "验证并修复", "确认并修复", "核实并修复", "跟进并确认",
+        "排查", "定位", "修复", "验证", "回归", "闭环", "确认", "核实",
+        "跟进", "处理", "推进", "完成", "检查", "解决", "优化", "完善",
+        "整理", "补充", "更新", "测试", "复查", "复盘", "任务", "事项", "待办", "计划", "工作",
+    ];
+    let mut out = norm_key.to_string();
+    for w in WRAPPERS {
+        out = out.replace(w, "");
+    }
+    if out.chars().count() >= 3 {
+        out
+    } else {
+        norm_key.to_string()
+    }
+}
+
+fn find_matching_todo_key(by_key: &HashMap<String, SyncTodoItem>, incoming_key: &str) -> Option<String> {
+    if by_key.contains_key(incoming_key) {
+        return Some(incoming_key.to_string());
+    }
+    let inc_core = todo_core_topic(incoming_key);
+    let inc_chars = inc_core.chars().count();
+    if inc_chars < 4 {
+        return None;
+    }
+    for existing_key in by_key.keys() {
+        let ex_core = todo_core_topic(existing_key);
+        let ex_chars = ex_core.chars().count();
+        if ex_chars < 4 {
+            continue;
+        }
+        if inc_core == ex_core {
+            return Some(existing_key.clone());
+        }
+        let min_chars = inc_chars.min(ex_chars);
+        if min_chars >= 5 && (inc_core.contains(&ex_core) || ex_core.contains(&inc_core)) {
+            return Some(existing_key.clone());
+        }
+    }
+    None
+}
+
+pub fn load_todo_suggestions(project_path: &Path) -> Vec<serde_json::Value> {
+    let path = project_path.join(TODO_SUGGESTIONS_REL_PATH);
+    let Ok(raw) = fs::read_to_string(&path) else {
+        return Vec::new();
+    };
+    serde_json::from_str::<Vec<serde_json::Value>>(&raw).unwrap_or_default()
+}
+
 /// Merge incoming todos (from mobile LAN sync or WebDAV todos.json) with desktop's
-/// `.llm-wiki/today-todos.json` using Last-Write-Wins on `updatedAt`, persisting the result.
+/// `.llm-wiki/today-todos.json` using semantic core-topic deduplication + Last-Write-Wins on `updatedAt`.
 pub fn merge_today_todos(
     project_path: &Path,
     incoming: Vec<SyncTodoItem>,
@@ -1234,7 +1305,15 @@ pub fn merge_today_todos(
         if key.is_empty() {
             continue;
         }
-        by_key.insert(key, item);
+        if let Some(matched_key) = find_matching_todo_key(&by_key, &key) {
+            if let Some(existing) = by_key.get(&matched_key) {
+                if item.updated_at > existing.updated_at {
+                    by_key.insert(matched_key, item);
+                }
+            }
+        } else {
+            by_key.insert(key, item);
+        }
     }
 
     for mut item in incoming {
@@ -1253,12 +1332,18 @@ pub fn merge_today_todos(
         if item.origin.trim().is_empty() {
             item.origin = "mobile-manual".to_string();
         }
-        match by_key.get(&key) {
+        // Single-brain rule: drop competing mobile-ai duplicates when an item already exists
+        if item.origin == "mobile-ai" && !item.deleted {
+            if find_matching_todo_key(&by_key, &key).is_some() {
+                continue;
+            }
+        }
+        let target_key = find_matching_todo_key(&by_key, &key).unwrap_or(key);
+        match by_key.get(&target_key) {
             Some(existing) if existing.updated_at >= item.updated_at => {
                 // Local desktop record is newer or equal; keep it
             }
             Some(existing) => {
-                // Incoming record is newer; preserve local source metadata if incoming omitted it
                 if item.source_path.is_none() {
                     item.source_path = existing.source_path.clone();
                 }
@@ -1268,10 +1353,10 @@ pub fn merge_today_todos(
                 if item.record_date.is_none() {
                     item.record_date = existing.record_date.clone();
                 }
-                by_key.insert(key, item);
+                by_key.insert(target_key, item);
             }
             None => {
-                by_key.insert(key, item);
+                by_key.insert(target_key, item);
             }
         }
     }
@@ -1308,10 +1393,12 @@ pub fn build_lan_feed_payload(project_path: &Path) -> serde_json::Value {
     let wiki_feed = build_wiki_feed_json(project_path)
         .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());
     let todos = load_today_todos(project_path);
+    let suggestions = load_todo_suggestions(project_path);
     serde_json::json!({
         "ok": true,
         "digest": digest,
         "wikiFeed": wiki_feed,
         "todos": todos,
+        "suggestions": suggestions,
     })
 }

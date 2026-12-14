@@ -492,12 +492,16 @@ final class ArkMindSyncBridge {
                 is.close();
                 JSONObject resp = new JSONObject(new String(baos.toByteArray(), StandardCharsets.UTF_8));
                 JSONArray merged = resp.optJSONArray("items");
+                JSONArray suggestions = resp.optJSONArray("suggestions");
+                if (suggestions != null) {
+                    cfg.setCachedDesktopSuggestionsJson(suggestions.toString());
+                }
                 int nApplied = applyMergedTodosFromDesktop(ctx, merged);
                 return new TodoSyncResult(
                         true,
                         "局域网直连",
                         nApplied,
-                        "已通过局域网直连与电脑端双向对齐 " + nApplied + " 条 7 状态待办");
+                        "已通过局域网直连与电脑端对齐 " + nApplied + " 条待办与建议");
             } finally {
                 conn.disconnect();
             }
@@ -518,9 +522,18 @@ final class ArkMindSyncBridge {
                 if (title.length() < 2) continue;
                 String key = TodoPlanner.normalizeTitle(title);
                 if (key.isEmpty()) continue;
-                JSONObject prev = byKey.get(key);
+                String matchedKey = key;
+                if (!byKey.containsKey(key)) {
+                    for (String existingKey : byKey.keySet()) {
+                        if (TodoPlanner.isDuplicateTitle(key, java.util.Collections.singletonList(existingKey))) {
+                            matchedKey = existingKey;
+                            break;
+                        }
+                    }
+                }
+                JSONObject prev = byKey.get(matchedKey);
                 if (prev == null || o.optLong("updatedAt", 0L) >= prev.optLong("updatedAt", 0L)) {
-                    byKey.put(key, o);
+                    byKey.put(matchedKey, o);
                 }
             }
         }
@@ -576,11 +589,20 @@ final class ArkMindSyncBridge {
             JSONArray merged = mergeJsonTodoArraysLww(localItems, remoteItems);
             int nApplied = applyMergedTodosFromDesktop(ctx, merged);
             WebDavClient.uploadJson(todosUrl, cfg.getWebdavUser(), cfg.getWebdavPass(), merged.toString());
+            try {
+                URL suggUrl = new URL(feedBase + "todo-suggestions.json");
+                String suggRaw = WebDavClient.downloadText(suggUrl, auth);
+                if (suggRaw != null && suggRaw.trim().startsWith("[")) {
+                    cfg.setCachedDesktopSuggestionsJson(suggRaw.trim());
+                }
+            } catch (Exception ignored) {
+                // optional suggestions file
+            }
             return new TodoSyncResult(
                     true,
                     "坚果云双向同步",
                     nApplied,
-                    "已通过坚果云与电脑端双向对齐 " + nApplied + " 条 7 状态待办");
+                    "已通过坚果云与电脑端对齐 " + nApplied + " 条待办与建议");
         } catch (Exception e) {
             return new TodoSyncResult(false, "坚果云", 0, "双端同步待办失败：" + WebDavClient.explain(e));
         }

@@ -2306,11 +2306,13 @@ fn handle_lan_sync_todos(app: &AppHandle, project_id: &str, body: &str) -> ApiRe
     };
     match crate::cloud_sync::engine::merge_today_todos(Path::new(&project.path), incoming) {
         Ok(merged) => {
+            let suggestions = crate::cloud_sync::engine::load_todo_suggestions(Path::new(&project.path));
             let _ = app.emit("arkmind:todos-updated", json!({ "projectId": project.id, "source": "lan-todos" }));
             ok(json!({
                 "ok": true,
                 "projectId": project.id,
                 "items": merged,
+                "suggestions": suggestions,
             }))
         }
         Err(e) => err(500, e),

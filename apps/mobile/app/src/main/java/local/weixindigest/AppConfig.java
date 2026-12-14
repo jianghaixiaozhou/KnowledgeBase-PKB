@@ -757,12 +757,23 @@ final class AppConfig {
         return "局域网优先（离线回退云盘）";
     }
 
+    private static final String KEY_DESKTOP_SUGGESTIONS_JSON = "desktop_todo_suggestions_json";
+
     boolean isAutoDynamicTodoEnabled() {
-        return prefs.getBoolean(KEY_AUTO_DYNAMIC_TODO, true);
+        // Single-Brain architecture: default false on mobile so desktop handles AI dedup & suggestions
+        return prefs.getBoolean(KEY_AUTO_DYNAMIC_TODO, false);
     }
 
     void setAutoDynamicTodoEnabled(boolean enabled) {
         prefs.edit().putBoolean(KEY_AUTO_DYNAMIC_TODO, enabled).apply();
+    }
+
+    String getCachedDesktopSuggestionsJson() {
+        return prefs.getString(KEY_DESKTOP_SUGGESTIONS_JSON, "[]");
+    }
+
+    void setCachedDesktopSuggestionsJson(String json) {
+        prefs.edit().putString(KEY_DESKTOP_SUGGESTIONS_JSON, json == null ? "[]" : json).apply();
     }
 
     int getTodoLookbackDays() {

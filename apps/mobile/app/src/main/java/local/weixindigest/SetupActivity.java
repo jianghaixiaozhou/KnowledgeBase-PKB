@@ -162,6 +162,7 @@ public final class SetupActivity extends Activity {
     private TextView todoAutoEvolveBanner;
     private boolean expandAllActiveTodos = false;
     private static final int FOCUS_TODO_LIMIT = 5;
+    private LinearLayout todoSuggestionsContainer;
     private LinearLayout todoListContainer;
 
     // Settings sub-tabs
@@ -1778,7 +1779,7 @@ public final class SetupActivity extends Activity {
         dynTitle.setTypeface(Typeface.DEFAULT_BOLD);
         dynTitle.setTextColor(UiStyle.TEXT_PRIMARY);
         dynCol.addView(dynTitle);
-        dynCol.addView(UiStyle.createSubtleText(this, "自动结合手机记录与电脑知识库完成新增、更新进展、自动完结与清理"));
+        dynCol.addView(UiStyle.createSubtleText(this, "默认关闭（推荐由电脑端单脑去重并推送到建议箱，避免双端重复）"));
         dynRow.addView(dynCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         Switch dynSwitch = new Switch(this);
         dynSwitch.setChecked(AppConfig.get(this).isAutoDynamicTodoEnabled());
@@ -1824,7 +1825,7 @@ public final class SetupActivity extends Activity {
         atlp.setMargins(0, dp(8), 0, dp(6));
         genCard.addView(addTodoBtn, atlp);
 
-        Button syncTodoBtn = UiStyle.createTonalButton(this, "与电脑端双向同步 7 状态待办");
+        Button syncTodoBtn = UiStyle.createTonalButton(this, "与电脑端同步清单与 AI 建议");
         syncTodoBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -1892,12 +1893,12 @@ public final class SetupActivity extends Activity {
         LinearLayout quickAddRow = new LinearLayout(this);
         quickAddRow.setOrientation(LinearLayout.HORIZONTAL);
         quickAddRow.setGravity(Gravity.CENTER_VERTICAL);
-        final EditText quickTodoInput = UiStyle.createStyledInput(this, "快速记一条待办，立即同步到电脑…");
+        final EditText quickTodoInput = UiStyle.createStyledInput(this, "随手记一句（如「明天回电话」），自动归类同步…");
         quickTodoInput.setSingleLine(true);
         LinearLayout.LayoutParams qilp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         qilp.setMargins(0, 0, dp(8), 0);
         quickAddRow.addView(quickTodoInput, qilp);
-        Button quickAddBtn = UiStyle.createPrimaryButton(this, "添加");
+        Button quickAddBtn = UiStyle.createPrimaryButton(this, "记下");
         quickAddBtn.setMinHeight(dp(42));
         quickAddBtn.setMinimumHeight(dp(42));
         quickAddBtn.setPadding(dp(14), dp(6), dp(14), dp(8));
@@ -1906,18 +1907,44 @@ public final class SetupActivity extends Activity {
             public void onClick(View v) {
                 String title = quickTodoInput.getText().toString().trim();
                 if (title.isEmpty()) return;
-                String today = SyncScheduler.todayDay(System.currentTimeMillis());
-                String scope = "weekly".equals(selectedTodoFilter)
-                        ? EventQueue.TodoItem.SCOPE_WEEKLY : EventQueue.TodoItem.SCOPE_DAILY;
-                String targetKey = EventQueue.TodoItem.SCOPE_WEEKLY.equals(scope)
-                        ? SyncScheduler.weekStartDay(today) : today;
-                EventQueue.get(SetupActivity.this).addTodo(
-                        scope, targetKey, title, TodoPlanner.normalizeTitle(title),
-                        "手机快捷添加 · 双端同步", EventQueue.TodoItem.ORIGIN_MANUAL, today);
+                long nowMs = System.currentTimeMillis();
+                String today = SyncScheduler.todayDay(nowMs);
+                boolean isLaterHint = (title.contains("明天") || title.contains("后天") || title.contains("下周")
+                        || title.contains("以后") || title.contains("稍后") || title.contains("等待"))
+                        && !title.contains("今天");
+                boolean putInLater = "weekly".equals(selectedTodoFilter) || isLaterHint;
+                String norm = TodoPlanner.normalizeTitle(title);
+                EventQueue q = EventQueue.get(SetupActivity.this);
+                java.util.List<EventQueue.TodoItem> existing = q.listAllTodosForSync(nowMs - 7L * 86_400_000L);
+                java.util.List<String> existNorms = new java.util.ArrayList<String>();
+                for (EventQueue.TodoItem ex : existing) {
+                    if (!EventQueue.TodoItem.isTerminal(ex.status)) {
+                        existNorms.add(ex.normTitle.isEmpty() ? TodoPlanner.normalizeTitle(ex.title) : ex.normTitle);
+                    }
+                }
+                if (TodoPlanner.isDuplicateTitle(norm, existNorms)) {
+                    Toast.makeText(SetupActivity.this, "清单中已有相近事项，未重复添加", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                EventQueue.TodoItem created = q.addTodo(
+                        EventQueue.TodoItem.SCOPE_DAILY,
+                        today,
+                        title,
+                        norm,
+                        putInLater ? "以后 / 等待 · 手机添加" : "今日聚焦 · 手机添加",
+                        EventQueue.TodoItem.ORIGIN_MANUAL,
+                        today);
+                q.setTodoStatus(
+                        created.id,
+                        putInLater
+                                ? EventQueue.TodoItem.STATUS_NOT_STARTED
+                                : EventQueue.TodoItem.STATUS_IN_PROGRESS);
                 quickTodoInput.setText("");
+                selectedTodoFilter = putInLater ? "weekly" : "daily";
+                styleSegmentButtons(todoFilterBtns, selectedTodoFilter);
                 refreshStatus();
                 runSyncTodosWithDesktop(true);
-                refreshTodayDigestAsync("已添加待办并同步到电脑");
+                refreshTodayDigestAsync(putInLater ? "已加入「以后/等待」并同步" : "已加入「今天做」并同步");
             }
         });
         quickAddRow.addView(quickAddBtn);
@@ -1925,11 +1952,20 @@ public final class SetupActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         qarlp.setMargins(0, 0, 0, dp(10));
         listCard.addView(quickAddRow, qarlp);
+
+        todoSuggestionsContainer = new LinearLayout(this);
+        todoSuggestionsContainer.setOrientation(LinearLayout.VERTICAL);
+        todoSuggestionsContainer.setVisibility(View.GONE);
+        LinearLayout.LayoutParams sgclp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sgclp.setMargins(0, 0, 0, dp(10));
+        listCard.addView(todoSuggestionsContainer, sgclp);
+
         LinearLayout segRow = createSegmentedTrack();
         String[][] filters = new String[][]{
-                {"daily", "当日待办"},
-                {"weekly", "当周待办"},
-                {"history", "已完成/已删"}
+                {"daily", "今天做"},
+                {"weekly", "以后 / 等待"},
+                {"history", "已完成"}
         };
         for (final String[] f : filters) {
             TextView tv = new TextView(this);
@@ -1957,6 +1993,7 @@ public final class SetupActivity extends Activity {
         todoStatusFilterBar.setOrientation(LinearLayout.HORIZONTAL);
         todoStatusFilterBar.setPadding(0, dp(8), 0, dp(2));
         statusScroll.addView(todoStatusFilterBar);
+        statusScroll.setVisibility(View.GONE);
         listCard.addView(statusScroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -5575,6 +5612,27 @@ public final class SetupActivity extends Activity {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             arlp.setMargins(0, dp(6), 0, 0);
 
+            if (!isTerminal) {
+                Button moveBtn = UiStyle.createChipButton(this, isLaterBucket ? "↑ 今天" : "→ 以后");
+                moveBtn.setTextColor(UiStyle.PRIMARY_TEXT);
+                moveBtn.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        EventQueue.get(SetupActivity.this).setTodoStatus(
+                                item.id,
+                                isLaterBucket
+                                        ? EventQueue.TodoItem.STATUS_IN_PROGRESS
+                                        : EventQueue.TodoItem.STATUS_NOT_STARTED);
+                        refreshStatus();
+                        runSyncTodosWithDesktop(true);
+                    }
+                });
+                LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                mlp.setMargins(0, 0, dp(6), 0);
+                actRow.addView(moveBtn, mlp);
+            }
+
             Button editBtn = UiStyle.createChipButton(this, "编辑");
             editBtn.setOnClickListener(new View.OnClickListener() {
                 @Override
@@ -6097,16 +6155,31 @@ public final class SetupActivity extends Activity {
             }
         }
 
-        // Filter list by selected 7-state pill
+        // Render Desktop AI Suggestions Inbox (separate from confirmed user list)
+        renderMobileSuggestionsInbox(cfg);
+
+        // Clean 3-bucket filtering across all recent todos (no 7-state clutter)
+        final List<EventQueue.TodoItem> allRecent = queue.listAllTodosForSync(cutoff7);
         final List<EventQueue.TodoItem> list = new ArrayList<EventQueue.TodoItem>();
-        for (EventQueue.TodoItem t : baseList) {
+        int todayCnt = 0, laterCnt = 0, doneCnt2 = 0;
+        for (EventQueue.TodoItem t : allRecent) {
             String normSt = EventQueue.TodoItem.normalizeStatus(t.status);
-            if ("all".equals(selectedTodoStatusFilter)
-                    || ("active".equals(selectedTodoStatusFilter) && EventQueue.TodoItem.isActive(normSt))
-                    || selectedTodoStatusFilter.equals(normSt)) {
-                list.add(t);
+            boolean isDoneItem = EventQueue.TodoItem.isTerminal(normSt);
+            boolean isLaterItem = !isDoneItem && (EventQueue.TodoItem.STATUS_NOT_STARTED.equals(normSt)
+                    || EventQueue.TodoItem.STATUS_PENDING_CONFIRM.equals(normSt));
+            if (isDoneItem) doneCnt2++;
+            else if (isLaterItem) laterCnt++;
+            else todayCnt++;
+
+            if ("history".equals(selectedTodoFilter)) {
+                if (isDoneItem) list.add(t);
+            } else if ("weekly".equals(selectedTodoFilter)) {
+                if (isLaterItem) list.add(t);
+            } else {
+                if (!isDoneItem && !isLaterItem) list.add(t);
             }
         }
+        todoScopeHeaderText.setText("今天做 " + todayCnt + " · 以后/等待 " + laterCnt + " · 已完成 " + doneCnt2 + "（右滑完成 · 左滑移到以后）");
 
         todoListContainer.removeAllViews();
         if (list.isEmpty()) {
@@ -6181,23 +6254,48 @@ public final class SetupActivity extends Activity {
             });
             top.addView(quickCb);
 
-            TextView statusPill = UiStyle.createPillBadge(
-                    this,
-                    EventQueue.TodoItem.statusShortLabel(item.status) + " ▾",
-                    todoStatusBgColor(item.status),
-                    todoStatusTextColor(item.status));
-            statusPill.setPadding(dp(8), dp(4), dp(8), dp(4));
-            statusPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-            statusPill.setOnClickListener(new View.OnClickListener() {
+            // Clean 3-state model: no 7-state dropdown clutter; swipe right=done, swipe left=later
+            final boolean isLaterBucket = !isTerminal && (
+                    EventQueue.TodoItem.STATUS_NOT_STARTED.equals(EventQueue.TodoItem.normalizeStatus(item.status))
+                            || EventQueue.TodoItem.STATUS_PENDING_CONFIRM.equals(EventQueue.TodoItem.normalizeStatus(item.status)));
+            final float swipeThresholdPx = dp(64);
+            final float[] touchDown = new float[]{0f, 0f};
+            row.setOnTouchListener(new View.OnTouchListener() {
                 @Override
-                public void onClick(View v) {
-                    showTodoStatusPicker(item);
+                public boolean onTouch(View v, android.view.MotionEvent ev) {
+                    int act = ev.getActionMasked();
+                    if (act == android.view.MotionEvent.ACTION_DOWN) {
+                        touchDown[0] = ev.getRawX();
+                        touchDown[1] = ev.getRawY();
+                    } else if (act == android.view.MotionEvent.ACTION_UP) {
+                        float dx = ev.getRawX() - touchDown[0];
+                        float dy = Math.abs(ev.getRawY() - touchDown[1]);
+                        if (Math.abs(dx) > swipeThresholdPx && Math.abs(dx) > dy * 1.6f) {
+                            if (dx > 0) {
+                                // Swipe Right -> Complete
+                                EventQueue.get(SetupActivity.this).setTodoStatus(
+                                        item.id, EventQueue.TodoItem.STATUS_COMPLETED);
+                                refreshStatus();
+                                runSyncTodosWithDesktop(true);
+                                Toast.makeText(SetupActivity.this, "右滑已完成 ✓", Toast.LENGTH_SHORT).show();
+                            } else {
+                                // Swipe Left -> Move to Later (or archive if already Later)
+                                String nextSt = isLaterBucket
+                                        ? EventQueue.TodoItem.STATUS_CLOSED_UNNECESSARY
+                                        : EventQueue.TodoItem.STATUS_NOT_STARTED;
+                                EventQueue.get(SetupActivity.this).setTodoStatus(item.id, nextSt);
+                                refreshStatus();
+                                runSyncTodosWithDesktop(true);
+                                Toast.makeText(SetupActivity.this,
+                                        isLaterBucket ? "左滑已归档" : "左滑已移至「以后/等待」",
+                                        Toast.LENGTH_SHORT).show();
+                            }
+                            return true;
+                        }
+                    }
+                    return false;
                 }
             });
-            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            slp.setMargins(0, dp(2), dp(8), 0);
-            top.addView(statusPill, slp);
 
             LinearLayout col = new LinearLayout(this);
             col.setOrientation(LinearLayout.VERTICAL);
@@ -6296,6 +6394,135 @@ public final class SetupActivity extends Activity {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             tolp.setMargins(0, dp(10), 0, dp(2));
             todoListContainer.addView(toggleOverflowBtn, tolp);
+        }
+    }
+
+    private void renderMobileSuggestionsInbox(final AppConfig cfg) {
+        if (todoSuggestionsContainer == null) return;
+        todoSuggestionsContainer.removeAllViews();
+        String raw = cfg.getCachedDesktopSuggestionsJson();
+        if (raw == null || raw.trim().isEmpty() || "[]".equals(raw.trim())) {
+            todoSuggestionsContainer.setVisibility(View.GONE);
+            return;
+        }
+        try {
+            org.json.JSONArray arr = new org.json.JSONArray(raw);
+            java.util.List<org.json.JSONObject> pending = new java.util.ArrayList<org.json.JSONObject>();
+            for (int i = 0; i < arr.length() && pending.size() < 3; i++) {
+                org.json.JSONObject o = arr.optJSONObject(i);
+                if (o != null && "pending".equals(o.optString("status", "pending"))) {
+                    pending.add(o);
+                }
+            }
+            if (pending.isEmpty()) {
+                todoSuggestionsContainer.setVisibility(View.GONE);
+                return;
+            }
+            todoSuggestionsContainer.setVisibility(View.VISIBLE);
+            todoSuggestionsContainer.setBackground(UiStyle.rounded(this, UiStyle.PRIMARY_SOFT, UiStyle.BORDER, 1, 12));
+            todoSuggestionsContainer.setPadding(dp(10), dp(10), dp(10), dp(10));
+
+            TextView hdr = new TextView(this);
+            hdr.setText("✨ AI 先想一步 · 建议箱 (" + pending.size() + ")");
+            hdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            hdr.setTypeface(Typeface.DEFAULT_BOLD);
+            hdr.setTextColor(UiStyle.PRIMARY_TEXT);
+            todoSuggestionsContainer.addView(hdr);
+
+            for (final org.json.JSONObject sObj : pending) {
+                final String sId = sObj.optString("id", "");
+                final String sTitle = sObj.optString("title", "").trim();
+                final String sReason = sObj.optString("reason", "").trim();
+                final String sKind = sObj.optString("kind", "new_todo");
+                if (sTitle.isEmpty()) continue;
+
+                LinearLayout card = new LinearLayout(this);
+                card.setOrientation(LinearLayout.VERTICAL);
+                card.setBackground(UiStyle.rounded(this, 0xFFFFFFFF, UiStyle.BORDER, 1, 10));
+                card.setPadding(dp(10), dp(8), dp(10), dp(8));
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                clp.setMargins(0, dp(6), 0, 0);
+
+                TextView tTv = new TextView(this);
+                tTv.setText(("complete_existing".equals(sKind) ? "[似乎已完成] " : "") + sTitle);
+                tTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+                tTv.setTypeface(Typeface.DEFAULT_BOLD);
+                tTv.setTextColor(UiStyle.TEXT_PRIMARY);
+                card.addView(tTv);
+
+                if (!sReason.isEmpty()) {
+                    TextView rTv = UiStyle.createSubtleText(this, sReason);
+                    rTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+                    card.addView(rTv);
+                }
+
+                LinearLayout btnRow = new LinearLayout(this);
+                btnRow.setOrientation(LinearLayout.HORIZONTAL);
+                btnRow.setGravity(Gravity.END);
+                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                blp.setMargins(0, dp(6), 0, 0);
+
+                Button acceptBtn = UiStyle.createChipButton(this, "complete_existing".equals(sKind) ? "✓ 确认完成" : "✓ 收下");
+                acceptBtn.setBackground(UiStyle.rounded(this, UiStyle.PRIMARY, 0, 0, 12));
+                acceptBtn.setTextColor(0xFFFFFFFF);
+                acceptBtn.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        markMobileSuggestionHandled(cfg, sId, "accepted");
+                        String today = SyncScheduler.todayDay(System.currentTimeMillis());
+                        EventQueue q = EventQueue.get(SetupActivity.this);
+                        EventQueue.TodoItem created = q.addTodo(
+                                EventQueue.TodoItem.SCOPE_DAILY,
+                                today,
+                                sTitle,
+                                TodoPlanner.normalizeTitle(sTitle),
+                                sReason.isEmpty() ? "采纳自 AI 建议箱" : sReason,
+                                EventQueue.TodoItem.ORIGIN_MANUAL,
+                                today);
+                        q.setTodoStatus(created.id, "complete_existing".equals(sKind)
+                                ? EventQueue.TodoItem.STATUS_COMPLETED
+                                : EventQueue.TodoItem.STATUS_IN_PROGRESS);
+                        refreshStatus();
+                        runSyncTodosWithDesktop(true);
+                    }
+                });
+                btnRow.addView(acceptBtn);
+
+                Button dismissBtn = UiStyle.createChipButton(this, "✕ 不需要");
+                dismissBtn.setTextColor(UiStyle.TEXT_MUTED);
+                dismissBtn.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        markMobileSuggestionHandled(cfg, sId, "rejected");
+                        refreshTodoList();
+                    }
+                });
+                LinearLayout.LayoutParams dlp2 = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                dlp2.setMargins(dp(6), 0, 0, 0);
+                btnRow.addView(dismissBtn, dlp2);
+
+                card.addView(btnRow, blp);
+                todoSuggestionsContainer.addView(card, clp);
+            }
+        } catch (Exception ignored) {
+            todoSuggestionsContainer.setVisibility(View.GONE);
+        }
+    }
+
+    private void markMobileSuggestionHandled(AppConfig cfg, String suggestionId, String nextStatus) {
+        try {
+            org.json.JSONArray arr = new org.json.JSONArray(cfg.getCachedDesktopSuggestionsJson());
+            for (int i = 0; i < arr.length(); i++) {
+                org.json.JSONObject o = arr.optJSONObject(i);
+                if (o != null && suggestionId.equals(o.optString("id", ""))) {
+                    o.put("status", nextStatus);
+                }
+            }
+            cfg.setCachedDesktopSuggestionsJson(arr.toString());
+        } catch (Exception ignored) {
         }
     }
 

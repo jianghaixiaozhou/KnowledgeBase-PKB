@@ -5612,27 +5612,6 @@ public final class SetupActivity extends Activity {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             arlp.setMargins(0, dp(6), 0, 0);
 
-            if (!isTerminal) {
-                Button moveBtn = UiStyle.createChipButton(this, isLaterBucket ? "↑ 今天" : "→ 以后");
-                moveBtn.setTextColor(UiStyle.PRIMARY_TEXT);
-                moveBtn.setOnClickListener(new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        EventQueue.get(SetupActivity.this).setTodoStatus(
-                                item.id,
-                                isLaterBucket
-                                        ? EventQueue.TodoItem.STATUS_IN_PROGRESS
-                                        : EventQueue.TodoItem.STATUS_NOT_STARTED);
-                        refreshStatus();
-                        runSyncTodosWithDesktop(true);
-                    }
-                });
-                LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                mlp.setMargins(0, 0, dp(6), 0);
-                actRow.addView(moveBtn, mlp);
-            }
-
             Button editBtn = UiStyle.createChipButton(this, "编辑");
             editBtn.setOnClickListener(new View.OnClickListener() {
                 @Override
@@ -6339,6 +6318,27 @@ public final class SetupActivity extends Activity {
             LinearLayout.LayoutParams arlp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             arlp.setMargins(0, dp(4), 0, 0);
+
+            if (!isTerminal) {
+                Button moveBtn = UiStyle.createChipButton(this, isLaterBucket ? "↑ 今天" : "→ 以后");
+                moveBtn.setTextColor(UiStyle.PRIMARY_TEXT);
+                moveBtn.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        EventQueue.get(SetupActivity.this).setTodoStatus(
+                                item.id,
+                                isLaterBucket
+                                        ? EventQueue.TodoItem.STATUS_IN_PROGRESS
+                                        : EventQueue.TodoItem.STATUS_NOT_STARTED);
+                        refreshStatus();
+                        runSyncTodosWithDesktop(true);
+                    }
+                });
+                LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                mlp.setMargins(0, 0, dp(6), 0);
+                actRow.addView(moveBtn, mlp);
+            }
 
             Button editBtn = UiStyle.createChipButton(this, "编辑");
             editBtn.setOnClickListener(new View.OnClickListener() {

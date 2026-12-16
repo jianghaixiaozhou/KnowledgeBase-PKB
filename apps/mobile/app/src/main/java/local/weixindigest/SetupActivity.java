@@ -8220,7 +8220,7 @@ public final class SetupActivity extends Activity {
             if (VoiceModelManager.isDownloading()) {
                 voiceDownloadModelBtn.setText("取消下载");
             } else if (VoiceModelManager.areAllModelsReady(this)) {
-                voiceDownloadModelBtn.setText("模型已就绪（管理）");
+                voiceDownloadModelBtn.setText("模型已就绪");
             } else {
                 voiceDownloadModelBtn.setText("一键下载离线模型");
             }

@@ -4,6 +4,8 @@ import android.content.Context;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.net.Uri;
+import android.util.Base64;
+import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.File;
@@ -11,11 +13,13 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -33,10 +37,11 @@ import org.json.JSONObject;
 
 /**
  * Imports speaker voiceprints from:
- * 1) Standard backup ZIP archives containing databases/capture.db (voiceprint_people + voiceprint_samples),
- *    supporting both plain ZIP and RESOUND-ENC-1 encrypted archives;
- * 2) Raw SQLite .db files with voiceprint_samples;
- * 3) ArkMind voiceprints.json files.
+ * 1) Incremental volume ZIP archives (e.g. resound-YYYY-MM-DD.zip -> resound-state.zip -> rows.jsonl),
+ *    supporting both plain and RESOUND-ENC-1 encrypted archives;
+ * 2) Direct state ZIP (resound-state.zip -> rows.jsonl) or raw rows.jsonl;
+ * 3) Legacy ZIP containing databases/capture.db or raw SQLite .db;
+ * 4) ArkMind voiceprints.json.
  */
 public final class VoiceprintImporter {
     private static final byte[] ENC_MAGIC = "RESOUND-ENC-1\n".getBytes(StandardCharsets.US_ASCII);
@@ -117,13 +122,93 @@ public final class VoiceprintImporter {
         return vec;
     }
 
+    /**
+     * Pure-logic parser for rows.jsonl (voiceprint_people + voiceprint_samples with base64 blob).
+     * Returns map of speakerName -> list of decoded float[] vectors.
+     */
+    public static Map<String, List<float[]>> parseRowsJsonlText(String jsonlText) {
+        Map<String, List<float[]>> out = new LinkedHashMap<String, List<float[]>>();
+        if (jsonlText == null || jsonlText.trim().isEmpty()) return out;
+
+        Map<Long, String> personNames = new HashMap<Long, String>();
+        personNames.put(0L, "我");
+        List<JSONObject> sampleObjs = new ArrayList<JSONObject>();
+
+        String[] lines = jsonlText.split("\\r?\\n");
+        for (String line : lines) {
+            String trimmed = line.trim();
+            if (trimmed.isEmpty() || !trimmed.startsWith("{")) continue;
+            try {
+                JSONObject obj = new JSONObject(trimmed);
+                String table = obj.optString("table", "");
+                JSONObject vals = obj.optJSONObject("values");
+                if (vals == null) continue;
+                if ("voiceprint_people".equals(table)) {
+                    long id = vals.optLong("id", -1L);
+                    String name = vals.optString("name", "").trim();
+                    if (id >= 0 && !name.isEmpty()) {
+                        personNames.put(id, name);
+                    }
+                } else if ("voiceprint_samples".equals(table)) {
+                    sampleObjs.add(vals);
+                }
+            } catch (Exception ignored) {
+            }
+        }
+
+        for (JSONObject vals : sampleObjs) {
+            long pid = vals.optLong("personId", 0L);
+            String b64 = null;
+            Object vecObj = vals.opt("vector");
+            if (vecObj instanceof JSONObject) {
+                b64 = ((JSONObject) vecObj).optString("blob", "");
+            } else if (vecObj instanceof String) {
+                b64 = (String) vecObj;
+            }
+            if (b64 == null || b64.isEmpty()) continue;
+            byte[] raw = decodeBase64Flexible(b64);
+            float[] vec = decodeFloatVectorLE(raw);
+            if (vec == null) continue;
+            String name = personNames.get(pid);
+            if (name == null || name.isEmpty()) {
+                name = (pid == 0L) ? "我" : ("人物" + pid);
+            }
+            List<float[]> list = out.get(name);
+            if (list == null) {
+                list = new ArrayList<float[]>();
+                out.put(name, list);
+            }
+            list.add(vec);
+        }
+        return out;
+    }
+
+    /** Works on both Android runtime and pure-JVM unit tests. */
+    private static byte[] decodeBase64Flexible(String b64) {
+        try {
+            return Base64.decode(b64, Base64.DEFAULT);
+        } catch (Throwable t) {
+            try {
+                Class<?> cls = Class.forName("java.util.Base64");
+                Object decoder = cls.getMethod("getDecoder").invoke(null);
+                return (byte[]) decoder.getClass().getMethod("decode", String.class).invoke(decoder, b64);
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
+    }
+
     public static ImportResult importFromUri(Context ctx, Uri uri, String optionalPassphrase) {
         if (ctx == null || uri == null) {
             return ImportResult.error("未选择有效文件");
         }
         File tempIn = new File(ctx.getCacheDir(), "vp_import_in_" + System.currentTimeMillis() + ".bin");
         File tempDecrypted = null;
+        File tempStateZip = null;
+        File tempStateDec = null;
+        File tempJsonl = null;
         File tempDb = null;
+        File tempJson = null;
         try {
             copyUriToFile(ctx, uri, tempIn);
             if (!tempIn.isFile() || tempIn.length() < 16) {
@@ -149,21 +234,48 @@ public final class VoiceprintImporter {
             }
 
             // Case 1: ZIP archive (PK\x03\x04)
-            if (head.length >= 4 && head[0] == 'P' && head[1] == 'K' && head[2] == 3 && head[3] == 4) {
-                tempDb = new File(ctx.getCacheDir(), "vp_import_capture_" + System.currentTimeMillis() + ".db");
-                File tempJson = new File(ctx.getCacheDir(), "vp_import_vp_" + System.currentTimeMillis() + ".json");
-                try {
-                    String foundKind = extractVoiceprintFromZip(working, tempDb, tempJson);
-                    if ("db".equals(foundKind)) {
-                        return importFromSqliteDb(ctx, tempDb);
-                    } else if ("json".equals(foundKind)) {
-                        return importFromJsonFile(ctx, tempJson);
-                    } else {
-                        return ImportResult.error("压缩包内未找到声纹数据库（capture.db）或声纹文件");
+            if (isZipHeader(head)) {
+                long ts = System.currentTimeMillis();
+                tempStateZip = new File(ctx.getCacheDir(), "vp_state_" + ts + ".zip");
+                tempJsonl = new File(ctx.getCacheDir(), "vp_rows_" + ts + ".jsonl");
+                tempDb = new File(ctx.getCacheDir(), "vp_capture_" + ts + ".db");
+                tempJson = new File(ctx.getCacheDir(), "vp_export_" + ts + ".json");
+
+                String foundKind = inspectAndExtractZip(working, tempStateZip, tempJsonl, tempDb, tempJson);
+                if ("state_zip".equals(foundKind)) {
+                    File innerZip = tempStateZip;
+                    byte[] innerHead = readHeadBytes(innerZip, 32);
+                    if (isEncryptedHeader(innerHead)) {
+                        if (optionalPassphrase == null || optionalPassphrase.isEmpty()) {
+                            return ImportResult.needPassphrase("该声纹包已加密，请输入备份口令以解密导入");
+                        }
+                        tempStateDec = new File(ctx.getCacheDir(), "vp_state_dec_" + ts + ".zip");
+                        try {
+                            decryptResoundArchive(innerZip, tempStateDec, optionalPassphrase);
+                        } catch (AEADBadTagException bad) {
+                            return ImportResult.needPassphrase("备份口令不正确，请重新输入");
+                        } catch (Exception e) {
+                            return ImportResult.error("解密失败：" + e.getMessage());
+                        }
+                        innerZip = tempStateDec;
                     }
-                } finally {
-                    //noinspection ResultOfMethodCallIgnored
-                    tempJson.delete();
+                    String innerKind = inspectAndExtractZip(innerZip, null, tempJsonl, tempDb, tempJson);
+                    if ("jsonl".equals(innerKind)) {
+                        return importFromRowsJsonlFile(ctx, tempJsonl);
+                    } else if ("db".equals(innerKind)) {
+                        return importFromSqliteDb(ctx, tempDb);
+                    } else if ("json".equals(innerKind)) {
+                        return importFromJsonFile(ctx, tempJson);
+                    }
+                    return ImportResult.error("状态包内未找到声纹数据（rows.jsonl）");
+                } else if ("jsonl".equals(foundKind)) {
+                    return importFromRowsJsonlFile(ctx, tempJsonl);
+                } else if ("db".equals(foundKind)) {
+                    return importFromSqliteDb(ctx, tempDb);
+                } else if ("json".equals(foundKind)) {
+                    return importFromJsonFile(ctx, tempJson);
+                } else {
+                    return ImportResult.error("压缩包内未找到声纹数据（rows.jsonl / capture.db）");
                 }
             }
 
@@ -173,9 +285,12 @@ public final class VoiceprintImporter {
                 return importFromSqliteDb(ctx, working);
             }
 
-            // Case 3: JSON voiceprints export
+            // Case 3: Raw JSONL or JSON voiceprints export
             String trimmedStart = new String(head, StandardCharsets.UTF_8).trim();
-            if (trimmedStart.startsWith("[") || trimmedStart.startsWith("{")) {
+            if (trimmedStart.startsWith("{")) {
+                return importFromRowsJsonlFile(ctx, working);
+            }
+            if (trimmedStart.startsWith("[")) {
                 return importFromJsonFile(ctx, working);
             }
 
@@ -183,20 +298,29 @@ public final class VoiceprintImporter {
         } catch (Exception e) {
             return ImportResult.error("导入声纹失败：" + e.getMessage());
         } finally {
-            //noinspection ResultOfMethodCallIgnored
-            tempIn.delete();
-            if (tempDecrypted != null) {
-                //noinspection ResultOfMethodCallIgnored
-                tempDecrypted.delete();
-            }
+            safeDelete(tempIn);
+            safeDelete(tempDecrypted);
+            safeDelete(tempStateZip);
+            safeDelete(tempStateDec);
+            safeDelete(tempJsonl);
+            safeDelete(tempJson);
             if (tempDb != null) {
-                //noinspection ResultOfMethodCallIgnored
-                tempDb.delete();
-                //noinspection ResultOfMethodCallIgnored
-                new File(tempDb.getAbsolutePath() + "-wal").delete();
-                //noinspection ResultOfMethodCallIgnored
-                new File(tempDb.getAbsolutePath() + "-shm").delete();
+                safeDelete(tempDb);
+                safeDelete(new File(tempDb.getAbsolutePath() + "-wal"));
+                safeDelete(new File(tempDb.getAbsolutePath() + "-shm"));
             }
+        }
+    }
+
+    private static boolean isZipHeader(byte[] head) {
+        return head != null && head.length >= 4
+                && head[0] == 'P' && head[1] == 'K' && head[2] == 3 && head[3] == 4;
+    }
+
+    private static void safeDelete(File f) {
+        if (f != null && f.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            f.delete();
         }
     }
 
@@ -250,7 +374,8 @@ public final class VoiceprintImporter {
         }
     }
 
-    private static String extractVoiceprintFromZip(File zipFile, File outDb, File outJson) throws IOException {
+    private static String inspectAndExtractZip(
+            File zipFile, File outStateZip, File outJsonl, File outDb, File outJson) throws IOException {
         ZipInputStream zis = new ZipInputStream(new FileInputStream(zipFile));
         try {
             ZipEntry entry;
@@ -258,11 +383,19 @@ public final class VoiceprintImporter {
                 if (entry.isDirectory()) continue;
                 String name = entry.getName().replace('\\', '/');
                 String lower = name.toLowerCase();
-                if (lower.endsWith("capture.db") || lower.endsWith(".db")) {
+                if (outStateZip != null && (lower.equals("resound-state.zip") || lower.endsWith("/resound-state.zip"))) {
+                    writeStreamToFile(zis, outStateZip);
+                    return "state_zip";
+                }
+                if (outJsonl != null && (lower.equals("rows.jsonl") || lower.endsWith("/rows.jsonl"))) {
+                    writeStreamToFile(zis, outJsonl);
+                    return "jsonl";
+                }
+                if (outDb != null && (lower.endsWith("capture.db") || lower.endsWith(".db"))) {
                     writeStreamToFile(zis, outDb);
                     return "db";
                 }
-                if (lower.endsWith("voiceprints.json")) {
+                if (outJson != null && lower.endsWith("voiceprints.json")) {
                     writeStreamToFile(zis, outJson);
                     return "json";
                 }
@@ -273,6 +406,75 @@ public final class VoiceprintImporter {
         return "";
     }
 
+    private static ImportResult importFromRowsJsonlFile(Context ctx, File jsonlFile) {
+        try {
+            StringBuilder sb = new StringBuilder();
+            BufferedReader br = new BufferedReader(
+                    new InputStreamReader(new FileInputStream(jsonlFile), StandardCharsets.UTF_8));
+            try {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    sb.append(line).append('\n');
+                }
+            } finally {
+                br.close();
+            }
+            Map<String, List<float[]>> parsed = parseRowsJsonlText(sb.toString());
+            if (parsed.isEmpty()) {
+                return ImportResult.error("声纹数据文件中暂无有效的声纹样本记录");
+            }
+            return mergeImportedVectors(ctx, parsed);
+        } catch (Exception e) {
+            return ImportResult.error("解析声纹数据失败：" + e.getMessage());
+        }
+    }
+
+    private static ImportResult mergeImportedVectors(Context ctx, Map<String, List<float[]>> parsed) {
+        List<VoiceprintStore.SpeakerProfile> existing = VoiceprintStore.loadProfiles(ctx);
+        Map<String, List<float[]>> seenByPerson = new HashMap<String, List<float[]>>();
+        for (VoiceprintStore.SpeakerProfile ep : existing) {
+            seenByPerson.put(ep.name.toLowerCase(), new ArrayList<float[]>(ep.embeddings));
+        }
+
+        int addedSamples = 0;
+        Set<String> importedPeople = new LinkedHashSet<String>();
+        for (Map.Entry<String, List<float[]>> entry : parsed.entrySet()) {
+            String name = entry.getKey();
+            List<float[]> vectors = entry.getValue();
+            if (name == null || name.isEmpty() || vectors == null || vectors.isEmpty()) continue;
+
+            String key = name.toLowerCase();
+            List<float[]> seen = seenByPerson.get(key);
+            if (seen == null) {
+                seen = new ArrayList<float[]>();
+                seenByPerson.put(key, seen);
+            }
+            for (float[] vec : vectors) {
+                float[] norm = VoiceprintStore.l2Normalize(vec);
+                boolean dup = false;
+                for (float[] prev : seen) {
+                    if (prev != null && prev.length == norm.length
+                            && VoiceprintStore.cosineDot(prev, norm) >= DEDUP_COSINE_THRESHOLD) {
+                        dup = true;
+                        break;
+                    }
+                }
+                if (dup) {
+                    importedPeople.add(name);
+                    continue;
+                }
+                VoiceprintStore.enrollSample(ctx, name, norm);
+                seen.add(norm);
+                addedSamples++;
+                importedPeople.add(name);
+            }
+        }
+        if (importedPeople.isEmpty()) {
+            return ImportResult.error("未找到有效的声纹样本记录");
+        }
+        return ImportResult.success(importedPeople.size(), addedSamples, new ArrayList<String>(importedPeople));
+    }
+
     private static ImportResult importFromSqliteDb(Context ctx, File dbFile) {
         SQLiteDatabase db = null;
         try {
@@ -280,7 +482,6 @@ public final class VoiceprintImporter {
             Map<Long, String> personNames = new HashMap<Long, String>();
             personNames.put(0L, "我");
 
-            // Load voiceprint_people if table exists
             if (tableExists(db, "voiceprint_people")) {
                 Cursor pc = db.rawQuery("SELECT id, name FROM voiceprint_people", null);
                 try {
@@ -305,15 +506,7 @@ public final class VoiceprintImporter {
                     ? "SELECT personId, vector FROM voiceprint_samples WHERE vector IS NOT NULL ORDER BY id DESC"
                     : "SELECT 0, vector FROM voiceprint_samples WHERE vector IS NOT NULL ORDER BY id DESC";
 
-            // Pre-load existing normalized embeddings for deduplication
-            List<VoiceprintStore.SpeakerProfile> existing = VoiceprintStore.loadProfiles(ctx);
-            Map<String, List<float[]>> seenByPerson = new HashMap<String, List<float[]>>();
-            for (VoiceprintStore.SpeakerProfile ep : existing) {
-                seenByPerson.put(ep.name.toLowerCase(), new ArrayList<float[]>(ep.embeddings));
-            }
-
-            int addedSamples = 0;
-            Set<String> importedPeople = new LinkedHashSet<String>();
+            Map<String, List<float[]>> parsed = new LinkedHashMap<String, List<float[]>>();
             Cursor sc = db.rawQuery(sql, null);
             try {
                 while (sc.moveToNext()) {
@@ -325,41 +518,21 @@ public final class VoiceprintImporter {
                     if (name == null || name.isEmpty()) {
                         name = (pid == 0L) ? "我" : ("人物" + pid);
                     }
-                    float[] norm = VoiceprintStore.l2Normalize(vec);
-                    String key = name.toLowerCase();
-                    List<float[]> seen = seenByPerson.get(key);
-                    if (seen == null) {
-                        seen = new ArrayList<float[]>();
-                        seenByPerson.put(key, seen);
+                    List<float[]> list = parsed.get(name);
+                    if (list == null) {
+                        list = new ArrayList<float[]>();
+                        parsed.put(name, list);
                     }
-                    boolean dup = false;
-                    for (float[] prev : seen) {
-                        if (prev != null && prev.length == norm.length
-                                && VoiceprintStore.cosineDot(prev, norm) >= DEDUP_COSINE_THRESHOLD) {
-                            dup = true;
-                            break;
-                        }
-                    }
-                    if (dup) {
-                        importedPeople.add(name);
-                        continue;
-                    }
-                    VoiceprintStore.enrollSample(ctx, name, norm);
-                    seen.add(norm);
-                    addedSamples++;
-                    importedPeople.add(name);
+                    list.add(vec);
                 }
             } finally {
                 sc.close();
             }
 
-            if (importedPeople.isEmpty()) {
+            if (parsed.isEmpty()) {
                 return ImportResult.error("该备份包中暂无有效的声纹样本记录");
             }
-            if (addedSamples == 0) {
-                return ImportResult.success(importedPeople.size(), 0, new ArrayList<String>(importedPeople));
-            }
-            return ImportResult.success(importedPeople.size(), addedSamples, new ArrayList<String>(importedPeople));
+            return mergeImportedVectors(ctx, parsed);
         } catch (Exception e) {
             return ImportResult.error("读取声纹数据库失败：" + e.getMessage());
         } finally {
@@ -382,26 +555,28 @@ public final class VoiceprintImporter {
             }
             String raw = new String(baos.toByteArray(), StandardCharsets.UTF_8).trim();
             JSONArray arr = new JSONArray(raw);
-            int samples = 0;
-            Set<String> names = new LinkedHashSet<String>();
+            Map<String, List<float[]>> parsed = new LinkedHashMap<String, List<float[]>>();
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject obj = arr.optJSONObject(i);
                 if (obj == null) continue;
                 String name = obj.optString("name", "").trim();
                 JSONArray embs = obj.optJSONArray("embeddings");
                 if (name.isEmpty() || embs == null) continue;
+                List<float[]> list = parsed.get(name);
+                if (list == null) {
+                    list = new ArrayList<float[]>();
+                    parsed.put(name, list);
+                }
                 for (int j = 0; j < embs.length(); j++) {
                     JSONArray v = embs.optJSONArray(j);
                     if (v == null || v.length() < 64) continue;
                     float[] fv = new float[v.length()];
                     for (int k = 0; k < v.length(); k++) fv[k] = (float) v.optDouble(k, 0.0);
-                    VoiceprintStore.enrollSample(ctx, name, fv);
-                    samples++;
-                    names.add(name);
+                    list.add(fv);
                 }
             }
-            if (samples == 0) return ImportResult.error("JSON 文件中未包含有效声纹数据");
-            return ImportResult.success(names.size(), samples, new ArrayList<String>(names));
+            if (parsed.isEmpty()) return ImportResult.error("JSON 文件中未包含有效声纹数据");
+            return mergeImportedVectors(ctx, parsed);
         } catch (Exception e) {
             return ImportResult.error("解析声纹 JSON 失败：" + e.getMessage());
         }

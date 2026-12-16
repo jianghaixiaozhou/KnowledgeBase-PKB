@@ -18,7 +18,7 @@ import org.json.JSONObject;
  */
 public final class VoiceprintStore {
     public static final float DEFAULT_MATCH_THRESHOLD = 0.56f;
-    private static final int MAX_SAMPLES_PER_SPEAKER = 12;
+    private static final int MAX_SAMPLES_PER_SPEAKER = 32;
     private static final Object LOCK = new Object();
 
     public static final class SpeakerProfile {

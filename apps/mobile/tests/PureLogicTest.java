@@ -1334,5 +1334,13 @@ public final class PureLogicTest {
         assertTrue("decoded 192-dim LE float vector", decoded != null && decoded.length == 192);
         assertTrue("decoded value matches", Math.abs(decoded[0] - 0.01f) < 1e-6f && Math.abs(decoded[191] - 1.92f) < 1e-5f);
         assertTrue("reject short blob", VoiceprintImporter.decodeFloatVectorLE(new byte[16]) == null);
+
+        String b64 = java.util.Base64.getEncoder().encodeToString(buf.array());
+        String jsonl = "{\"table\":\"voiceprint_people\",\"values\":{\"id\":2,\"name\":\"测试同事\"}}\n"
+                + "{\"table\":\"voiceprint_samples\",\"values\":{\"id\":1,\"personId\":0,\"vector\":{\"blob\":\"" + b64 + "\"}}}\n"
+                + "{\"table\":\"voiceprint_samples\",\"values\":{\"id\":2,\"personId\":2,\"vector\":{\"blob\":\"" + b64 + "\"}}}\n";
+        java.util.Map<String, java.util.List<float[]>> parsed = VoiceprintImporter.parseRowsJsonlText(jsonl);
+        assertTrue("parsed owner and named person", parsed.containsKey("我") && parsed.containsKey("测试同事"));
+        assertTrue("parsed 192 dims from jsonl", parsed.get("测试同事").get(0).length == 192);
     }
 }

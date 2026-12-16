@@ -1011,23 +1011,11 @@ public final class SetupActivity extends Activity {
         metaPill.addView(overviewMetaText, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView syncYestQuickTv = new TextView(this);
-        syncYestQuickTv.setText("同步昨日 ›");
-        syncYestQuickTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-        syncYestQuickTv.setTypeface(Typeface.DEFAULT_BOLD);
-        syncYestQuickTv.setTextColor(UiStyle.PRIMARY);
-        syncYestQuickTv.setPadding(dp(10), dp(2), 0, dp(2));
-        syncYestQuickTv.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                runManualSync(SyncScheduler.yesterdayDay(System.currentTimeMillis()));
-            }
-        });
-        metaPill.addView(syncYestQuickTv);
         overviewCard.addView(metaPill, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        Button syncTodayBtn = UiStyle.createPrimaryButton(this, "生成并上传今日日报");
+        Button syncTodayBtn = UiStyle.createPrimaryButton(this, "同步今日日报");
+        UiStyle.setLeadingIcon(this, syncTodayBtn, "refresh", 17, 0xFFFFFFFF);
         syncTodayBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -1037,36 +1025,8 @@ public final class SetupActivity extends Activity {
         busyLockButtons.add(syncTodayBtn);
         LinearLayout.LayoutParams btnFull = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        btnFull.setMargins(0, dp(12), 0, dp(8));
+        btnFull.setMargins(0, dp(12), 0, 0);
         overviewCard.addView(syncTodayBtn, btnFull);
-
-        LinearLayout secRow = new LinearLayout(this);
-        secRow.setOrientation(LinearLayout.HORIZONTAL);
-        Button genSumBtn = UiStyle.createTonalButton(this, "生成今日总结");
-        genSumBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                runGenerateDailySummary(SyncScheduler.todayDay(System.currentTimeMillis()));
-            }
-        });
-        busyLockButtons.add(genSumBtn);
-        LinearLayout.LayoutParams halfLeft = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        halfLeft.setMargins(0, 0, dp(5), 0);
-        secRow.addView(genSumBtn, halfLeft);
-
-        Button previewBtn = UiStyle.createSecondaryButton(this, "预览日报");
-        previewBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                showLatestPreview();
-            }
-        });
-        LinearLayout.LayoutParams halfRight = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        halfRight.setMargins(dp(5), 0, 0, 0);
-        secRow.addView(previewBtn, halfRight);
-        overviewCard.addView(secRow);
 
         root.addView(overviewCard, UiStyle.cardParams(this));
 
@@ -1105,7 +1065,8 @@ public final class SetupActivity extends Activity {
 
         // Card 2: Today Search Bar (queries summary + messages + voice)
         LinearLayout searchCard = UiStyle.createCard(this);
-        homeSearchInput = UiStyle.createStyledInput(this, "🔍 查今日：搜总结、消息、语音原话或关键词...");
+        homeSearchInput = UiStyle.createStyledInput(this, "查今日：搜总结、消息、语音原话或关键词...");
+        UiStyle.setLeadingIcon(this, homeSearchInput, "search", 16, UiStyle.TEXT_MUTED);
         homeSearchInput.setSingleLine(true);
         homeSearchInput.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void beforeTextChanged(CharSequence cs, int st, int c, int a) {}
@@ -1288,6 +1249,7 @@ public final class SetupActivity extends Activity {
         pblp.setMargins(0, dp(12), 0, dp(8));
 
         Button cameraBtn = UiStyle.createPrimaryButton(this, "拍照识图");
+        UiStyle.setLeadingIcon(this, cameraBtn, "camera", 17, 0xFFFFFFFF);
         cameraBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -1300,6 +1262,7 @@ public final class SetupActivity extends Activity {
         photoBtnRow.addView(cameraBtn, cl1);
 
         Button albumBtn = UiStyle.createTonalButton(this, "相册选图");
+        UiStyle.setLeadingIcon(this, albumBtn, "image", 17, UiStyle.PRIMARY_TEXT);
         albumBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -1424,6 +1387,7 @@ public final class SetupActivity extends Activity {
         pblp.setMargins(0, dp(12), 0, dp(8));
 
         Button cameraBtn = UiStyle.createPrimaryButton(this, "拍照识图");
+        UiStyle.setLeadingIcon(this, cameraBtn, "camera", 17, 0xFFFFFFFF);
         cameraBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -1436,6 +1400,7 @@ public final class SetupActivity extends Activity {
         photoBtnRow.addView(cameraBtn, cl1);
 
         Button albumBtn = UiStyle.createTonalButton(this, "相册选图");
+        UiStyle.setLeadingIcon(this, albumBtn, "image", 17, UiStyle.PRIMARY_TEXT);
         albumBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -1611,19 +1576,7 @@ public final class SetupActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         brlp.setMargins(0, dp(2), 0, 0);
 
-        Button scanBtn = UiStyle.createTonalButton(this, "读取通知栏");
-        scanBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                runScanActiveHealthNotifications();
-            }
-        });
-        busyLockButtons.add(scanBtn);
-        LinearLayout.LayoutParams b1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        b1.setMargins(0, 0, dp(5), 0);
-        btnRow.addView(scanBtn, b1);
-
-        Button editBtn = UiStyle.createSecondaryButton(this, "手动记录 / 修改");
+        Button editBtn = UiStyle.createTonalButton(this, "手动记录 / 修改");
         editBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -1633,9 +1586,8 @@ public final class SetupActivity extends Activity {
                 showHealthMetricsEditDialog(targetDay);
             }
         });
-        LinearLayout.LayoutParams b2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        b2.setMargins(dp(5), 0, 0, 0);
-        btnRow.addView(editBtn, b2);
+        btnRow.addView(editBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         overviewCard.addView(btnRow, brlp);
 
         overviewCard.addView(UiStyle.createHairline(this, 12, 8));
@@ -1758,7 +1710,8 @@ public final class SetupActivity extends Activity {
         titleCol.addView(todoHeroSubText);
         quickHeader.addView(titleCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        Button quickEvolveBtn = UiStyle.createChipButton(this, "✨ 梳理");
+        Button quickEvolveBtn = UiStyle.createChipButton(this, "梳理");
+        UiStyle.setLeadingIcon(this, quickEvolveBtn, "sparkles", 14, 0xFFFFFFFF);
         quickEvolveBtn.setBackground(UiStyle.rippleRounded(this, UiStyle.PRIMARY, 0, 0, 12, UiStyle.PRIMARY_RIPPLE));
         quickEvolveBtn.setTextColor(0xFFFFFFFF);
         quickEvolveBtn.setOnClickListener(new View.OnClickListener() {
@@ -1770,7 +1723,8 @@ public final class SetupActivity extends Activity {
         qelp.setMargins(dp(6), 0, dp(6), 0);
         quickHeader.addView(quickEvolveBtn, qelp);
 
-        Button quickSyncBtn = UiStyle.createChipButton(this, "🔄 同步");
+        Button quickSyncBtn = UiStyle.createChipButton(this, "同步");
+        UiStyle.setLeadingIcon(this, quickSyncBtn, "refresh", 14, UiStyle.PRIMARY_TEXT);
         quickSyncBtn.setTextColor(UiStyle.PRIMARY_TEXT);
         quickSyncBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { runSyncTodosWithDesktop(false); }
@@ -1802,7 +1756,8 @@ public final class SetupActivity extends Activity {
         LinearLayout.LayoutParams qilp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         qilp.setMargins(0, 0, dp(8), 0);
         quickAddRow.addView(quickTodoInput, qilp);
-        Button quickAddBtn = UiStyle.createPrimaryButton(this, "＋ 记下");
+        Button quickAddBtn = UiStyle.createPrimaryButton(this, "记下");
+        UiStyle.setLeadingIcon(this, quickAddBtn, "plus", 15, 0xFFFFFFFF);
         quickAddBtn.setMinHeight(dp(42));
         quickAddBtn.setMinimumHeight(dp(42));
         quickAddBtn.setPadding(dp(14), dp(6), dp(14), dp(8));
@@ -2039,13 +1994,7 @@ public final class SetupActivity extends Activity {
         drlp.setMargins(0, 0, 0, dp(10));
         todoAdvancedBody.addView(dynRow, drlp);
 
-        generateTodoBtn = UiStyle.createPrimaryButton(this, "结合当前记录与电脑知识库深度梳理");
-        generateTodoBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { runGenerateTodos(); }
-        });
-        busyLockButtons.add(generateTodoBtn);
-        todoAdvancedBody.addView(generateTodoBtn, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        generateTodoBtn = null;
         genCard.addView(todoAdvancedBody);
 
         advHeader.setOnClickListener(new View.OnClickListener() {
@@ -2071,7 +2020,8 @@ public final class SetupActivity extends Activity {
         // TaoSheng-inspired: Settings Search + One-Tap Health Check card
         LinearLayout topToolsCard = UiStyle.createCard(this);
         settingsSearchInput = UiStyle.createStyledInput(
-                this, "🔍 搜设置：语音、声纹、模型、保活、局域网、坚果云、通知、更新...");
+                this, "搜设置：语音、声纹、推送、局域网、坚果云、模型、更新...");
+        UiStyle.setLeadingIcon(this, settingsSearchInput, "search", 16, UiStyle.TEXT_MUTED);
         settingsSearchInput.setSingleLine(true);
         settingsSearchInput.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
@@ -2082,16 +2032,6 @@ public final class SetupActivity extends Activity {
         });
         topToolsCard.addView(settingsSearchInput, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        settingsHealthRow = new LinearLayout(this);
-        settingsHealthRow.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        hlp.setMargins(0, dp(8), 0, 0);
-        android.widget.HorizontalScrollView healthScroll = new android.widget.HorizontalScrollView(this);
-        healthScroll.setHorizontalScrollBarEnabled(false);
-        healthScroll.addView(settingsHealthRow);
-        topToolsCard.addView(healthScroll, hlp);
 
         settingsSearchEmptyText = UiStyle.createSubtleText(this, "未找到匹配的设置项，换个关键词试试（如：语音、局域网、模型、更新）");
         settingsSearchEmptyText.setVisibility(View.GONE);
@@ -2218,26 +2158,12 @@ public final class SetupActivity extends Activity {
         lanBtnRow1.addView(saveLanBtn, lh2);
         lanCard.addView(lanBtnRow1, lb1p);
 
-        LinearLayout lanBtnRow2 = new LinearLayout(this);
-        lanBtnRow2.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams lb2p = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lb2p.setMargins(0, 0, 0, dp(2));
-        Button lanPairBtn = UiStyle.createSecondaryButton(this, "粘贴配对串绑定");
+        Button lanPairBtn = UiStyle.createSecondaryButton(this, "粘贴桌面配对串（一键绑定）");
         lanPairBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { showArkMindPairingDialog(); }
         });
-        Button lanPushNowBtn = UiStyle.createPrimaryButton(this, "立即直传今日日报");
-        lanPushNowBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                saveLanFromUiSilent();
-                runManualSync(SyncScheduler.todayDay(System.currentTimeMillis()));
-            }
-        });
-        busyLockButtons.add(lanPushNowBtn);
-        lanBtnRow2.addView(lanPairBtn, lh1);
-        lanBtnRow2.addView(lanPushNowBtn, lh2);
-        lanCard.addView(lanBtnRow2, lb2p);
+        lanCard.addView(lanPairBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         root.addView(lanCard, UiStyle.cardParams(this));
 
@@ -2357,15 +2283,7 @@ public final class SetupActivity extends Activity {
         davBtns.addView(saveDavBtn, hr);
         davCard.addView(davBtns, dblp);
 
-        Button pairUriBtn = UiStyle.createPrimaryButton(this, "粘贴 ArkMind 桌面配对串（一键绑定同账号）");
-        pairUriBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                showArkMindPairingDialog();
-            }
-        });
-        davCard.addView(pairUriBtn, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
 
         root.addView(davCard, UiStyle.cardParams(this));
 
@@ -2701,7 +2619,8 @@ public final class SetupActivity extends Activity {
         b1lp.setMargins(0, 0, dp(8), 0);
         whBtnRow.addView(saveWhBtn, b1lp);
 
-        Button testWhBtn = UiStyle.createTonalButton(this, "🧪 发送测试推送");
+        Button testWhBtn = UiStyle.createTonalButton(this, "发送测试推送");
+        UiStyle.setLeadingIcon(this, testWhBtn, "send", 16, UiStyle.PRIMARY_TEXT);
         testWhBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -3282,22 +3201,7 @@ public final class SetupActivity extends Activity {
                 this, updateWebdavPanel, "WebDAV 更新目录（含 latest.json 与 APK）",
                 "留空默认使用 …/日迹更新/",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        Button fillDavUpdateBtn = UiStyle.createChipButton(this, "按当前同步地址推算默认更新目录");
-        fillDavUpdateBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                String inferred = AppUpdater.inferDefaultWebdavUpdateUrl(webdavUrlInput.getText().toString());
-                if (inferred.isEmpty()) {
-                    Toast.makeText(SetupActivity.this, "请先在「设置 → 同步与云盘」填写 WebDAV 目录", Toast.LENGTH_SHORT).show();
-                } else {
-                    updateWebdavUrlInput.setText(inferred);
-                }
-            }
-        });
-        LinearLayout.LayoutParams fblp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        fblp.setMargins(0, dp(6), 0, 0);
-        updateWebdavPanel.addView(fillDavUpdateBtn, fblp);
+
         updCard.addView(updateWebdavPanel);
 
         // GitHub Release update panel
@@ -3383,17 +3287,7 @@ public final class SetupActivity extends Activity {
         tip.setLineSpacing(dp(3), 1f);
         permCard.addView(tip);
 
-        Button reconnectListenerBtn = UiStyle.createTonalButton(this, "一键重连通知监听服务");
-        reconnectListenerBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                attemptForceReconnectListener();
-            }
-        });
-        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rlp.setMargins(0, dp(10), 0, 0);
-        permCard.addView(reconnectListenerBtn, rlp);
+
 
         Button appInfoBtn = UiStyle.createSecondaryButton(this, "打开应用信息（受限设置 / 电池无限制）");
         appInfoBtn.setOnClickListener(new View.OnClickListener() {
@@ -8241,14 +8135,15 @@ public final class SetupActivity extends Activity {
         slp.setMargins(0, dp(6), 0, dp(12));
         heroCard.addView(voiceStatusText, slp);
 
-        voiceToggleBtn = UiStyle.createPrimaryButton(this, "🎙️ 开启全天收音");
+        voiceToggleBtn = UiStyle.createPrimaryButton(this, "开启全天收音");
+        UiStyle.setLeadingIcon(this, voiceToggleBtn, "mic", 18, 0xFFFFFFFF);
         voiceToggleBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { toggleVoiceCaptureService(); }
         });
         heroCard.addView(voiceToggleBtn, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // 2x2 Tactile Action Grid
+        // 2x2 Tactile Action Grid (Vector Icons)
         LinearLayout.LayoutParams lh1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         lh1.setMargins(0, 0, dp(5), 0);
         LinearLayout.LayoutParams lh2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -8260,7 +8155,7 @@ public final class SetupActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         gr1p.setMargins(0, dp(10), 0, dp(8));
         gridRow1.addView(UiStyle.createActionTile(
-                this, "📌", "记一下", UiStyle.ACCENT_PHOTO_BG, UiStyle.ACCENT_PHOTO,
+                this, "pin", "记一下", UiStyle.ACCENT_PHOTO_BG, UiStyle.ACCENT_PHOTO,
                 new View.OnClickListener() {
                     @Override public void onClick(View v) {
                         VoiceCaptureService.pinMoment(SetupActivity.this);
@@ -8269,46 +8164,42 @@ public final class SetupActivity extends Activity {
                     }
                 }), lh1);
         LinearLayout topicTile = UiStyle.createActionTile(
-                this, "🎯", "专题录音", UiStyle.BG_SUBTLE, UiStyle.TEXT_PRIMARY,
+                this, "target", "专题录音", UiStyle.BG_SUBTLE, UiStyle.TEXT_PRIMARY,
                 new View.OnClickListener() {
                     @Override public void onClick(View v) { onToggleVoiceTopic(); }
                 });
-        voiceTopicTileLabel = (TextView) topicTile.getChildAt(0);
+        voiceTopicTileLabel = (TextView) topicTile.getChildAt(1);
         gridRow1.addView(topicTile, lh2);
         heroCard.addView(gridRow1, gr1p);
 
         LinearLayout gridRow2 = new LinearLayout(this);
         gridRow2.setOrientation(LinearLayout.HORIZONTAL);
         gridRow2.addView(UiStyle.createActionTile(
-                this, "🔍", "AI 问问", UiStyle.PRIMARY_SOFT, UiStyle.PRIMARY_TEXT,
+                this, "sparkles", "AI 问问", UiStyle.PRIMARY_SOFT, UiStyle.PRIMARY_TEXT,
                 new View.OnClickListener() {
                     @Override public void onClick(View v) { showVoiceAskDialog(); }
                 }), lh1);
         gridRow2.addView(UiStyle.createActionTile(
-                this, "🃏", "技能卡片", UiStyle.ACCENT_TODO_BG, UiStyle.ACCENT_TODO,
+                this, "layers", "技能卡片", UiStyle.ACCENT_TODO_BG, UiStyle.ACCENT_TODO,
                 new View.OnClickListener() {
                     @Override public void onClick(View v) { showVoiceSkillsDialog(); }
                 }), lh2);
         heroCard.addView(gridRow2);
 
-        // Compact Utility Strip (Import / Sleep Map / Copy / Sync / Wipe 5m)
+        // Compact Utility Strip (essential actions only)
         LinearLayout utilStrip = new LinearLayout(this);
         utilStrip.setOrientation(LinearLayout.HORIZONTAL);
-        utilStrip.addView(makeVoiceMiniChip("☁️ 同步总结", new View.OnClickListener() {
+        TextView syncVoiceChip = makeVoiceMiniChip("同步语音总结", new View.OnClickListener() {
             @Override public void onClick(View v) { runVoiceSummaryAndSyncNow(); }
-        }));
-        utilStrip.addView(makeVoiceMiniChip("📂 导入音频", new View.OnClickListener() {
+        });
+        UiStyle.setLeadingIcon(this, syncVoiceChip, "cloud", 14, UiStyle.PRIMARY_TEXT);
+        utilStrip.addView(syncVoiceChip);
+
+        TextView importAudioChip = makeVoiceMiniChip("导入音频", new View.OnClickListener() {
             @Override public void onClick(View v) { launchAudioImportPicker(); }
-        }));
-        utilStrip.addView(makeVoiceMiniChip("🌙 睡眠地图", new View.OnClickListener() {
-            @Override public void onClick(View v) { showSleepSoundMapDialog(); }
-        }));
-        utilStrip.addView(makeVoiceMiniChip("📋 复制原话", new View.OnClickListener() {
-            @Override public void onClick(View v) { copyTodayVoiceMarkdown(); }
-        }));
-        utilStrip.addView(makeVoiceMiniChip("🗑 抹除5分", new View.OnClickListener() {
-            @Override public void onClick(View v) { confirmWipeRecentVoice(); }
-        }));
+        });
+        UiStyle.setLeadingIcon(this, importAudioChip, "download", 14, UiStyle.TEXT_PRIMARY);
+        utilStrip.addView(importAudioChip);
         android.widget.HorizontalScrollView utilScroll = new android.widget.HorizontalScrollView(this);
         utilScroll.setHorizontalScrollBarEnabled(false);
         utilScroll.addView(utilStrip);
@@ -8557,7 +8448,7 @@ public final class SetupActivity extends Activity {
                 : VoiceStore.loadSegments(this, selectedVoiceDay);
         String activeTopicNow = VoiceCaptureService.getActiveTopic();
         if (voiceTopicTileLabel != null) {
-            voiceTopicTileLabel.setText(activeTopicNow.isEmpty() ? "🎯 专题录音" : ("⏹ 结束：" + activeTopicNow));
+            voiceTopicTileLabel.setText(activeTopicNow.isEmpty() ? "专题录音" : ("结束：" + activeTopicNow));
         }
         if (voiceTopicBtn != null) {
             voiceTopicBtn.setText(activeTopicNow.isEmpty() ? "🎯 开启专题录音" : ("结束专题：" + activeTopicNow));
@@ -8583,7 +8474,7 @@ public final class SetupActivity extends Activity {
             sb.append("\n").append(last);
         }
         voiceStatusText.setText(sb.toString());
-        voiceToggleBtn.setText(running ? "⏹ 停止全天收音" : "🎙️ 开启全天收音");
+        voiceToggleBtn.setText(running ? "停止全天收音" : "开启全天收音");
         if (voiceLivePill != null) {
             if (running) {
                 voiceLivePill.setText(VoiceCaptureService.isUsingSileroVad() ? "● Silero VAD 运行中" : "● 收音运行中");
@@ -8995,7 +8886,8 @@ public final class SetupActivity extends Activity {
                 this, "本机人物声纹库", profiles.size() + " 位人物");
         final android.app.AlertDialog[] holder = new android.app.AlertDialog[1];
 
-        Button importBtn = UiStyle.createPrimaryButton(this, "📥 导入声纹（支持 .zip 压缩包）");
+        Button importBtn = UiStyle.createPrimaryButton(this, "导入声纹（支持 .zip 压缩包）");
+        UiStyle.setLeadingIcon(this, importBtn, "download", 17, 0xFFFFFFFF);
         importBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 if (holder[0] != null) holder[0].dismiss();
@@ -9346,7 +9238,7 @@ public final class SetupActivity extends Activity {
                 + " · " + (voiceReady ? "离线模型就绪" : "待下载模型")
                 + " · " + spkCount + " 位声纹";
         addSettingsMenuRow(
-                "🎙️", UiStyle.PRIMARY_SOFT,
+                "mic", UiStyle.PRIMARY_SOFT, UiStyle.PRIMARY,
                 "全天语音、本地模型与声纹", voiceSub,
                 voiceReady ? "就绪" : "待配", voiceReady,
                 new View.OnClickListener() {
@@ -9355,7 +9247,7 @@ public final class SetupActivity extends Activity {
 
         boolean relayOn = VisionRelayService.isRunning();
         addSettingsMenuRow(
-                "📷", UiStyle.ACCENT_PHOTO_BG,
+                "camera", UiStyle.ACCENT_PHOTO_BG, UiStyle.ACCENT_PHOTO,
                 "随身相机热点中转（Timer Camera X）",
                 relayOn ? ("接收服务运行中 · 端口 " + VisionRelayService.getBoundPort()) : "点击配置热点接收密钥与转发",
                 relayOn ? "运行中" : "", relayOn,
@@ -9363,13 +9255,13 @@ public final class SetupActivity extends Activity {
                     @Override public void onClick(View v) { switchSettingsSubTab(SUBSET_SYNC); }
                 });
 
-        // Group 2: Sync & Cloud
-        settingsMenuContainer.addView(UiStyle.createSectionCaption(this, "同步与桌面端连接"));
+        // Group 2: Sync & Push
+        settingsMenuContainer.addView(UiStyle.createSectionCaption(this, "同步与推送"));
         boolean syncOk = cfg.hasAnyActiveSyncTarget();
         String syncSub = (cfg.hasDesktopApi() ? "局域网已配对" : "局域网未配")
                 + " · " + (cfg.hasWebdav() ? "坚果云已连接" : "坚果云未配");
         addSettingsMenuRow(
-                "☁️", UiStyle.ACCENT_VITAL_BG,
+                "cloud", UiStyle.ACCENT_VITAL_BG, UiStyle.ACCENT_VITAL,
                 "局域网直连、坚果云与同步频率", syncSub,
                 syncOk ? "已连通" : "待配置", syncOk,
                 new View.OnClickListener() {
@@ -9380,7 +9272,7 @@ public final class SetupActivity extends Activity {
         String pushSubDesc = (cfg.isPushVoiceMergeIntoDigest() ? "语音合并进日报" : "通知与语音分文件")
                 + " · " + (whOn ? "Webhook 已启用" : "可配飞书/钉钉/企微");
         addSettingsMenuRow(
-                "📤", UiStyle.ACCENT_MEAL_BG,
+                "send", UiStyle.ACCENT_MEAL_BG, UiStyle.ACCENT_MEAL,
                 "推送内容与通道", pushSubDesc,
                 whOn ? "已启通道" : "自定义", true,
                 new View.OnClickListener() {
@@ -9392,40 +9284,31 @@ public final class SetupActivity extends Activity {
         boolean llmOk = cfg.isLlmEnabled() && cfg.hasLlmCredentials();
         String aiSub = llmOk ? ("当前模型：" + cfg.getLlmModel()) : "点击配置 DeepSeek / OpenAI / Anthropic 接口";
         addSettingsMenuRow(
-                "🤖", UiStyle.ACCENT_TODO_BG,
+                "sparkles", UiStyle.ACCENT_TODO_BG, UiStyle.ACCENT_TODO,
                 "AI 总结模型与视觉识图接口", aiSub,
                 llmOk ? "已启用" : "未配置", llmOk,
                 new View.OnClickListener() {
                     @Override public void onClick(View v) { switchSettingsSubTab(SUBSET_AI); }
                 });
 
-        // Group 4: System & Keep-Alive
+        // Group 4: System, Permissions & Updates (unified)
         settingsMenuContainer.addView(UiStyle.createSectionCaption(this, "系统、保活与更新"));
         boolean notifOk = WeixinListener.enabled(this);
         addSettingsMenuRow(
-                "🔋", UiStyle.ACCENT_MEAL_BG,
-                "后台保活指南与电池优化",
-                notifOk ? "通知监听正常 · 点击查看防杀后台配置" : "通知监听未开启 · 点击授权并配置保活",
-                notifOk ? "正常" : "需检查", notifOk,
-                new View.OnClickListener() {
-                    @Override public void onClick(View v) { showKeepAliveGuideDialog(); }
-                });
-
-        addSettingsMenuRow(
-                "🔄", UiStyle.BG_SUBTLE,
-                "应用更新、配置导入导出与健康源",
-                "检查 GitHub 新版本、备份或恢复全部设置",
-                "", true,
+                "shield", UiStyle.BG_SUBTLE, UiStyle.TEXT_PRIMARY,
+                "通知源、后台保活与应用更新",
+                notifOk ? "通知监听正常 · 管理监听应用、健康源与版本更新" : "通知监听未授权 · 点击前往授权与配置保活",
+                notifOk ? "正常" : "需授权", notifOk,
                 new View.OnClickListener() {
                     @Override public void onClick(View v) { switchSettingsSubTab(SUBSET_SYSTEM); }
                 });
     }
 
     private void addSettingsMenuRow(
-            String emoji, int iconBg, String title, String subtitle,
+            String iconName, int iconBg, int iconTint, String title, String subtitle,
             String badge, boolean badgeOk, View.OnClickListener onClick) {
         LinearLayout row = UiStyle.createSettingsCategoryRow(
-                this, emoji, iconBg, title, subtitle, badge, badgeOk, onClick);
+                this, iconName, iconBg, iconTint, title, subtitle, badge, badgeOk, onClick);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.setMargins(0, 0, 0, dp(8));
@@ -9451,22 +9334,13 @@ public final class SetupActivity extends Activity {
         LinearLayout.LayoutParams lh2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         lh2.setMargins(dp(6), 0, 0, 0);
 
-        LinearLayout modelBtnRow = new LinearLayout(this);
-        modelBtnRow.setOrientation(LinearLayout.HORIZONTAL);
         voiceDownloadModelBtn = UiStyle.createPrimaryButton(this, "一键下载离线模型");
+        UiStyle.setLeadingIcon(this, voiceDownloadModelBtn, "download", 17, 0xFFFFFFFF);
         voiceDownloadModelBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { onDownloadOrManageVoiceModels(); }
         });
-        Button retryAsrBtn = UiStyle.createTonalButton(this, "补转待处理片段");
-        retryAsrBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                VoiceTranscriber.triggerPendingTranscription(SetupActivity.this, VoiceStore.todayString());
-                Toast.makeText(SetupActivity.this, "已触发待转写队列处理", Toast.LENGTH_SHORT).show();
-            }
-        });
-        modelBtnRow.addView(voiceDownloadModelBtn, lh1);
-        modelBtnRow.addView(retryAsrBtn, lh2);
-        modelCard.addView(modelBtnRow);
+        modelCard.addView(voiceDownloadModelBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(modelCard, UiStyle.cardParams(this));
 
         // Card 2: Speaker Voiceprints, Hotwords, Playback & Sleep Behavior
@@ -9478,11 +9352,13 @@ public final class SetupActivity extends Activity {
         LinearLayout.LayoutParams shlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         shlp.setMargins(0, dp(8), 0, dp(10));
-        Button spkBtn = UiStyle.createTonalButton(this, "👥 管理人物声纹");
+        Button spkBtn = UiStyle.createTonalButton(this, "管理人物声纹");
+        UiStyle.setLeadingIcon(this, spkBtn, "users", 16, UiStyle.PRIMARY_TEXT);
         spkBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { showVoiceprintManagerDialog(); }
         });
-        Button hotBtn = UiStyle.createTonalButton(this, "🔤 热词纠错规则");
+        Button hotBtn = UiStyle.createTonalButton(this, "热词纠错规则");
+        UiStyle.setLeadingIcon(this, hotBtn, "type", 16, UiStyle.PRIMARY_TEXT);
         hotBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { showVoiceHotwordsDialog(); }
         });
@@ -9490,7 +9366,8 @@ public final class SetupActivity extends Activity {
         spkHotRow.addView(hotBtn, lh2);
         behavCard.addView(spkHotRow, shlp);
 
-        Button importVpBtn = UiStyle.createPrimaryButton(this, "📥 导入声纹");
+        Button importVpBtn = UiStyle.createPrimaryButton(this, "导入声纹");
+        UiStyle.setLeadingIcon(this, importVpBtn, "download", 17, 0xFFFFFFFF);
         importVpBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { launchVoiceprintImportPicker(); }
         });
@@ -9611,7 +9488,7 @@ public final class SetupActivity extends Activity {
     private static String formatPlaybackPolicy(String policy) {
         if (AppConfig.PLAYBACK_SKIP.equals(policy)) return "不录外放";
         if (AppConfig.PLAYBACK_NORMAL.equals(policy)) return "照常记录";
-        return "标出📺外放";
+        return "标出外放";
     }
 
     private void showPlaybackPolicyDialog() {
@@ -9658,7 +9535,8 @@ public final class SetupActivity extends Activity {
         aslp.setMargins(0, dp(10), 0, dp(10));
         card.addView(ansScroll, aslp);
 
-        final Button askBtn = UiStyle.createPrimaryButton(this, "🔍 立即反查");
+        final Button askBtn = UiStyle.createPrimaryButton(this, "立即反查");
+        UiStyle.setLeadingIcon(this, askBtn, "search", 16, 0xFFFFFFFF);
         card.addView(askBtn, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -9742,7 +9620,7 @@ public final class SetupActivity extends Activity {
         svlp.setMargins(0, 0, 0, dp(10));
         card.addView(sv, svlp);
 
-        final Button copyBtn = UiStyle.createTonalButton(this, "📋 复制结果");
+        final Button copyBtn = UiStyle.createTonalButton(this, "复制结果");
         copyBtn.setEnabled(false);
         card.addView(copyBtn, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));

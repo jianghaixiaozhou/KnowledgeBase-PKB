@@ -332,10 +332,18 @@ final class UiStyle {
         return dlg;
     }
 
+    static void setLeadingIcon(Context ctx, TextView tv, String iconName, int sizeDp, int color) {
+        if (tv == null || iconName == null || iconName.isEmpty()) return;
+        android.graphics.drawable.Drawable d = UiIcons.get(ctx, iconName, sizeDp, color);
+        tv.setCompoundDrawables(d, null, null, null);
+        tv.setCompoundDrawablePadding(dp(ctx, 7));
+    }
+
     static LinearLayout createSettingsCategoryRow(
             Context ctx,
-            String emoji,
+            String iconName,
             int iconBg,
+            int iconTint,
             String title,
             String subtitle,
             String badgeText,
@@ -350,10 +358,9 @@ final class UiStyle {
         row.setFocusable(true);
         row.setOnClickListener(onClick);
 
-        TextView icon = new TextView(ctx);
-        icon.setText(emoji);
-        icon.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f);
-        icon.setGravity(android.view.Gravity.CENTER);
+        android.widget.ImageView icon = new android.widget.ImageView(ctx);
+        icon.setImageDrawable(UiIcons.get(ctx, iconName, 20, iconTint));
+        icon.setScaleType(android.widget.ImageView.ScaleType.CENTER);
         icon.setBackground(rounded(ctx, iconBg, 0, 0, 11));
         LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(ctx, 38), dp(ctx, 38));
         ilp.setMargins(0, 0, dp(ctx, 12), 0);
@@ -393,12 +400,10 @@ final class UiStyle {
             row.addView(badge, blp);
         }
 
-        TextView chevron = new TextView(ctx);
-        chevron.setText("›");
-        chevron.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f);
-        chevron.setTextColor(TEXT_MUTED);
-        chevron.setPadding(dp(ctx, 2), 0, dp(ctx, 2), 0);
-        row.addView(chevron);
+        android.widget.ImageView chevron = new android.widget.ImageView(ctx);
+        chevron.setImageDrawable(UiIcons.get(ctx, "chevron_right", 16, TEXT_MUTED));
+        chevron.setScaleType(android.widget.ImageView.ScaleType.CENTER);
+        row.addView(chevron, new LinearLayout.LayoutParams(dp(ctx, 18), dp(ctx, 18)));
         return row;
     }
 
@@ -410,12 +415,15 @@ final class UiStyle {
         bar.setBackground(rounded(ctx, BG_CARD, BORDER, 1, 14));
 
         TextView backBtn = new TextView(ctx);
-        backBtn.setText("‹ 返回设置");
+        backBtn.setText("返回设置");
+        backBtn.setGravity(android.view.Gravity.CENTER_VERTICAL);
         backBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         backBtn.setTypeface(Typeface.DEFAULT_BOLD);
         backBtn.setTextColor(PRIMARY_TEXT);
-        backBtn.setPadding(dp(ctx, 10), dp(ctx, 6), dp(ctx, 12), dp(ctx, 6));
+        backBtn.setPadding(dp(ctx, 8), dp(ctx, 6), dp(ctx, 12), dp(ctx, 6));
         backBtn.setBackground(rippleRounded(ctx, PRIMARY_SOFT, PRIMARY_BORDER, 1, 10, PRIMARY_RIPPLE));
+        setLeadingIcon(ctx, backBtn, "chevron_left", 15, PRIMARY_TEXT);
+        backBtn.setCompoundDrawablePadding(dp(ctx, 3));
         backBtn.setOnClickListener(onBack);
         bar.addView(backBtn);
 
@@ -434,7 +442,7 @@ final class UiStyle {
     }
 
     static LinearLayout createActionTile(
-            Context ctx, String emoji, String label, int bgColor, int textColor, View.OnClickListener onClick) {
+            Context ctx, String iconName, String label, int bgColor, int textColor, View.OnClickListener onClick) {
         LinearLayout tile = new LinearLayout(ctx);
         tile.setOrientation(LinearLayout.HORIZONTAL);
         tile.setGravity(android.view.Gravity.CENTER);
@@ -444,8 +452,15 @@ final class UiStyle {
         tile.setFocusable(true);
         tile.setOnClickListener(onClick);
 
+        android.widget.ImageView iv = new android.widget.ImageView(ctx);
+        iv.setImageDrawable(UiIcons.get(ctx, iconName, 17, textColor));
+        iv.setScaleType(android.widget.ImageView.ScaleType.CENTER);
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(ctx, 18), dp(ctx, 18));
+        ilp.setMargins(0, 0, dp(ctx, 6), 0);
+        tile.addView(iv, ilp);
+
         TextView tv = new TextView(ctx);
-        tv.setText(emoji + " " + label);
+        tv.setText(label);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         tv.setTextColor(textColor);

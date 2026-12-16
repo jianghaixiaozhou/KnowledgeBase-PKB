@@ -8676,7 +8676,7 @@ public final class SetupActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (selectedTab == TAB_SETTINGS && !SUBSET_MENU.equals(selectedSettingsSubTab)) {
+        if (currentTab == TAB_SETTINGS && !SUBSET_MENU.equals(selectedSettingsSubTab)) {
             switchSettingsSubTab(SUBSET_MENU);
             return;
         }

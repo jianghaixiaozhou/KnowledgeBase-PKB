@@ -257,6 +257,10 @@ final class VisionRelayManager {
     }
 
     static FlushResult flushQueueToDesktop(File queueDir, String desktopApiUrl, String desktopApiToken) {
+        return flushQueueToDesktop(queueDir, desktopApiUrl, desktopApiToken, "");
+    }
+
+    static FlushResult flushQueueToDesktop(File queueDir, String desktopApiUrl, String desktopApiToken, String lanTargetDir) {
         synchronized (FLUSH_LOCK) {
             List<QueuedPhotoMeta> items = listQueue(queueDir);
             if (items.isEmpty()) {
@@ -284,7 +288,7 @@ final class VisionRelayManager {
                 }
                 try {
                     byte[] jpgBytes = readAllBytes(jpg);
-                    int code = postPhotoMultipart(endpoint, desktopApiToken, AppConfig.get(ctx).getDesktopLanTargetDir(), meta, jpgBytes);
+                    int code = postPhotoMultipart(endpoint, desktopApiToken, lanTargetDir, meta, jpgBytes);
                     if (code == 200 || code == 201 || code == 409) {
                         //noinspection ResultOfMethodCallIgnored
                         jpg.delete();

@@ -331,4 +331,139 @@ final class UiStyle {
         dlg.show();
         return dlg;
     }
+
+    static LinearLayout createSettingsCategoryRow(
+            Context ctx,
+            String emoji,
+            int iconBg,
+            String title,
+            String subtitle,
+            String badgeText,
+            boolean badgeOk,
+            View.OnClickListener onClick) {
+        LinearLayout row = new LinearLayout(ctx);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(ctx, 14), dp(ctx, 13), dp(ctx, 12), dp(ctx, 13));
+        row.setBackground(rippleRounded(ctx, BG_CARD, BORDER, 1, 14, PRIMARY_RIPPLE));
+        row.setClickable(true);
+        row.setFocusable(true);
+        row.setOnClickListener(onClick);
+
+        TextView icon = new TextView(ctx);
+        icon.setText(emoji);
+        icon.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f);
+        icon.setGravity(android.view.Gravity.CENTER);
+        icon.setBackground(rounded(ctx, iconBg, 0, 0, 11));
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(ctx, 38), dp(ctx, 38));
+        ilp.setMargins(0, 0, dp(ctx, 12), 0);
+        row.addView(icon, ilp);
+
+        LinearLayout textCol = new LinearLayout(ctx);
+        textCol.setOrientation(LinearLayout.VERTICAL);
+        TextView titleTv = new TextView(ctx);
+        titleTv.setText(title);
+        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        titleTv.setTypeface(Typeface.DEFAULT_BOLD);
+        titleTv.setTextColor(TEXT_PRIMARY);
+        textCol.addView(titleTv);
+
+        if (subtitle != null && !subtitle.isEmpty()) {
+            TextView subTv = new TextView(ctx);
+            subTv.setText(subtitle);
+            subTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+            subTv.setTextColor(TEXT_SECONDARY);
+            subTv.setMaxLines(1);
+            subTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            slp.setMargins(0, dp(ctx, 2), 0, 0);
+            textCol.addView(subTv, slp);
+        }
+        row.addView(textCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        if (badgeText != null && !badgeText.isEmpty()) {
+            TextView badge = createPillBadge(
+                    ctx, badgeText,
+                    badgeOk ? OK_BG : WARN_BG,
+                    badgeOk ? OK_TEXT : WARN_TEXT);
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            blp.setMargins(dp(ctx, 6), 0, dp(ctx, 6), 0);
+            row.addView(badge, blp);
+        }
+
+        TextView chevron = new TextView(ctx);
+        chevron.setText("›");
+        chevron.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f);
+        chevron.setTextColor(TEXT_MUTED);
+        chevron.setPadding(dp(ctx, 2), 0, dp(ctx, 2), 0);
+        row.addView(chevron);
+        return row;
+    }
+
+    static LinearLayout createSubPageTopBar(Context ctx, String title, View.OnClickListener onBack) {
+        LinearLayout bar = new LinearLayout(ctx);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(ctx, 10), dp(ctx, 10), dp(ctx, 14), dp(ctx, 10));
+        bar.setBackground(rounded(ctx, BG_CARD, BORDER, 1, 14));
+
+        TextView backBtn = new TextView(ctx);
+        backBtn.setText("‹ 返回设置");
+        backBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        backBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        backBtn.setTextColor(PRIMARY_TEXT);
+        backBtn.setPadding(dp(ctx, 10), dp(ctx, 6), dp(ctx, 12), dp(ctx, 6));
+        backBtn.setBackground(rippleRounded(ctx, PRIMARY_SOFT, PRIMARY_BORDER, 1, 10, PRIMARY_RIPPLE));
+        backBtn.setOnClickListener(onBack);
+        bar.addView(backBtn);
+
+        TextView titleTv = new TextView(ctx);
+        titleTv.setText(title);
+        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+        titleTv.setTypeface(Typeface.DEFAULT_BOLD);
+        titleTv.setTextColor(TEXT_PRIMARY);
+        titleTv.setGravity(android.view.Gravity.END);
+        titleTv.setMaxLines(1);
+        titleTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tlp.setMargins(dp(ctx, 10), 0, 0, 0);
+        bar.addView(titleTv, tlp);
+        return bar;
+    }
+
+    static LinearLayout createActionTile(
+            Context ctx, String emoji, String label, int bgColor, int textColor, View.OnClickListener onClick) {
+        LinearLayout tile = new LinearLayout(ctx);
+        tile.setOrientation(LinearLayout.HORIZONTAL);
+        tile.setGravity(android.view.Gravity.CENTER);
+        tile.setPadding(dp(ctx, 10), dp(ctx, 11), dp(ctx, 10), dp(ctx, 11));
+        tile.setBackground(rippleRounded(ctx, bgColor, BORDER, 1, 13, PRIMARY_RIPPLE));
+        tile.setClickable(true);
+        tile.setFocusable(true);
+        tile.setOnClickListener(onClick);
+
+        TextView tv = new TextView(ctx);
+        tv.setText(emoji + " " + label);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setTextColor(textColor);
+        tv.setMaxLines(1);
+        tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        tile.addView(tv);
+        return tile;
+    }
+
+    static void styleSwitch(Context ctx, android.widget.Switch sw) {
+        if (sw == null || android.os.Build.VERSION.SDK_INT < 23) return;
+        int[][] states = new int[][]{
+                new int[]{android.R.attr.state_checked},
+                new int[]{}
+        };
+        sw.setThumbTintList(new android.content.res.ColorStateList(
+                states, new int[]{PRIMARY, 0xFFFFFFFF}));
+        sw.setTrackTintList(new android.content.res.ColorStateList(
+                states, new int[]{PRIMARY_BORDER, BORDER}));
+    }
 }

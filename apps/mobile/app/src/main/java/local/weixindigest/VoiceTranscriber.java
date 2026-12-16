@@ -195,6 +195,10 @@ public final class VoiceTranscriber {
         if (!aiSummary.isEmpty()) {
             doc.append(aiSummary).append("\n\n");
         }
+        String sleepMd = VoiceSleepMonitor.buildSleepMarkdown(VoiceSleepMonitor.loadNight(ctx, day));
+        if (!sleepMd.isEmpty()) {
+            doc.append(sleepMd).append("\n");
+        }
         doc.append(VoiceStore.buildRawTranscriptMarkdown(day, segments));
 
         String finalMd = doc.toString();
@@ -401,5 +405,128 @@ public final class VoiceTranscriber {
         }
         return new UploadJob.SyncResult(dailyRes.ok,
                 "专题「" + cleanTopic + "」纪要已生成（" + matched.size() + " 段）· " + dailyRes.message);
+    }
+
+    static final class AskResult {
+        final boolean ok;
+        final String answer;
+        final List<VoiceStore.Segment> citations;
+
+        AskResult(boolean ok, String answer, List<VoiceStore.Segment> citations) {
+            this.ok = ok;
+            this.answer = answer == null ? "" : answer;
+            this.citations = citations == null ? new java.util.ArrayList<VoiceStore.Segment>() : citations;
+        }
+    }
+
+    /**
+     * TaoSheng-style "AI 问问": searches across all saved daily voice transcripts and answers with verbatim citations.
+     */
+    static AskResult askVoiceMemory(Context ctx, String question) {
+        if (question == null || question.trim().isEmpty()) {
+            return new AskResult(false, "请输入想反查的问题", null);
+        }
+        String q = question.trim();
+        List<VoiceStore.Segment> matched = VoiceStore.searchSegments(ctx, q);
+        if (matched.isEmpty()) {
+            // Fall back to keyword-split search + recent 2 days context
+            String[] tokens = q.split("[\s，。！？?、：:]+");
+            java.util.LinkedHashSet<String> seen = new java.util.LinkedHashSet<String>();
+            for (String tok : tokens) {
+                if (tok.length() < 2) continue;
+                for (VoiceStore.Segment s : VoiceStore.searchSegments(ctx, tok)) {
+                    if (seen.add(s.id)) matched.add(s);
+                    if (matched.size() >= 25) break;
+                }
+            }
+            if (matched.isEmpty()) {
+                List<String> days = VoiceStore.listAvailableDays(ctx);
+                for (int i = days.size() - 1; i >= Math.max(0, days.size() - 3); i--) {
+                    List<VoiceStore.Segment> segs = VoiceStore.loadSegments(ctx, days.get(i));
+                    for (int j = segs.size() - 1; j >= 0 && matched.size() < 30; j--) {
+                        VoiceStore.Segment s = segs.get(j);
+                        if (s.text != null && !s.text.trim().isEmpty()) matched.add(s);
+                    }
+                }
+            }
+        }
+        if (matched.isEmpty()) {
+            return new AskResult(true, "本地语音记忆库中暂无已转写的原话记录。", matched);
+        }
+        AppConfig cfg = AppConfig.get(ctx);
+        if (!cfg.isLlmEnabled() || !cfg.hasLlmCredentials()) {
+            return new AskResult(true,
+                    "已找到 " + matched.size() + " 条相关原话（配置大模型后可直接 AI 总结回答）。", matched);
+        }
+        StringBuilder ctxBuf = new StringBuilder();
+        for (int i = 0; i < Math.min(30, matched.size()); i++) {
+            VoiceStore.Segment s = matched.get(i);
+            ctxBuf.append("[").append(s.day).append(" ").append(VoiceStore.formatClockTime(s.timestampMs)).append("]");
+            if (s.speaker != null && !s.speaker.isEmpty()) ctxBuf.append(" 【").append(s.speaker).append("】");
+            if (s.topic != null && !s.topic.isEmpty()) ctxBuf.append(" [").append(s.topic).append("]");
+            if (s.mediaPlayback) ctxBuf.append(" [外放]");
+            ctxBuf.append(" ").append(s.text).append("\n");
+        }
+        try {
+            String sys = "你是 ArkMind 个人语音记忆问答助手。请严格基于下面提供的带时间戳语音原话回答用户问题，"
+                    + "每条结论务必注明对应的日期与时间点（如 [2026-12-16 14:20]），如果原话中没有提到，直接诚实说明未找到，绝不编造。";
+            String ans = LlmClient.stripCodeFences(LlmClient.complete(
+                    cfg.getLlmBaseUrl(), cfg.getLlmModel(), cfg.getLlmApiKey(), cfg.getLlmApiFormat(),
+                    sys, "用户问题：" + q + "\n\n相关原话：\n" + trimForLlm(ctxBuf.toString(), 12000), 1200)).trim();
+            return new AskResult(true, ans, matched);
+        } catch (Exception e) {
+            return new AskResult(false, "AI 问问失败：" + LlmClient.explain(e), matched);
+        }
+    }
+
+    /**
+     * TaoSheng-style Skill Cards: runs a preset or custom prompt over recent voice transcripts.
+     */
+    static UploadJob.SyncResult runVoiceSkill(
+            Context ctx, String skillTitle, String skillInstruction, int lookbackDays, boolean syncToDesktop) {
+        AppConfig cfg = AppConfig.get(ctx);
+        if (!cfg.isLlmEnabled() || !cfg.hasLlmCredentials()) {
+            return new UploadJob.SyncResult(false, "请先在设置 → AI 大模型中配置 API Key");
+        }
+        List<String> days = VoiceStore.listAvailableDays(ctx);
+        int startIdx = Math.max(0, days.size() - Math.max(1, lookbackDays));
+        StringBuilder corpus = new StringBuilder();
+        int count = 0;
+        for (int i = startIdx; i < days.size(); i++) {
+            String d = days.get(i);
+            for (VoiceStore.Segment s : VoiceStore.loadSegments(ctx, d)) {
+                if (s == null || s.text == null || s.text.trim().isEmpty()) continue;
+                count++;
+                corpus.append("[").append(d).append(" ").append(VoiceStore.formatClockTime(s.timestampMs)).append("]");
+                if (s.speaker != null && !s.speaker.isEmpty()) corpus.append(" 【").append(s.speaker).append("】");
+                if (s.topic != null && !s.topic.isEmpty()) corpus.append(" [").append(s.topic).append("]");
+                corpus.append(" ").append(s.text.trim()).append("\n");
+            }
+        }
+        if (count == 0) {
+            return new UploadJob.SyncResult(false, "最近 " + lookbackDays + " 天暂无已转写的语音原话");
+        }
+        try {
+            String sys = "你是 ArkMind 语音技能卡片引擎，正在执行技能「" + skillTitle + "」。请严格依据真实原话输出清晰、精炼的中文 Markdown，不编造内容。";
+            String out = LlmClient.stripCodeFences(LlmClient.complete(
+                    cfg.getLlmBaseUrl(), cfg.getLlmModel(), cfg.getLlmApiKey(), cfg.getLlmApiFormat(),
+                    sys, "技能要求：" + skillInstruction + "\n\n语音原话（共 " + count + " 段）：\n"
+                            + trimForLlm(corpus.toString(), 14000), 1800)).trim();
+            if (syncToDesktop && cfg.hasWebdav()) {
+                try {
+                    String baseUrl = cfg.getWebdavUrl().trim();
+                    if (!baseUrl.endsWith("/")) baseUrl = baseUrl + "/";
+                    String dirUrl = baseUrl + WebDavClient.encodePathSegment("语音日记") + "/";
+                    String safe = skillTitle.replaceAll("[^a-zA-Z0-9\u4e00-\u9fa5_-]+", "_");
+                    WebDavClient.uploadMarkdown(
+                            dirUrl, cfg.getWebdavUser(), cfg.getWebdavPass(),
+                            VoiceStore.todayString() + "_技能_" + safe + ".md",
+                            "# " + VoiceStore.todayString() + " · " + skillTitle + "\n\n" + out + "\n");
+                } catch (Exception ignored) {}
+            }
+            return new UploadJob.SyncResult(true, out);
+        } catch (Exception e) {
+            return new UploadJob.SyncResult(false, "技能执行失败：" + LlmClient.explain(e));
+        }
     }
 }

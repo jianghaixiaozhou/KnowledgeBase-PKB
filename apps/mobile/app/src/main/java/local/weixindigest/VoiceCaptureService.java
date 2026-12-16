@@ -230,6 +230,7 @@ public final class VoiceCaptureService extends Service {
             boolean wasInSpeech = false;
             long speechStartMs = 0L;
             long lastStateCheckMs = 0L;
+            long lastSleepDbSampleMs = 0L;
 
             AudioManager audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
 
@@ -247,7 +248,13 @@ public final class VoiceCaptureService extends Service {
                     boolean inCall = audioManager != null
                             && (audioManager.getMode() == AudioManager.MODE_IN_CALL
                             || audioManager.getMode() == AudioManager.MODE_RINGTONE);
-                    boolean quietNow = isQuietHourNow(cfg);
+                    boolean sleepModeNow = cfg.isVoiceSleepMonitorEnabled() && isQuietHourNow(cfg);
+                    boolean quietNow = isQuietHourNow(cfg) && !sleepModeNow;
+                    if (sleepModeNow && now - lastSleepDbSampleMs >= 60_000L) {
+                        lastSleepDbSampleMs = now;
+                        VoiceSleepMonitor.recordDbSample(
+                                this, VoiceStore.todayString(), VoiceSleepMonitor.computeApproxDb(frame, read));
+                    }
                     if (sPaused || inCall || quietNow) {
                         if (speechLen >= MIN_SEGMENT_SAMPLES) {
                             commitSegment(speechBuf, speechLen, speechStartMs);
@@ -353,8 +360,33 @@ public final class VoiceCaptureService extends Service {
             File wav = new File(dir, "seg_" + startMs + ".wav");
             VoiceStore.writeWav16kMono(wav, pcm, sampleCount);
             int durationMs = (int) ((sampleCount * 1000L) / SAMPLE_RATE);
+            AppConfig cfg = AppConfig.get(this);
+            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            boolean playingMedia = (am != null && am.isMusicActive());
+            String pbPolicy = cfg.getVoicePlaybackPolicy();
+            if (playingMedia && AppConfig.PLAYBACK_SKIP.equals(pbPolicy)) {
+                //noinspection ResultOfMethodCallIgnored
+                wav.delete();
+                return;
+            }
+            boolean markMedia = playingMedia && AppConfig.PLAYBACK_TAG.equals(pbPolicy);
+            boolean sleepModeNow = cfg.isVoiceSleepMonitorEnabled() && isQuietHourNow(cfg);
+            if (sleepModeNow) {
+                int peakDb = VoiceSleepMonitor.computeApproxDb(pcm, sampleCount);
+                String txt = "";
+                try {
+                    if (VoiceModelManager.isSenseVoiceReady(this)) {
+                        txt = SherpaOnnxEngine.transcribeWavLocally(this, wav);
+                    }
+                } catch (Throwable ignored) {}
+                String evType = VoiceSleepMonitor.classifySleepBurst(durationMs, peakDb, txt);
+                VoiceSleepMonitor.addEvent(this, day, startMs, evType, peakDb, txt, wav.getAbsolutePath());
+                updateNotification();
+                notifyStatusChanged();
+                return;
+            }
             boolean pinned = sPinNextSegment.getAndSet(false);
-            VoiceStore.addPendingSegment(this, day, startMs, durationMs, wav, pinned, sActiveTopic);
+            VoiceStore.addPendingSegment(this, day, startMs, durationMs, wav, pinned, sActiveTopic, markMedia);
             sSessionSegments.incrementAndGet();
             updateNotification();
             notifyStatusChanged();

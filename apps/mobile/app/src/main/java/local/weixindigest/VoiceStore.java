@@ -40,6 +40,7 @@ public final class VoiceStore {
         public String errorMsg;
         public String speaker;
         public String topic;
+        public boolean mediaPlayback;
 
         public Segment(
                 String id, String day, long timestampMs, int durationMs,
@@ -78,6 +79,7 @@ public final class VoiceStore {
                 obj.put("errorMsg", errorMsg);
                 obj.put("speaker", speaker == null ? "" : speaker);
                 obj.put("topic", topic == null ? "" : topic);
+                obj.put("mediaPlayback", mediaPlayback);
             } catch (Exception ignored) {
             }
             return obj;
@@ -100,6 +102,7 @@ public final class VoiceStore {
                     obj.optString("errorMsg", ""));
             s.speaker = obj.optString("speaker", "");
             s.topic = obj.optString("topic", "");
+            s.mediaPlayback = obj.optBoolean("mediaPlayback", false);
             return s;
         }
     }
@@ -206,6 +209,11 @@ public final class VoiceStore {
 
     static Segment addPendingSegment(
             Context ctx, String day, long timestampMs, int durationMs, File wavFile, boolean pinned, String topic) {
+        return addPendingSegment(ctx, day, timestampMs, durationMs, wavFile, pinned, topic, false);
+    }
+
+    static Segment addPendingSegment(
+            Context ctx, String day, long timestampMs, int durationMs, File wavFile, boolean pinned, String topic, boolean mediaPlayback) {
         synchronized (LOCK) {
             String id = "v_" + timestampMs + "_" + (int) (Math.random() * 1000);
             Segment seg = new Segment(
@@ -214,6 +222,7 @@ public final class VoiceStore {
                     wavFile == null ? "" : wavFile.getAbsolutePath(),
                     STATUS_PENDING, "", "");
             seg.topic = topic == null ? "" : topic.trim();
+            seg.mediaPlayback = mediaPlayback;
             List<Segment> list = loadSegmentsLocked(ctx, day);
             list.add(seg);
             saveSegmentsLocked(ctx, day, list);
@@ -436,6 +445,7 @@ public final class VoiceStore {
             if (seg.pinned) sb.append(" 📌");
             if (seg.starred) sb.append(" ★");
             if (seg.topic != null && !seg.topic.isEmpty()) sb.append(" [").append(seg.topic).append("]");
+            if (seg.mediaPlayback) sb.append(" [📺外放]");
             if (seg.speaker != null && !seg.speaker.isEmpty()) sb.append(" 【").append(seg.speaker).append("】");
             if (seg.edited) sb.append(" [已修正]");
             sb.append("：").append(txt).append("\n");

@@ -36,6 +36,9 @@ final class AppConfig {
     private static final String KEY_VOICE_AUTO_SYNC = "voice_auto_sync_desktop";
     private static final String KEY_VOICE_LAST_STATUS = "voice_last_status";
     private static final String KEY_VOICE_HOTWORDS = "voice_hotwords_rules";
+    private static final String KEY_VOICE_PLAYBACK_POLICY = "voice_playback_policy";
+    private static final String KEY_VOICE_SLEEP_MONITOR = "voice_sleep_monitor_enabled";
+    private static final String KEY_VOICE_CUSTOM_SKILL = "voice_custom_skill_prompt";
 
     static final String SYNC_CHANNEL_LAN_FIRST = "lan_first";
     static final String SYNC_CHANNEL_LAN_ONLY = "lan_only";
@@ -1249,5 +1252,37 @@ final class AppConfig {
 
     void setVoiceHotwords(String rules) {
         prefs.edit().putString(KEY_VOICE_HOTWORDS, rules == null ? "" : rules.trim()).apply();
+    }
+
+    static final String PLAYBACK_TAG = "tag";
+    static final String PLAYBACK_SKIP = "skip";
+    static final String PLAYBACK_NORMAL = "normal";
+
+    String getVoicePlaybackPolicy() {
+        String v = prefs.getString(KEY_VOICE_PLAYBACK_POLICY, PLAYBACK_TAG);
+        if (PLAYBACK_SKIP.equals(v) || PLAYBACK_NORMAL.equals(v)) return v;
+        return PLAYBACK_TAG;
+    }
+
+    void setVoicePlaybackPolicy(String policy) {
+        String v = (PLAYBACK_SKIP.equals(policy) || PLAYBACK_NORMAL.equals(policy)) ? policy : PLAYBACK_TAG;
+        prefs.edit().putString(KEY_VOICE_PLAYBACK_POLICY, v).apply();
+    }
+
+    boolean isVoiceSleepMonitorEnabled() {
+        return prefs.getBoolean(KEY_VOICE_SLEEP_MONITOR, false);
+    }
+
+    void setVoiceSleepMonitorEnabled(boolean enabled) {
+        prefs.edit().putBoolean(KEY_VOICE_SLEEP_MONITOR, enabled).apply();
+    }
+
+    String getVoiceCustomSkillPrompt() {
+        return prefs.getString(KEY_VOICE_CUSTOM_SKILL,
+                "请从今日原话中提炼我今天的情绪变化、精力高点/低点、最有价值的一段对话，以及明天可以改进的 1 个具体做法。");
+    }
+
+    void setVoiceCustomSkillPrompt(String prompt) {
+        prefs.edit().putString(KEY_VOICE_CUSTOM_SKILL, prompt == null ? "" : prompt.trim()).apply();
     }
 }

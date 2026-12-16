@@ -62,6 +62,7 @@ public final class SetupActivity extends Activity {
     private static final int REQ_CAPTURE_PHOTO_NOTE = 105;
     private static final int REQ_PICK_PHOTO_NOTE_IMAGES = 106;
     private static final int REQ_PICK_HEALTH_IMAGES = 107;
+    private static final int REQ_PICK_AUDIO_IMPORT = 108;
     private static final int REQ_PERM_ACTIVITY = 201;
     private static final int REQ_PERM_LOCATION = 202;
     private static final int REQ_PERM_RECORD_AUDIO = 203;
@@ -79,6 +80,8 @@ public final class SetupActivity extends Activity {
     private static final String SUBTAB_MEAL = "meal";
     private static final String SUBTAB_HEALTH = "health";
 
+    private static final String SUBSET_MENU = "menu";
+    private static final String SUBSET_VOICE = "voice";
     private static final String SUBSET_SYNC = "sync";
     private static final String SUBSET_AI = "ai";
     private static final String SUBSET_SYSTEM = "system";
@@ -139,6 +142,15 @@ public final class SetupActivity extends Activity {
     private String selectedVoiceDay = "";
     private String voiceSearchQuery = "";
     private LinearLayout settingsSubTabRow;
+    private LinearLayout settingsMenuContainer;
+    private LinearLayout settingsDetailBarHolder;
+    private LinearLayout settingsVoiceSubPage;
+    private LinearLayout settingsTopToolsCard;
+    private TextView voiceLivePill;
+    private TextView voiceModelBannerSub;
+    private TextView voiceModelBannerBadge;
+    private Switch voiceSleepSwitch;
+    private TextView voicePlaybackPolicyValue;
     private LinearLayout settingsHealthRow;
     private EditText settingsSearchInput;
     private TextView settingsSearchEmptyText;
@@ -194,7 +206,7 @@ public final class SetupActivity extends Activity {
 
     // Settings sub-tabs
     private final Map<String, TextView> settingsSubTabBtns = new LinkedHashMap<String, TextView>();
-    private String selectedSettingsSubTab = SUBSET_SYNC;
+    private String selectedSettingsSubTab = SUBSET_MENU;
     private LinearLayout settingsSyncSubPage;
     private LinearLayout settingsAiSubPage;
     private LinearLayout settingsSystemSubPage;
@@ -621,10 +633,43 @@ public final class SetupActivity extends Activity {
     }
 
     private void switchSettingsSubTab(String subTab) {
-        if (SUBSET_AI.equals(subTab)) selectedSettingsSubTab = SUBSET_AI;
+        if (SUBSET_VOICE.equals(subTab)) selectedSettingsSubTab = SUBSET_VOICE;
+        else if (SUBSET_AI.equals(subTab)) selectedSettingsSubTab = SUBSET_AI;
         else if (SUBSET_SYSTEM.equals(subTab)) selectedSettingsSubTab = SUBSET_SYSTEM;
-        else selectedSettingsSubTab = SUBSET_SYNC;
+        else if (SUBSET_SYNC.equals(subTab)) selectedSettingsSubTab = SUBSET_SYNC;
+        else selectedSettingsSubTab = SUBSET_MENU;
 
+        boolean isMenu = SUBSET_MENU.equals(selectedSettingsSubTab);
+        if (settingsTopToolsCard != null) {
+            settingsTopToolsCard.setVisibility(isMenu ? View.VISIBLE : View.GONE);
+        }
+        if (settingsMenuContainer != null) {
+            settingsMenuContainer.setVisibility(isMenu ? View.VISIBLE : View.GONE);
+            if (isMenu) rebuildSettingsCategoryMenu();
+        }
+        if (settingsDetailBarHolder != null) {
+            settingsDetailBarHolder.removeAllViews();
+            if (!isMenu) {
+                String title = SUBSET_VOICE.equals(selectedSettingsSubTab) ? "全天语音、模型与声纹"
+                        : SUBSET_SYNC.equals(selectedSettingsSubTab) ? "同步、云盘与随身相机"
+                        : SUBSET_AI.equals(selectedSettingsSubTab) ? "AI 大模型与视觉识图"
+                        : "后台保活、系统与更新";
+                LinearLayout topBar = UiStyle.createSubPageTopBar(this, title, new View.OnClickListener() {
+                    @Override public void onClick(View v) { switchSettingsSubTab(SUBSET_MENU); }
+                });
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                lp.setMargins(0, 0, 0, dp(12));
+                settingsDetailBarHolder.addView(topBar, lp);
+                settingsDetailBarHolder.setVisibility(View.VISIBLE);
+            } else {
+                settingsDetailBarHolder.setVisibility(View.GONE);
+            }
+        }
+        if (settingsVoiceSubPage != null) {
+            settingsVoiceSubPage.setVisibility(
+                    SUBSET_VOICE.equals(selectedSettingsSubTab) ? View.VISIBLE : View.GONE);
+        }
         if (settingsSyncSubPage != null) {
             settingsSyncSubPage.setVisibility(
                     SUBSET_SYNC.equals(selectedSettingsSubTab) ? View.VISIBLE : View.GONE);
@@ -636,9 +681,6 @@ public final class SetupActivity extends Activity {
         if (settingsSystemSubPage != null) {
             settingsSystemSubPage.setVisibility(
                     SUBSET_SYSTEM.equals(selectedSettingsSubTab) ? View.VISIBLE : View.GONE);
-        }
-        if (!settingsSubTabBtns.isEmpty()) {
-            styleSegmentButtons(settingsSubTabBtns, selectedSettingsSubTab);
         }
     }
 
@@ -2092,39 +2134,25 @@ public final class SetupActivity extends Activity {
         elp.setMargins(0, dp(8), 0, 0);
         topToolsCard.addView(settingsSearchEmptyText, elp);
 
+        settingsTopToolsCard = topToolsCard;
         root.addView(topToolsCard, UiStyle.cardParams(this));
 
-        LinearLayout subTabRow = createSegmentedTrack();
-        settingsSubTabRow = subTabRow;
-        String[][] subTabs = new String[][]{
-                {SUBSET_SYNC, "同步与云盘"},
-                {SUBSET_AI, "模型配置"},
-                {SUBSET_SYSTEM, "系统与更新"}
-        };
-        for (final String[] st : subTabs) {
-            TextView tv = new TextView(this);
-            tv.setText(st[1]);
-            tv.setGravity(Gravity.CENTER);
-            tv.setMaxLines(1);
-            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-            tv.setPadding(dp(4), dp(8), dp(4), dp(8));
-            tv.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    switchSettingsSubTab(st[0]);
-                }
-            });
-            settingsSubTabBtns.put(st[0], tv);
-            subTabRow.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        }
-        LinearLayout.LayoutParams stlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        stlp.setMargins(0, dp(2), 0, dp(12));
-        root.addView(subTabRow, stlp);
+        settingsMenuContainer = new LinearLayout(this);
+        settingsMenuContainer.setOrientation(LinearLayout.VERTICAL);
+        root.addView(settingsMenuContainer, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        settingsDetailBarHolder = new LinearLayout(this);
+        settingsDetailBarHolder.setOrientation(LinearLayout.VERTICAL);
+        settingsDetailBarHolder.setVisibility(View.GONE);
+        root.addView(settingsDetailBarHolder, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        settingsVoiceSubPage = buildSettingsVoiceSubPage();
         settingsSyncSubPage = buildSettingsSyncSubPage();
         settingsAiSubPage = buildSettingsAiSubPage();
         settingsSystemSubPage = buildSettingsSystemSubPage();
+        root.addView(settingsVoiceSubPage);
         root.addView(settingsSyncSubPage);
         root.addView(settingsAiSubPage);
         root.addView(settingsSystemSubPage);
@@ -3614,6 +3642,10 @@ public final class SetupActivity extends Activity {
                 switchRecordSubTab(SUBTAB_PHOTO);
                 processPhotoNoteImageUris(uris);
             }
+        } else if (requestCode == REQ_PICK_AUDIO_IMPORT) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                importExternalAudioUri(data.getData());
+            }
         } else if (requestCode == REQ_PICK_HEALTH_IMAGES) {
             if (resultCode != RESULT_OK || data == null) return;
             List<Uri> uris = extractUrisFromPickerIntent(data, HealthImageProcessor.MAX_IMAGES);
@@ -3702,6 +3734,18 @@ public final class SetupActivity extends Activity {
             return;
         }
         String type = intent.getType();
+        if (type != null && type.startsWith("audio/")) {
+            Uri audioUri = getParcelableUriExtra(intent, Intent.EXTRA_STREAM);
+            intent.setAction(null);
+            if (audioUri != null) {
+                switchTab(TAB_RECORD);
+                switchRecordSubTab(SUBTAB_VOICE);
+                importExternalAudioUri(audioUri);
+            } else {
+                Toast.makeText(this, "未在分享内容中检测到可用音频", Toast.LENGTH_SHORT).show();
+            }
+            return;
+        }
         if (type != null && !type.startsWith("image/") && !"*/*".equals(type)) {
             return;
         }
@@ -7742,234 +7786,128 @@ public final class SetupActivity extends Activity {
     private LinearLayout buildVoiceSubPage() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        final AppConfig cfg = AppConfig.get(this);
 
-        // Card 1: All-day capture control
-        LinearLayout ctrlCard = UiStyle.createCard(this);
-        ctrlCard.addView(UiStyle.createCardTitle(this, "全天语音收音（本地 SenseVoice）"));
-        TextView tip = UiStyle.createSubtleText(this,
-                "后台常驻静音跳过收音，本地离线转写不出手机；自动生成今日语音日记并同步至桌面端 raw/sources/语音日记/，由桌面端「AI 先想一步」统一提炼待办。");
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tlp.setMargins(0, dp(4), 0, dp(8));
-        ctrlCard.addView(tip, tlp);
+        // Card 1: Bespoke 2.5D Warm-Paper Hero Control Deck
+        LinearLayout heroCard = UiStyle.createCard(this);
+        LinearLayout heroHead = new LinearLayout(this);
+        heroHead.setOrientation(LinearLayout.HORIZONTAL);
+        heroHead.setGravity(Gravity.CENTER_VERTICAL);
+        heroHead.addView(UiStyle.createCardTitle(this, "全天语音记忆"),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        voiceLivePill = UiStyle.createPillBadge(this, "未开启", UiStyle.BG_SUBTLE, UiStyle.TEXT_SECONDARY);
+        heroHead.addView(voiceLivePill);
+        heroCard.addView(heroHead);
 
         voiceStatusText = UiStyle.createSubtleText(this, "");
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        slp.setMargins(0, 0, 0, dp(10));
-        ctrlCard.addView(voiceStatusText, slp);
+        slp.setMargins(0, dp(6), 0, dp(12));
+        heroCard.addView(voiceStatusText, slp);
 
-        LinearLayout row1 = new LinearLayout(this);
-        row1.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams lh1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        lh1.setMargins(0, 0, dp(6), 0);
-        LinearLayout.LayoutParams lh2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        lh2.setMargins(dp(6), 0, 0, 0);
-
-        voiceToggleBtn = UiStyle.createPrimaryButton(this, "开启全天收音");
+        voiceToggleBtn = UiStyle.createPrimaryButton(this, "🎙️ 开启全天收音");
         voiceToggleBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                toggleVoiceCaptureService();
-            }
+            @Override public void onClick(View v) { toggleVoiceCaptureService(); }
         });
-        Button pinBtn = UiStyle.createTonalButton(this, "📌 记一下");
-        pinBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                VoiceCaptureService.pinMoment(SetupActivity.this);
-                Toast.makeText(SetupActivity.this, "已打点标记最近/下一段语音为重点", Toast.LENGTH_SHORT).show();
-                updateVoiceUi();
-            }
-        });
-        row1.addView(voiceToggleBtn, lh1);
-        row1.addView(pinBtn, lh2);
-        ctrlCard.addView(row1);
+        heroCard.addView(voiceToggleBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        LinearLayout row2 = new LinearLayout(this);
-        row2.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams r2p = new LinearLayout.LayoutParams(
+        // 2x2 Tactile Action Grid
+        LinearLayout.LayoutParams lh1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lh1.setMargins(0, 0, dp(5), 0);
+        LinearLayout.LayoutParams lh2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lh2.setMargins(dp(5), 0, 0, 0);
+
+        LinearLayout gridRow1 = new LinearLayout(this);
+        gridRow1.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams gr1p = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        r2p.setMargins(0, dp(8), 0, dp(6));
-
-        Button syncVoiceBtn = UiStyle.createTonalButton(this, "总结并同步桌面");
-        syncVoiceBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                runVoiceSummaryAndSyncNow();
-            }
-        });
-        busyLockButtons.add(syncVoiceBtn);
-
-        Button wipeBtn = UiStyle.createTonalButton(this, "抹除近 5 分钟");
-        wipeBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                confirmWipeRecentVoice();
-            }
-        });
-        row2.addView(syncVoiceBtn, lh1);
-        row2.addView(wipeBtn, lh2);
-        ctrlCard.addView(row2, r2p);
-
-        LinearLayout row3 = new LinearLayout(this);
-        row3.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams r3p = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        r3p.setMargins(0, dp(4), 0, dp(4));
-
-        voiceTopicBtn = UiStyle.createTonalButton(this, "🎯 开启专题录音");
+        gr1p.setMargins(0, dp(10), 0, dp(8));
+        gridRow1.addView(UiStyle.createActionTile(
+                this, "📌", "记一下", UiStyle.ACCENT_PHOTO_BG, UiStyle.ACCENT_PHOTO,
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        VoiceCaptureService.pinMoment(SetupActivity.this);
+                        Toast.makeText(SetupActivity.this, "已打点标记最近/下一段语音为重点", Toast.LENGTH_SHORT).show();
+                        updateVoiceUi();
+                    }
+                }), lh1);
+        voiceTopicBtn = UiStyle.createTonalButton(this, "🎯 专题录音");
         voiceTopicBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                onToggleVoiceTopic();
-            }
+            @Override public void onClick(View v) { onToggleVoiceTopic(); }
         });
-        Button speakerMgrBtn = UiStyle.createTonalButton(this, "👥 人物声纹");
-        speakerMgrBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                showVoiceprintManagerDialog();
-            }
-        });
-        row3.addView(voiceTopicBtn, lh1);
-        row3.addView(speakerMgrBtn, lh2);
-        ctrlCard.addView(row3, r3p);
+        gridRow1.addView(voiceTopicBtn, lh2);
+        heroCard.addView(gridRow1, gr1p);
 
-        LinearLayout quietRow = new LinearLayout(this);
-        quietRow.setOrientation(LinearLayout.HORIZONTAL);
-        quietRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView quietLbl = makeVoiceBodyText("夜间自动停录（23:00–07:00，省电防误录）");
-        voiceQuietSwitch = new Switch(this);
-        voiceQuietSwitch.setChecked(cfg.isVoiceQuietEnabled());
-        voiceQuietSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-            @Override
-            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
-                AppConfig.get(SetupActivity.this).setVoiceQuietEnabled(isChecked);
-            }
-        });
-        quietRow.addView(quietLbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        quietRow.addView(voiceQuietSwitch);
-        LinearLayout.LayoutParams qlp = new LinearLayout.LayoutParams(
+        LinearLayout gridRow2 = new LinearLayout(this);
+        gridRow2.setOrientation(LinearLayout.HORIZONTAL);
+        gridRow2.addView(UiStyle.createActionTile(
+                this, "🔍", "AI 问问", UiStyle.PRIMARY_SOFT, UiStyle.PRIMARY_TEXT,
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) { showVoiceAskDialog(); }
+                }), lh1);
+        gridRow2.addView(UiStyle.createActionTile(
+                this, "🃏", "技能卡片", UiStyle.ACCENT_TODO_BG, UiStyle.ACCENT_TODO,
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) { showVoiceSkillsDialog(); }
+                }), lh2);
+        heroCard.addView(gridRow2);
+
+        // Compact Utility Strip (Import / Sleep Map / Copy / Sync / Wipe 5m)
+        LinearLayout utilStrip = new LinearLayout(this);
+        utilStrip.setOrientation(LinearLayout.HORIZONTAL);
+        utilStrip.addView(makeVoiceMiniChip("☁️ 同步总结", new View.OnClickListener() {
+            @Override public void onClick(View v) { runVoiceSummaryAndSyncNow(); }
+        }));
+        utilStrip.addView(makeVoiceMiniChip("📂 导入音频", new View.OnClickListener() {
+            @Override public void onClick(View v) { launchAudioImportPicker(); }
+        }));
+        utilStrip.addView(makeVoiceMiniChip("🌙 睡眠地图", new View.OnClickListener() {
+            @Override public void onClick(View v) { showSleepSoundMapDialog(); }
+        }));
+        utilStrip.addView(makeVoiceMiniChip("📋 复制原话", new View.OnClickListener() {
+            @Override public void onClick(View v) { copyTodayVoiceMarkdown(); }
+        }));
+        utilStrip.addView(makeVoiceMiniChip("🗑 抹除5分", new View.OnClickListener() {
+            @Override public void onClick(View v) { confirmWipeRecentVoice(); }
+        }));
+        android.widget.HorizontalScrollView utilScroll = new android.widget.HorizontalScrollView(this);
+        utilScroll.setHorizontalScrollBarEnabled(false);
+        utilScroll.addView(utilStrip);
+        LinearLayout.LayoutParams uslp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        qlp.setMargins(0, dp(6), 0, 0);
-        ctrlCard.addView(quietRow, qlp);
+        uslp.setMargins(0, dp(10), 0, 0);
+        heroCard.addView(utilScroll, uslp);
 
-        root.addView(ctrlCard, UiStyle.cardParams(this));
+        root.addView(heroCard, UiStyle.cardParams(this));
 
-        // Card 2: Local SenseVoice model download & engine selection
-        LinearLayout modelCard = UiStyle.createCard(this);
-        modelCard.addView(UiStyle.createCardTitle(this, "离线模型与转写引擎"));
-
-        voiceModelStatusText = UiStyle.createSubtleText(this, VoiceModelManager.statusSummary(this));
-        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+        // Card 2: Compact 1-tap Settings / Model / Voiceprint drill-down banner
+        LinearLayout modelRow = UiStyle.createSettingsCategoryRow(
+                this, "🧠", UiStyle.PRIMARY_SOFT,
+                "本地模型、声纹库与收音设置",
+                VoiceModelManager.statusSummary(this),
+                VoiceModelManager.areAllModelsReady(this) ? "已就绪" : "去下载",
+                VoiceModelManager.areAllModelsReady(this),
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        openSettingsSection(SUBSET_VOICE);
+                    }
+                });
+        // Capture subtitle & badge views inside row for live updates
+        LinearLayout.LayoutParams mrlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        mlp.setMargins(0, dp(4), 0, dp(8));
-        modelCard.addView(voiceModelStatusText, mlp);
-
-        LinearLayout modelBtnRow = new LinearLayout(this);
-        modelBtnRow.setOrientation(LinearLayout.HORIZONTAL);
-        voiceDownloadModelBtn = UiStyle.createPrimaryButton(this, "一键下载离线模型");
-        voiceDownloadModelBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                onDownloadOrManageVoiceModels();
-            }
-        });
-        Button retryAsrBtn = UiStyle.createTonalButton(this, "补转待处理");
-        retryAsrBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                VoiceTranscriber.triggerPendingTranscription(SetupActivity.this, VoiceStore.todayString());
-                Toast.makeText(SetupActivity.this, "已触发待转写队列处理", Toast.LENGTH_SHORT).show();
-                updateVoiceUi();
-            }
-        });
-        modelBtnRow.addView(voiceDownloadModelBtn, lh1);
-        modelBtnRow.addView(retryAsrBtn, lh2);
-        modelCard.addView(modelBtnRow);
-
-        Button hotwordBtn = UiStyle.createTonalButton(this, "🔤 热词与同音纠错规则");
-        hotwordBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                showVoiceHotwordsDialog();
-            }
-        });
-        LinearLayout.LayoutParams hwlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        hwlp.setMargins(0, dp(8), 0, 0);
-        modelCard.addView(hotwordBtn, hwlp);
-
-        LinearLayout engineRow = new LinearLayout(this);
-        engineRow.setOrientation(LinearLayout.HORIZONTAL);
-        engineRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView engineLbl = makeVoiceBodyText("改用云端 OpenAI 兼容转写（可选）");
-        voiceUseCloudSwitch = new Switch(this);
-        boolean isCloud = VoiceTranscriber.ENGINE_CLOUD_OPENAI.equals(cfg.getVoiceAsrMode());
-        voiceUseCloudSwitch.setChecked(isCloud);
-        engineRow.addView(engineLbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        engineRow.addView(voiceUseCloudSwitch);
-        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        elp.setMargins(0, dp(10), 0, dp(4));
-        modelCard.addView(engineRow, elp);
-
-        voiceCloudBox = new LinearLayout(this);
-        voiceCloudBox.setOrientation(LinearLayout.VERTICAL);
-        voiceCloudBox.setVisibility(isCloud ? View.VISIBLE : View.GONE);
-        voiceCloudUrlInput = UiStyle.addLabeledInput(
-                this, voiceCloudBox, "云端转写 Base URL", "https://api.siliconflow.cn/v1",
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        voiceCloudUrlInput.setText(cfg.getVoiceCloudBaseUrl());
-        voiceCloudModelInput = UiStyle.addLabeledInput(
-                this, voiceCloudBox, "转写模型", "FunAudioLLM/SenseVoiceSmall",
-                InputType.TYPE_CLASS_TEXT);
-        voiceCloudModelInput.setText(cfg.getVoiceCloudModel());
-        voiceCloudKeyInput = UiStyle.addLabeledInput(
-                this, voiceCloudBox, "API Key", "sk-...",
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        voiceCloudKeyInput.setText(cfg.getVoiceCloudApiKey());
-        Button saveCloudBtn = UiStyle.createTonalButton(this, "保存云端转写配置");
-        saveCloudBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                AppConfig.get(SetupActivity.this).saveVoiceCloudConfig(
-                        voiceCloudUrlInput.getText().toString(),
-                        voiceCloudModelInput.getText().toString(),
-                        voiceCloudKeyInput.getText().toString());
-                Toast.makeText(SetupActivity.this, "已保存云端转写配置", Toast.LENGTH_SHORT).show();
-            }
-        });
-        LinearLayout.LayoutParams sclp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        sclp.setMargins(0, dp(8), 0, 0);
-        voiceCloudBox.addView(saveCloudBtn, sclp);
-        modelCard.addView(voiceCloudBox);
-
-        voiceUseCloudSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-            @Override
-            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
-                AppConfig.get(SetupActivity.this).setVoiceAsrMode(
-                        isChecked ? VoiceTranscriber.ENGINE_CLOUD_OPENAI : VoiceTranscriber.ENGINE_LOCAL_SENSEVOICE);
-                voiceCloudBox.setVisibility(isChecked ? View.VISIBLE : View.GONE);
-                updateVoiceUi();
-            }
-        });
-
-        root.addView(modelCard, UiStyle.cardParams(this));
+        mrlp.setMargins(0, 0, 0, dp(12));
+        root.addView(modelRow, mrlp);
 
         // Card 3: Cross-day transcript timeline with search & speaker recognition
         LinearLayout timelineCard = UiStyle.createCard(this);
-        timelineCard.addView(UiStyle.createCardTitle(this, "原话时间轴（可认人 / 回听 / 改字 / 搜历史）"));
+        timelineCard.addView(UiStyle.createCardTitle(this, "原话时间轴"));
 
         LinearLayout dayBar = new LinearLayout(this);
         dayBar.setOrientation(LinearLayout.HORIZONTAL);
         dayBar.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams dblp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        dblp.setMargins(0, dp(6), 0, dp(6));
+        dblp.setMargins(0, dp(8), 0, dp(8));
 
         TextView prevDayBtn = makeVoiceMiniChip("◀ 前一天", new View.OnClickListener() {
             @Override public void onClick(View v) { shiftSelectedVoiceDay(-1); }
@@ -8002,7 +7940,7 @@ public final class SetupActivity extends Activity {
         voiceTimelineContainer.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams vtlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        vtlp.setMargins(0, dp(8), 0, 0);
+        vtlp.setMargins(0, dp(10), 0, 0);
         timelineCard.addView(voiceTimelineContainer, vtlp);
         root.addView(timelineCard, UiStyle.cardParams(this));
 
@@ -8172,7 +8110,18 @@ public final class SetupActivity extends Activity {
             sb.append("\n").append(last);
         }
         voiceStatusText.setText(sb.toString());
-        voiceToggleBtn.setText(running ? "停止全天收音" : "开启全天收音");
+        voiceToggleBtn.setText(running ? "⏹ 停止全天收音" : "🎙️ 开启全天收音");
+        if (voiceLivePill != null) {
+            if (running) {
+                voiceLivePill.setText(VoiceCaptureService.isUsingSileroVad() ? "● Silero VAD 运行中" : "● 收音运行中");
+                voiceLivePill.setTextColor(UiStyle.OK_TEXT);
+                voiceLivePill.setBackground(UiStyle.rounded(this, UiStyle.OK_BG, UiStyle.OK_BORDER, 1, 10));
+            } else {
+                voiceLivePill.setText("未开启");
+                voiceLivePill.setTextColor(UiStyle.TEXT_SECONDARY);
+                voiceLivePill.setBackground(UiStyle.rounded(this, UiStyle.BG_SUBTLE, UiStyle.BORDER, 1, 10));
+            }
+        }
 
         if (voiceModelStatusText != null && !VoiceModelManager.isDownloading()) {
             voiceModelStatusText.setText(VoiceModelManager.statusSummary(this));
@@ -8209,11 +8158,12 @@ public final class SetupActivity extends Activity {
 
             int sec = Math.max(1, (seg.durationMs + 500) / 1000);
             String speakerTag = (seg.speaker != null && !seg.speaker.isEmpty()) ? (" · 👤" + seg.speaker) : "";
+            String mediaTag = seg.mediaPlayback ? " · 📺外放" : "";
             String topicTag = (seg.topic != null && !seg.topic.isEmpty()) ? (" · 🎯" + seg.topic) : "";
             String dayPrefix = (voiceSearchQuery != null && !voiceSearchQuery.isEmpty() && seg.day != null && !seg.day.isEmpty())
                     ? (seg.day + " ") : "";
             String meta = dayPrefix + VoiceStore.formatClockTime(seg.timestampMs) + " · " + sec + "s"
-                    + speakerTag + topicTag
+                    + speakerTag + topicTag + mediaTag
                     + (seg.pinned ? " · 📌重点" : "")
                     + (seg.starred ? " · ★标星" : "")
                     + (seg.edited ? " · 已修正" : "");
@@ -8672,10 +8622,9 @@ public final class SetupActivity extends Activity {
     private void applySettingsSearchFilter(String rawQuery) {
         String q = rawQuery == null ? "" : rawQuery.trim().toLowerCase(Locale.ROOT);
         LinearLayout[] pages = new LinearLayout[]{
-                settingsSyncSubPage, settingsAiSubPage, settingsSystemSubPage
+                settingsVoiceSubPage, settingsSyncSubPage, settingsAiSubPage, settingsSystemSubPage
         };
         if (q.isEmpty()) {
-            if (settingsSubTabRow != null) settingsSubTabRow.setVisibility(View.VISIBLE);
             if (settingsSearchEmptyText != null) settingsSearchEmptyText.setVisibility(View.GONE);
             for (LinearLayout page : pages) {
                 if (page == null) continue;
@@ -8683,10 +8632,11 @@ public final class SetupActivity extends Activity {
                     page.getChildAt(i).setVisibility(View.VISIBLE);
                 }
             }
-            switchSettingsSubTab(selectedSettingsSubTab);
+            switchSettingsSubTab(SUBSET_MENU);
             return;
         }
-        if (settingsSubTabRow != null) settingsSubTabRow.setVisibility(View.GONE);
+        if (settingsMenuContainer != null) settingsMenuContainer.setVisibility(View.GONE);
+        if (settingsDetailBarHolder != null) settingsDetailBarHolder.setVisibility(View.GONE);
         int totalMatches = 0;
         for (LinearLayout page : pages) {
             if (page == null) continue;
@@ -8722,5 +8672,561 @@ public final class SetupActivity extends Activity {
             }
         }
         return sb.toString();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (selectedTab == TAB_SETTINGS && !SUBSET_MENU.equals(selectedSettingsSubTab)) {
+            switchSettingsSubTab(SUBSET_MENU);
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    private void rebuildSettingsCategoryMenu() {
+        if (settingsMenuContainer == null) return;
+        settingsMenuContainer.removeAllViews();
+        AppConfig cfg = AppConfig.get(this);
+
+        // Group 1: Voice & Capture
+        settingsMenuContainer.addView(UiStyle.createSectionCaption(this, "声音与采集"));
+        int spkCount = VoiceprintStore.listSpeakerNames(this).size();
+        boolean voiceReady = VoiceModelManager.areAllModelsReady(this);
+        String voiceSub = (VoiceCaptureService.isRunning() ? "收音中" : "未开启")
+                + " · " + (voiceReady ? "离线模型就绪" : "待下载模型")
+                + " · " + spkCount + " 位声纹";
+        addSettingsMenuRow(
+                "🎙️", UiStyle.PRIMARY_SOFT,
+                "全天语音、本地模型与声纹", voiceSub,
+                voiceReady ? "就绪" : "待配", voiceReady,
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) { switchSettingsSubTab(SUBSET_VOICE); }
+                });
+
+        boolean relayOn = VisionRelayService.isRunning();
+        addSettingsMenuRow(
+                "📷", UiStyle.ACCENT_PHOTO_BG,
+                "随身相机热点中转（Timer Camera X）",
+                relayOn ? ("接收服务运行中 · 端口 " + VisionRelayService.getBoundPort()) : "点击配置热点接收密钥与转发",
+                relayOn ? "运行中" : "", relayOn,
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) { switchSettingsSubTab(SUBSET_SYNC); }
+                });
+
+        // Group 2: Sync & Cloud
+        settingsMenuContainer.addView(UiStyle.createSectionCaption(this, "同步与桌面端连接"));
+        boolean syncOk = cfg.hasAnyActiveSyncTarget();
+        String syncSub = (cfg.hasDesktopApi() ? "局域网已配对" : "局域网未配")
+                + " · " + (cfg.hasWebdav() ? "坚果云已连接" : "坚果云未配");
+        addSettingsMenuRow(
+                "☁️", UiStyle.ACCENT_VITAL_BG,
+                "局域网直连、坚果云与同步频率", syncSub,
+                syncOk ? "已连通" : "待配置", syncOk,
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) { switchSettingsSubTab(SUBSET_SYNC); }
+                });
+
+        // Group 3: AI & Models
+        settingsMenuContainer.addView(UiStyle.createSectionCaption(this, "AI 大模型与识图"));
+        boolean llmOk = cfg.isLlmEnabled() && cfg.hasLlmCredentials();
+        String aiSub = llmOk ? ("当前模型：" + cfg.getLlmModel()) : "点击配置 DeepSeek / OpenAI / Anthropic 接口";
+        addSettingsMenuRow(
+                "🤖", UiStyle.ACCENT_TODO_BG,
+                "AI 总结模型与视觉识图接口", aiSub,
+                llmOk ? "已启用" : "未配置", llmOk,
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) { switchSettingsSubTab(SUBSET_AI); }
+                });
+
+        // Group 4: System & Keep-Alive
+        settingsMenuContainer.addView(UiStyle.createSectionCaption(this, "系统、保活与更新"));
+        boolean notifOk = WeixinListener.enabled(this);
+        addSettingsMenuRow(
+                "🔋", UiStyle.ACCENT_MEAL_BG,
+                "后台保活指南与电池优化",
+                notifOk ? "通知监听正常 · 点击查看防杀后台配置" : "通知监听未开启 · 点击授权并配置保活",
+                notifOk ? "正常" : "需检查", notifOk,
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) { showKeepAliveGuideDialog(); }
+                });
+
+        addSettingsMenuRow(
+                "🔄", UiStyle.BG_SUBTLE,
+                "应用更新、配置导入导出与健康源",
+                "检查 GitHub 新版本、备份或恢复全部设置",
+                "", true,
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) { switchSettingsSubTab(SUBSET_SYSTEM); }
+                });
+    }
+
+    private void addSettingsMenuRow(
+            String emoji, int iconBg, String title, String subtitle,
+            String badge, boolean badgeOk, View.OnClickListener onClick) {
+        LinearLayout row = UiStyle.createSettingsCategoryRow(
+                this, emoji, iconBg, title, subtitle, badge, badgeOk, onClick);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, 0, 0, dp(8));
+        settingsMenuContainer.addView(row, lp);
+    }
+
+    private LinearLayout buildSettingsVoiceSubPage() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        final AppConfig cfg = AppConfig.get(this);
+
+        // Card 1: Offline Models (Silero VAD + SenseVoice + CAM++ Speaker)
+        LinearLayout modelCard = UiStyle.createCard(this);
+        modelCard.addView(UiStyle.createCardTitle(this, "本机离线模型（免费、录音不出手机）"));
+        voiceModelStatusText = UiStyle.createSubtleText(this, VoiceModelManager.statusSummary(this));
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mlp.setMargins(0, dp(4), 0, dp(10));
+        modelCard.addView(voiceModelStatusText, mlp);
+
+        LinearLayout.LayoutParams lh1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lh1.setMargins(0, 0, dp(6), 0);
+        LinearLayout.LayoutParams lh2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lh2.setMargins(dp(6), 0, 0, 0);
+
+        LinearLayout modelBtnRow = new LinearLayout(this);
+        modelBtnRow.setOrientation(LinearLayout.HORIZONTAL);
+        voiceDownloadModelBtn = UiStyle.createPrimaryButton(this, "一键下载离线模型");
+        voiceDownloadModelBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { onDownloadOrManageVoiceModels(); }
+        });
+        Button retryAsrBtn = UiStyle.createTonalButton(this, "补转待处理片段");
+        retryAsrBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                VoiceTranscriber.triggerPendingTranscription(SetupActivity.this, VoiceStore.todayString());
+                Toast.makeText(SetupActivity.this, "已触发待转写队列处理", Toast.LENGTH_SHORT).show();
+            }
+        });
+        modelBtnRow.addView(voiceDownloadModelBtn, lh1);
+        modelBtnRow.addView(retryAsrBtn, lh2);
+        modelCard.addView(modelBtnRow);
+        root.addView(modelCard, UiStyle.cardParams(this));
+
+        // Card 2: Speaker Voiceprints, Hotwords, Playback & Sleep Behavior
+        LinearLayout behavCard = UiStyle.createCard(this);
+        behavCard.addView(UiStyle.createCardTitle(this, "声纹认人、外放过滤与夜间睡眠"));
+
+        LinearLayout spkHotRow = new LinearLayout(this);
+        spkHotRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams shlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        shlp.setMargins(0, dp(8), 0, dp(10));
+        Button spkBtn = UiStyle.createTonalButton(this, "👥 管理人物声纹");
+        spkBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { showVoiceprintManagerDialog(); }
+        });
+        Button hotBtn = UiStyle.createTonalButton(this, "🔤 热词纠错规则");
+        hotBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { showVoiceHotwordsDialog(); }
+        });
+        spkHotRow.addView(spkBtn, lh1);
+        spkHotRow.addView(hotBtn, lh2);
+        behavCard.addView(spkHotRow, shlp);
+
+        // Playback policy row
+        LinearLayout pbRow = new LinearLayout(this);
+        pbRow.setOrientation(LinearLayout.HORIZONTAL);
+        pbRow.setGravity(Gravity.CENTER_VERTICAL);
+        pbRow.setPadding(0, dp(6), 0, dp(6));
+        TextView pbLbl = makeVoiceBodyText("手机外放声音处理（刷视频/听播客）");
+        voicePlaybackPolicyValue = UiStyle.createPillBadge(
+                this, formatPlaybackPolicy(cfg.getVoicePlaybackPolicy()),
+                UiStyle.PRIMARY_SOFT, UiStyle.PRIMARY_TEXT);
+        pbRow.addView(pbLbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        pbRow.addView(voicePlaybackPolicyValue);
+        pbRow.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { showPlaybackPolicyDialog(); }
+        });
+        behavCard.addView(pbRow);
+        behavCard.addView(UiStyle.createHairline(this, 4, 4));
+
+        // Night quiet hours switch
+        LinearLayout quietRow = new LinearLayout(this);
+        quietRow.setOrientation(LinearLayout.HORIZONTAL);
+        quietRow.setGravity(Gravity.CENTER_VERTICAL);
+        quietRow.addView(makeVoiceBodyText("夜间静默时段（23:00–07:00 自动停录）"),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        voiceQuietSwitch = new Switch(this);
+        UiStyle.styleSwitch(this, voiceQuietSwitch);
+        voiceQuietSwitch.setChecked(cfg.isVoiceQuietEnabled());
+        voiceQuietSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(CompoundButton b, boolean isChecked) {
+                AppConfig.get(SetupActivity.this).setVoiceQuietEnabled(isChecked);
+            }
+        });
+        quietRow.addView(voiceQuietSwitch);
+        behavCard.addView(quietRow);
+        behavCard.addView(UiStyle.createHairline(this, 4, 4));
+
+        // Sleep monitor switch
+        LinearLayout sleepRow = new LinearLayout(this);
+        sleepRow.setOrientation(LinearLayout.HORIZONTAL);
+        sleepRow.setGravity(Gravity.CENTER_VERTICAL);
+        sleepRow.addView(makeVoiceBodyText("夜间自动睡眠监测（记鼾声、梦话与声音地图）"),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        voiceSleepSwitch = new Switch(this);
+        UiStyle.styleSwitch(this, voiceSleepSwitch);
+        voiceSleepSwitch.setChecked(cfg.isVoiceSleepMonitorEnabled());
+        voiceSleepSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(CompoundButton b, boolean isChecked) {
+                AppConfig.get(SetupActivity.this).setVoiceSleepMonitorEnabled(isChecked);
+            }
+        });
+        sleepRow.addView(voiceSleepSwitch);
+        behavCard.addView(sleepRow);
+        root.addView(behavCard, UiStyle.cardParams(this));
+
+        // Card 3: Optional Cloud OpenAI-compatible ASR fallback
+        LinearLayout cloudCard = UiStyle.createCard(this);
+        LinearLayout engineRow = new LinearLayout(this);
+        engineRow.setOrientation(LinearLayout.HORIZONTAL);
+        engineRow.setGravity(Gravity.CENTER_VERTICAL);
+        engineRow.addView(UiStyle.createCardTitle(this, "改用云端转写（可选备选）"),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        voiceUseCloudSwitch = new Switch(this);
+        UiStyle.styleSwitch(this, voiceUseCloudSwitch);
+        boolean isCloud = VoiceTranscriber.ENGINE_CLOUD_OPENAI.equals(cfg.getVoiceAsrMode());
+        voiceUseCloudSwitch.setChecked(isCloud);
+        engineRow.addView(voiceUseCloudSwitch);
+        cloudCard.addView(engineRow);
+
+        voiceCloudBox = new LinearLayout(this);
+        voiceCloudBox.setOrientation(LinearLayout.VERTICAL);
+        voiceCloudBox.setVisibility(isCloud ? View.VISIBLE : View.GONE);
+        voiceCloudUrlInput = UiStyle.addLabeledInput(
+                this, voiceCloudBox, "云端转写 Base URL", "https://api.siliconflow.cn/v1",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        voiceCloudUrlInput.setText(cfg.getVoiceCloudBaseUrl());
+        voiceCloudModelInput = UiStyle.addLabeledInput(
+                this, voiceCloudBox, "转写模型", "FunAudioLLM/SenseVoiceSmall", InputType.TYPE_CLASS_TEXT);
+        voiceCloudModelInput.setText(cfg.getVoiceCloudModel());
+        voiceCloudKeyInput = UiStyle.addLabeledInput(
+                this, voiceCloudBox, "API Key", "sk-...",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        voiceCloudKeyInput.setText(cfg.getVoiceCloudApiKey());
+        Button saveCloudBtn = UiStyle.createTonalButton(this, "保存云端转写配置");
+        saveCloudBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                AppConfig.get(SetupActivity.this).saveVoiceCloudConfig(
+                        voiceCloudUrlInput.getText().toString(),
+                        voiceCloudModelInput.getText().toString(),
+                        voiceCloudKeyInput.getText().toString());
+                Toast.makeText(SetupActivity.this, "已保存云端转写配置", Toast.LENGTH_SHORT).show();
+            }
+        });
+        LinearLayout.LayoutParams sclp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sclp.setMargins(0, dp(8), 0, 0);
+        voiceCloudBox.addView(saveCloudBtn, sclp);
+        cloudCard.addView(voiceCloudBox);
+
+        voiceUseCloudSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(CompoundButton b, boolean isChecked) {
+                AppConfig.get(SetupActivity.this).setVoiceAsrMode(
+                        isChecked ? VoiceTranscriber.ENGINE_CLOUD_OPENAI : VoiceTranscriber.ENGINE_LOCAL_SENSEVOICE);
+                voiceCloudBox.setVisibility(isChecked ? View.VISIBLE : View.GONE);
+                updateVoiceUi();
+            }
+        });
+        root.addView(cloudCard, UiStyle.cardParams(this));
+        return root;
+    }
+
+    private static String formatPlaybackPolicy(String policy) {
+        if (AppConfig.PLAYBACK_SKIP.equals(policy)) return "不录外放";
+        if (AppConfig.PLAYBACK_NORMAL.equals(policy)) return "照常记录";
+        return "标出📺外放";
+    }
+
+    private void showPlaybackPolicyDialog() {
+        LinearLayout card = UiStyle.createDialogCard(this, "手机外放声音处理", "防混入");
+        final android.app.AlertDialog[] holder = new android.app.AlertDialog[1];
+        String[][] opts = new String[][]{
+                {AppConfig.PLAYBACK_TAG, "照常转写并标出「📺外放」（推荐）", "听播客/看视频也能回顾，但不会混成你自己说的话"},
+                {AppConfig.PLAYBACK_SKIP, "检测到外放时跳过不录", "最省电，彻底忽略刷短视频或外放音乐"},
+                {AppConfig.PLAYBACK_NORMAL, "按普通声音照常记录", "不做外放区分"}
+        };
+        for (final String[] opt : opts) {
+            LinearLayout row = UiStyle.createSettingsCategoryRow(
+                    this, "📺", UiStyle.BG_SUBTLE, opt[1], opt[2], "", true,
+                    new View.OnClickListener() {
+                        @Override public void onClick(View v) {
+                            AppConfig.get(SetupActivity.this).setVoicePlaybackPolicy(opt[0]);
+                            if (voicePlaybackPolicyValue != null) {
+                                voicePlaybackPolicyValue.setText(formatPlaybackPolicy(opt[0]));
+                            }
+                            if (holder[0] != null) holder[0].dismiss();
+                        }
+                    });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.setMargins(0, 0, 0, dp(8));
+            card.addView(row, lp);
+        }
+        holder[0] = UiStyle.showCardDialog(this, card);
+    }
+
+    private void showVoiceAskDialog() {
+        LinearLayout card = UiStyle.createDialogCard(this, "AI 问问 · 反查语音记忆", "附原话出处");
+        final EditText qInput = UiStyle.createStyledInput(
+                this, "例如：上周答应老王什么了？今天会议定了啥？");
+        card.addView(qInput, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        final TextView answerTv = makeVoiceBodyText("输入问题后点击提问，将跨所有日期搜索原话并给出带时间点的回答。");
+        answerTv.setTextColor(UiStyle.TEXT_SECONDARY);
+        ScrollView ansScroll = new ScrollView(this);
+        ansScroll.addView(answerTv);
+        LinearLayout.LayoutParams aslp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(220));
+        aslp.setMargins(0, dp(10), 0, dp(10));
+        card.addView(ansScroll, aslp);
+
+        final Button askBtn = UiStyle.createPrimaryButton(this, "🔍 立即反查");
+        card.addView(askBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        UiStyle.showCardDialog(this, card);
+
+        askBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                final String q = qInput.getText().toString().trim();
+                if (q.isEmpty()) return;
+                askBtn.setEnabled(false);
+                answerTv.setTextColor(UiStyle.TEXT_SECONDARY);
+                answerTv.setText("正在检索跨日期原话并请 AI 整理...");
+                new Thread(new Runnable() {
+                    @Override public void run() {
+                        final VoiceTranscriber.AskResult res = VoiceTranscriber.askVoiceMemory(SetupActivity.this, q);
+                        runOnUiThread(new Runnable() {
+                            @Override public void run() {
+                                if (isFinishing() || isDestroyed()) return;
+                                askBtn.setEnabled(true);
+                                answerTv.setTextColor(UiStyle.TEXT_PRIMARY);
+                                StringBuilder sb = new StringBuilder();
+                                sb.append(res.answer);
+                                if (!res.citations.isEmpty()) {
+                                    sb.append("\n\n——— 匹配原话出处 ———\n");
+                                    for (int i = 0; i < Math.min(8, res.citations.size()); i++) {
+                                        VoiceStore.Segment s = res.citations.get(i);
+                                        sb.append("• [").append(s.day).append(" ")
+                                                .append(VoiceStore.formatClockTime(s.timestampMs)).append("]");
+                                        if (s.speaker != null && !s.speaker.isEmpty()) sb.append(" 【").append(s.speaker).append("】");
+                                        sb.append(" ").append(s.text).append("\n");
+                                    }
+                                }
+                                answerTv.setText(sb.toString());
+                            }
+                        });
+                    }
+                }, "arkmind-voice-ask").start();
+            }
+        });
+    }
+
+    private void showVoiceSkillsDialog() {
+        LinearLayout card = UiStyle.createDialogCard(this, "语音技能卡片", "一键整理");
+        final android.app.AlertDialog[] holder = new android.app.AlertDialog[1];
+        final Object[][] skills = new Object[][]{
+                {"📝", "会议速记", "整理今天涉及沟通、评审或会议的原话：列出议题、核心结论、分工与待确认事项。", 1},
+                {"🌇", "收工打卡", "用 3 分钟复盘视角总结我今天完成了什么、卡点在哪、明天第一件事该做什么。", 1},
+                {"💚", "情绪与精力日记", "从今天的说话内容里观察我的情绪起伏、精力高点与消耗源，给 1 条温和建议。", 1},
+                {"📅", "每周语音回顾", "汇总最近 7 天所有语音原话：本周最重要的 3 件事、高频关注主题与未闭环约定。", 7},
+                {"✨", "自定义技能", AppConfig.get(this).getVoiceCustomSkillPrompt(), 1}
+        };
+        for (final Object[] sk : skills) {
+            final String emoji = (String) sk[0];
+            final String title = (String) sk[1];
+            final String prompt = (String) sk[2];
+            final int days = (Integer) sk[3];
+            LinearLayout row = UiStyle.createSettingsCategoryRow(
+                    this, emoji, UiStyle.BG_SUBTLE, title, prompt,
+                    days > 1 ? "近7天" : "今日", true,
+                    new View.OnClickListener() {
+                        @Override public void onClick(View v) {
+                            if (holder[0] != null) holder[0].dismiss();
+                            runVoiceSkillInteractive(title, prompt, days);
+                        }
+                    });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.setMargins(0, 0, 0, dp(8));
+            card.addView(row, lp);
+        }
+        holder[0] = UiStyle.showCardDialog(this, card);
+    }
+
+    private void runVoiceSkillInteractive(final String title, final String prompt, final int lookbackDays) {
+        LinearLayout card = UiStyle.createDialogCard(this, title, "生成中");
+        final TextView outTv = makeVoiceBodyText("正在基于真实原话生成「" + title + "」...");
+        ScrollView sv = new ScrollView(this);
+        sv.addView(outTv);
+        LinearLayout.LayoutParams svlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(260));
+        svlp.setMargins(0, 0, 0, dp(10));
+        card.addView(sv, svlp);
+
+        final Button copyBtn = UiStyle.createTonalButton(this, "📋 复制结果");
+        copyBtn.setEnabled(false);
+        card.addView(copyBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        UiStyle.showCardDialog(this, card);
+
+        new Thread(new Runnable() {
+            @Override public void run() {
+                final UploadJob.SyncResult res = VoiceTranscriber.runVoiceSkill(
+                        SetupActivity.this, title, prompt, lookbackDays, true);
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        if (isFinishing() || isDestroyed()) return;
+                        outTv.setText(res.message);
+                        copyBtn.setEnabled(res.ok);
+                        copyBtn.setOnClickListener(new View.OnClickListener() {
+                            @Override public void onClick(View v) {
+                                android.content.ClipboardManager cm =
+                                        (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                                if (cm != null) {
+                                    cm.setPrimaryClip(ClipData.newPlainText(title, res.message));
+                                    Toast.makeText(SetupActivity.this, "已复制技能卡片内容", Toast.LENGTH_SHORT).show();
+                                }
+                            }
+                        });
+                    }
+                });
+            }
+        }, "arkmind-voice-skill").start();
+    }
+
+    private void showSleepSoundMapDialog() {
+        final String day = (selectedVoiceDay == null || selectedVoiceDay.isEmpty())
+                ? VoiceStore.todayString() : selectedVoiceDay;
+        VoiceSleepMonitor.SleepNightLog log = VoiceSleepMonitor.loadNight(this, day);
+        LinearLayout card = UiStyle.createDialogCard(this, "🌙 夜间睡眠声音地图", day);
+
+        // Visual loudness bar strip
+        LinearLayout chartRow = new LinearLayout(this);
+        chartRow.setOrientation(LinearLayout.HORIZONTAL);
+        chartRow.setGravity(Gravity.BOTTOM);
+        chartRow.setPadding(dp(6), dp(8), dp(6), dp(6));
+        chartRow.setBackground(UiStyle.rounded(this, UiStyle.BG_SUBTLE, UiStyle.BORDER, 1, 12));
+        if (log.dbTimeline.isEmpty()) {
+            chartRow.addView(UiStyle.createSubtleText(this,
+                    "暂无夜间声音采样。请在「设置 → 全天语音与声纹」开启夜间睡眠监测，睡前保持全天收音开启即可自动绘制。"));
+        } else {
+            int maxBars = Math.min(48, log.dbTimeline.size());
+            int step = Math.max(1, log.dbTimeline.size() / maxBars);
+            for (int i = 0; i < log.dbTimeline.size(); i += step) {
+                int db = log.dbTimeline.get(i);
+                View bar = new View(this);
+                int h = Math.max(dp(4), dp((int) (db * 0.85f)));
+                int color = db >= 58 ? UiStyle.ERR_TEXT : (db >= 42 ? UiStyle.WARN_TEXT : UiStyle.PRIMARY);
+                bar.setBackground(UiStyle.rounded(this, color, 0, 0, 3));
+                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, h, 1f);
+                blp.setMargins(dp(1), 0, dp(1), 0);
+                chartRow.addView(bar, blp);
+            }
+        }
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(96));
+        clp.setMargins(0, 0, 0, dp(10));
+        card.addView(chartRow, clp);
+
+        LinearLayout evList = new LinearLayout(this);
+        evList.setOrientation(LinearLayout.VERTICAL);
+        int shown = 0;
+        for (final VoiceSleepMonitor.SleepEvent ev : log.events) {
+            if (ev.dismissed) continue;
+            shown++;
+            String label = VoiceSleepMonitor.TYPE_TALK.equals(ev.type) ? "🗣️ 梦话"
+                    : VoiceSleepMonitor.TYPE_COUGH.equals(ev.type) ? "💨 咳嗽/短响" : "😴 鼾声";
+            String desc = VoiceStore.formatClockTime(ev.timestampMs) + " · " + ev.peakDb + " dB"
+                    + (ev.transcript.isEmpty() ? "" : (" · " + ev.transcript));
+            LinearLayout row = UiStyle.createSettingsCategoryRow(
+                    this, VoiceSleepMonitor.TYPE_TALK.equals(ev.type) ? "🗣️" : "🌙",
+                    UiStyle.BG_SUBTLE, label, desc, "▶回听", true,
+                    new View.OnClickListener() {
+                        @Override public void onClick(View v) {
+                            if (ev.audioPath != null && !ev.audioPath.isEmpty()) {
+                                playVoiceClip(ev.audioPath);
+                            }
+                        }
+                    });
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rlp.setMargins(0, 0, 0, dp(6));
+            evList.addView(row, rlp);
+        }
+        if (shown == 0) {
+            evList.addView(UiStyle.createSubtleText(this, "当晚未检测到明显鼾声或梦话事件。"));
+        }
+        ScrollView sv = new ScrollView(this);
+        sv.addView(evList);
+        card.addView(sv, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(190)));
+        UiStyle.showCardDialog(this, card);
+    }
+
+    private void launchAudioImportPicker() {
+        try {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("audio/*");
+            startActivityForResult(intent, REQ_PICK_AUDIO_IMPORT);
+        } catch (Exception e) {
+            Toast.makeText(this, "无法打开音频选择器：" + e.getMessage(), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void importExternalAudioUri(final Uri audioUri) {
+        Toast.makeText(this, "正在解码并转写导入音频...", Toast.LENGTH_SHORT).show();
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    String day = VoiceStore.todayString();
+                    long now = System.currentTimeMillis();
+                    java.io.File outWav = new java.io.File(VoiceStore.audioDirForDay(SetupActivity.this, day), "imp_" + now + ".wav");
+                    AudioDecoder.decodeUriToWav16kMono(SetupActivity.this, audioUri, outWav);
+                    float[] samples = VoiceStore.readWav16kMonoAsFloats(outWav);
+                    int durMs = Math.max(1000, (int) ((samples.length * 1000L) / 16000L));
+                    VoiceStore.addPendingSegment(SetupActivity.this, day, now, durMs, outWav, true, "外部导入", false);
+                    VoiceTranscriber.triggerPendingTranscription(SetupActivity.this, day);
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() {
+                            if (isFinishing() || isDestroyed()) return;
+                            Toast.makeText(SetupActivity.this, "音频导入成功，正在用本地 SenseVoice 转写...", Toast.LENGTH_LONG).show();
+                            updateVoiceUi();
+                        }
+                    });
+                } catch (final Exception e) {
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() {
+                            if (isFinishing() || isDestroyed()) return;
+                            Toast.makeText(SetupActivity.this, "导入音频失败：" + e.getMessage(), Toast.LENGTH_LONG).show();
+                        }
+                    });
+                }
+            }
+        }, "arkmind-audio-import").start();
+    }
+
+    private void copyTodayVoiceMarkdown() {
+        String day = (selectedVoiceDay == null || selectedVoiceDay.isEmpty())
+                ? VoiceStore.todayString() : selectedVoiceDay;
+        String summary = VoiceStore.loadDailySummary(this, day);
+        if (summary.isEmpty()) {
+            summary = VoiceStore.buildRawTranscriptMarkdown(day, VoiceStore.loadSegments(this, day));
+        }
+        android.content.ClipboardManager cm =
+                (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        if (cm != null) {
+            cm.setPrimaryClip(ClipData.newPlainText("ArkMind 语音日记 " + day, summary));
+            Toast.makeText(this, "已复制 " + day + " 语音原话与总结", Toast.LENGTH_SHORT).show();
+        }
     }
 }

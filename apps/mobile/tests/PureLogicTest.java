@@ -1273,6 +1273,28 @@ public final class PureLogicTest {
         check("今天测试涛声和ArkMind同步".equals(fixed), "hotword rules replace homophones cleanly");
     }
 
+
+    private static void testAudioDecoderAndSleepMonitor() {
+        // Stereo 32kHz -> mono 16kHz resample halves sample count
+        byte[] stereo32k = new byte[4 * 320]; // 320 stereo frames
+        short[] resampled = AudioDecoder.resamplePcm16To16kMono(stereo32k, 32000, 2);
+        check(resampled.length == 160, "stereo 32kHz resamples to 160 mono 16kHz samples");
+
+        // Sleep monitor classifier & markdown
+        check(VoiceSleepMonitor.TYPE_TALK.equals(VoiceSleepMonitor.classifySleepBurst(2500, 50, "明天开会")),
+                "classifies sleep talk when transcript present");
+        check(VoiceSleepMonitor.TYPE_COUGH.equals(VoiceSleepMonitor.classifySleepBurst(800, 62, "")),
+                "classifies short loud burst as cough");
+        check(VoiceSleepMonitor.TYPE_SNORE.equals(VoiceSleepMonitor.classifySleepBurst(3000, 52, "")),
+                "classifies sustained noise as snore");
+
+        java.util.List<VoiceSleepMonitor.SleepEvent> evs = new java.util.ArrayList<VoiceSleepMonitor.SleepEvent>();
+        evs.add(new VoiceSleepMonitor.SleepEvent("s1", 1765864800000L, VoiceSleepMonitor.TYPE_TALK, 55, "记得发文件", "", false));
+        evs.add(new VoiceSleepMonitor.SleepEvent("s2", 1765865000000L, VoiceSleepMonitor.TYPE_SNORE, 60, "", "", false));
+        String smd = VoiceSleepMonitor.buildSleepMarkdown(new VoiceSleepMonitor.SleepNightLog("2026-12-16", null, evs));
+        check(smd.contains("记得发文件") && smd.contains("鼾声片段：1"), "sleep markdown summarizes snore & sleep talk");
+    }
+
     public static void main(String[] args) throws Exception {
         String keytoolExe = args.length > 0 ? args[0] : "keytool";
         testSyncSchedulerDates();
@@ -1293,6 +1315,7 @@ public final class PureLogicTest {
         testVisionRelayServerAndDesktopForward();
         testVoiceVadAndStoreHelpers();
         testVoiceprintAndHotwords();
+        testAudioDecoderAndSleepMonitor();
         testLiveLoopbackTlsWebDavAndRedirectAuthStrip(keytoolExe);
         System.out.println("ALL JAVA PURE LOGIC TESTS PASSED (" + passed + " assertions).");
     }

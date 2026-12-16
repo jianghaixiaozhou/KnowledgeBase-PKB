@@ -64,7 +64,7 @@ public final class VisionRelayService extends Service {
     static VisionRelayManager.FlushResult flushPending(Context ctx) {
         AppConfig cfg = AppConfig.get(ctx);
         VisionRelayManager.FlushResult res = VisionRelayManager.flushQueueToDesktop(
-                getQueueDir(ctx), cfg.getDesktopApiUrl(), cfg.getDesktopApiToken());
+                getQueueDir(ctx), cfg.getDesktopApiUrl(), cfg.getDesktopApiToken(), cfg.getDesktopLanTargetDir());
         if (res.uploaded > 0 || !res.ok) {
             cfg.setVisionRelayLastStatus(res.message);
         }

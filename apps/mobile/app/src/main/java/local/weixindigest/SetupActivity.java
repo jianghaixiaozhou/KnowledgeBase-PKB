@@ -8001,7 +8001,7 @@ public final class SetupActivity extends Activity {
     }
 
     private void runVoiceSummaryAndSyncNow() {
-        setBusy(true, "正在整理今日语音日记并同步至桌面端...");
+        setBusy(true);
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -8011,7 +8011,7 @@ public final class SetupActivity extends Activity {
                     @Override
                     public void run() {
                         if (isFinishing() || isDestroyed()) return;
-                        setBusy(false, res.message);
+                        setBusy(false);
                         Toast.makeText(SetupActivity.this, res.message, Toast.LENGTH_LONG).show();
                         updateVoiceUi();
                     }

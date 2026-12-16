@@ -445,7 +445,7 @@ public final class VoiceCaptureService extends Service {
                 : new Notification.Builder(this);
         return b.setContentTitle(title)
                 .setContentText(body)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(android.R.drawable.ic_btn_speak_now)
                 .setOngoing(true)
                 .setContentIntent(openPi)
                 .build();

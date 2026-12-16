@@ -513,9 +513,9 @@ public final class UploadJob extends JobService {
             }
             try {
                 if (AppConfig.get(context).isVoiceAutoSyncDesktop()) {
-                    String today = VoiceStore.todayString();
-                    if (!VoiceStore.loadSegments(context, today).isEmpty()) {
-                        VoiceTranscriber.generateAndSyncDailyVoiceSummary(context, today, true);
+                    String voiceDay = VoiceStore.todayString();
+                    if (!VoiceStore.loadSegments(context, voiceDay).isEmpty()) {
+                        VoiceTranscriber.generateAndSyncDailyVoiceSummary(context, voiceDay, true);
                     }
                 }
             } catch (Throwable ignored) {

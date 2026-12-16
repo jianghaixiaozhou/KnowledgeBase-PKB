@@ -25,6 +25,16 @@ final class AppConfig {
     private static final String KEY_VISION_RELAY_PORT = "vision_relay_port";
     private static final String KEY_VISION_RELAY_TOKEN = "vision_relay_token";
     private static final String KEY_VISION_RELAY_LAST_STATUS = "vision_relay_last_status";
+    private static final String KEY_VOICE_ASR_MODE = "voice_asr_mode";
+    private static final String KEY_VOICE_CLOUD_URL = "voice_cloud_url";
+    private static final String KEY_VOICE_CLOUD_MODEL = "voice_cloud_model";
+    private static final String KEY_VOICE_CLOUD_KEY = "voice_cloud_key";
+    private static final String KEY_VOICE_RETENTION_DAYS = "voice_retention_days";
+    private static final String KEY_VOICE_QUIET_ENABLED = "voice_quiet_enabled";
+    private static final String KEY_VOICE_QUIET_START = "voice_quiet_start_hour";
+    private static final String KEY_VOICE_QUIET_END = "voice_quiet_end_hour";
+    private static final String KEY_VOICE_AUTO_SYNC = "voice_auto_sync_desktop";
+    private static final String KEY_VOICE_LAST_STATUS = "voice_last_status";
 
     static final String SYNC_CHANNEL_LAN_FIRST = "lan_first";
     static final String SYNC_CHANNEL_LAN_ONLY = "lan_only";
@@ -1149,5 +1159,86 @@ final class AppConfig {
             return "WebDAV（来自旧版配对文件）";
         }
         throw new IllegalArgumentException("无法识别的配置 JSON 格式");
+    }
+
+    String getVoiceAsrMode() {
+        String v = prefs.getString(KEY_VOICE_ASR_MODE, VoiceTranscriber.ENGINE_LOCAL_SENSEVOICE);
+        return VoiceTranscriber.ENGINE_CLOUD_OPENAI.equals(v)
+                ? VoiceTranscriber.ENGINE_CLOUD_OPENAI
+                : VoiceTranscriber.ENGINE_LOCAL_SENSEVOICE;
+    }
+
+    void setVoiceAsrMode(String mode) {
+        String v = VoiceTranscriber.ENGINE_CLOUD_OPENAI.equals(mode)
+                ? VoiceTranscriber.ENGINE_CLOUD_OPENAI
+                : VoiceTranscriber.ENGINE_LOCAL_SENSEVOICE;
+        prefs.edit().putString(KEY_VOICE_ASR_MODE, v).apply();
+    }
+
+    String getVoiceCloudBaseUrl() {
+        return prefs.getString(KEY_VOICE_CLOUD_URL, "https://api.siliconflow.cn/v1").trim();
+    }
+
+    String getVoiceCloudModel() {
+        return prefs.getString(KEY_VOICE_CLOUD_MODEL, "FunAudioLLM/SenseVoiceSmall").trim();
+    }
+
+    String getVoiceCloudApiKey() {
+        return prefs.getString(KEY_VOICE_CLOUD_KEY, "").trim();
+    }
+
+    void saveVoiceCloudConfig(String url, String model, String apiKey) {
+        prefs.edit()
+                .putString(KEY_VOICE_CLOUD_URL, url == null ? "" : url.trim())
+                .putString(KEY_VOICE_CLOUD_MODEL, model == null ? "" : model.trim())
+                .putString(KEY_VOICE_CLOUD_KEY, apiKey == null ? "" : apiKey.trim())
+                .apply();
+    }
+
+    int getVoiceRetentionDays() {
+        return Math.max(1, Math.min(365, prefs.getInt(KEY_VOICE_RETENTION_DAYS, 3)));
+    }
+
+    void setVoiceRetentionDays(int days) {
+        prefs.edit().putInt(KEY_VOICE_RETENTION_DAYS, Math.max(1, Math.min(365, days))).apply();
+    }
+
+    boolean isVoiceQuietEnabled() {
+        return prefs.getBoolean(KEY_VOICE_QUIET_ENABLED, true);
+    }
+
+    void setVoiceQuietEnabled(boolean enabled) {
+        prefs.edit().putBoolean(KEY_VOICE_QUIET_ENABLED, enabled).apply();
+    }
+
+    int getVoiceQuietStartHour() {
+        return prefs.getInt(KEY_VOICE_QUIET_START, 23);
+    }
+
+    int getVoiceQuietEndHour() {
+        return prefs.getInt(KEY_VOICE_QUIET_END, 7);
+    }
+
+    void setVoiceQuietHours(int startHour, int endHour) {
+        prefs.edit()
+                .putInt(KEY_VOICE_QUIET_START, ((startHour % 24) + 24) % 24)
+                .putInt(KEY_VOICE_QUIET_END, ((endHour % 24) + 24) % 24)
+                .apply();
+    }
+
+    boolean isVoiceAutoSyncDesktop() {
+        return prefs.getBoolean(KEY_VOICE_AUTO_SYNC, true);
+    }
+
+    void setVoiceAutoSyncDesktop(boolean enabled) {
+        prefs.edit().putBoolean(KEY_VOICE_AUTO_SYNC, enabled).apply();
+    }
+
+    String getVoiceLastStatus() {
+        return prefs.getString(KEY_VOICE_LAST_STATUS, "").trim();
+    }
+
+    void setVoiceLastStatus(String status) {
+        prefs.edit().putString(KEY_VOICE_LAST_STATUS, status == null ? "" : status.trim()).apply();
     }
 }

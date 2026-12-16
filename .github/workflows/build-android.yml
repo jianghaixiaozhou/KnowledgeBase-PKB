@@ -58,13 +58,29 @@ jobs:
           OUT_DIR="apps/mobile/output"
           mkdir -p "$WORK_DIR/classes" "$WORK_DIR/dex" "$OUT_DIR"
 
+          DEPS_DIR="$WORK_DIR/deps"
+          mkdir -p "$DEPS_DIR/sherpa" "$WORK_DIR/native/lib/arm64-v8a"
+          echo "Downloading sherpa-onnx v2.0.4 Android AAR & kotlin-stdlib..."
+          curl -fsSL "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar" \
+            -o "$DEPS_DIR/sherpa-onnx.aar"
+          curl -fsSL "https://repo1.maven.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/2.0.21/kotlin-stdlib-2.0.21.jar" \
+            -o "$DEPS_DIR/kotlin-stdlib.jar"
+          unzip -q -o "$DEPS_DIR/sherpa-onnx.aar" -d "$DEPS_DIR/sherpa"
+          cp "$DEPS_DIR/sherpa/jni/arm64-v8a/"*.so "$WORK_DIR/native/lib/arm64-v8a/"
+          ls -lh "$WORK_DIR/native/lib/arm64-v8a/"
+
+          SHERPA_JAR="$DEPS_DIR/sherpa/classes.jar"
+          KOTLIN_JAR="$DEPS_DIR/kotlin-stdlib.jar"
+
           find "$SRC_DIR/java" -name "*.java" > "$WORK_DIR/sources.txt"
           javac -encoding UTF-8 -Xlint:-options -source 8 -target 8 \
             -bootclasspath "$ANDROID_JAR" \
+            -cp "$SHERPA_JAR:$KOTLIN_JAR" \
             -d "$WORK_DIR/classes" @"$WORK_DIR/sources.txt"
 
           jar cf "$WORK_DIR/classes.jar" -C "$WORK_DIR/classes" .
-          "$BUILD_TOOLS/d8" --min-api 26 --lib "$ANDROID_JAR" --output "$WORK_DIR/dex" "$WORK_DIR/classes.jar"
+          "$BUILD_TOOLS/d8" --min-api 26 --lib "$ANDROID_JAR" --output "$WORK_DIR/dex" \
+            "$WORK_DIR/classes.jar" "$SHERPA_JAR" "$KOTLIN_JAR"
 
           "$BUILD_TOOLS/aapt2" compile --dir "$SRC_DIR/res" -o "$WORK_DIR/resources.zip"
           "$BUILD_TOOLS/aapt2" link -I "$ANDROID_JAR" \
@@ -72,7 +88,8 @@ jobs:
             -o "$WORK_DIR/unsigned.apk" "$WORK_DIR/resources.zip"
 
           (cd "$WORK_DIR/dex" && zip -q "$WORK_DIR/unsigned.apk" *.dex)
-          "$BUILD_TOOLS/zipalign" -f 4 "$WORK_DIR/unsigned.apk" "$WORK_DIR/aligned.apk"
+          (cd "$WORK_DIR/native" && zip -q -r -0 "$WORK_DIR/unsigned.apk" lib)
+          "$BUILD_TOOLS/zipalign" -f -p 4 "$WORK_DIR/unsigned.apk" "$WORK_DIR/aligned.apk"
 
           KEYSTORE="$WORK_DIR/arkmind-release.p12"
           if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] && [ -n "${ANDROID_KEYSTORE_PASS:-}" ]; then
@@ -93,7 +110,7 @@ jobs:
             --ks-pass "pass:$KEY_PASS" --v4-signing-enabled false \
             --out "$OUT_DIR/ArkMind.apk" "$WORK_DIR/aligned.apk"
           "$BUILD_TOOLS/apksigner" verify --verbose "$OUT_DIR/ArkMind.apk"
-          "$BUILD_TOOLS/zipalign" -c 4 "$OUT_DIR/ArkMind.apk"
+          "$BUILD_TOOLS/zipalign" -c -p 4 "$OUT_DIR/ArkMind.apk"
 
           SHA256="$(sha256sum "$OUT_DIR/ArkMind.apk" | awk '{print $1}')"
           cat > "$OUT_DIR/latest.json" <<EOF

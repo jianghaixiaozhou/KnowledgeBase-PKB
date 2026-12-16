@@ -511,6 +511,15 @@ public final class UploadJob extends JobService {
             if (VisionRelayService.pendingCount(appCtx) > 0 && !cfg.getDesktopApiUrl().isEmpty()) {
                 VisionRelayService.flushPending(appCtx);
             }
+            try {
+                if (AppConfig.get(context).isVoiceAutoSyncDesktop()) {
+                    String today = VoiceStore.todayString();
+                    if (!VoiceStore.loadSegments(context, today).isEmpty()) {
+                        VoiceTranscriber.generateAndSyncDailyVoiceSummary(context, today, true);
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
             return new SyncResult(true, lastDetail);
         }
     }

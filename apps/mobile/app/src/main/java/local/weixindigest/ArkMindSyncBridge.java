@@ -203,6 +203,12 @@ final class ArkMindSyncBridge {
 
     static String uploadDailyViaLan(
             AppConfig cfg, String day, boolean organizeByYearMonth, String markdown) throws Exception {
+        return uploadDailyViaLan(cfg, day, organizeByYearMonth, markdown, null);
+    }
+
+    static String uploadDailyViaLan(
+            AppConfig cfg, String day, boolean organizeByYearMonth, String markdown, String customTargetSubdir)
+            throws Exception {
         String baseUrl = cfg.getDesktopApiUrl();
         if (baseUrl.isEmpty()) {
             throw new IllegalStateException("未配置桌面端局域网直连地址");
@@ -224,7 +230,9 @@ final class ArkMindSyncBridge {
             body.put("day", day);
             body.put("organizeByYearMonth", organizeByYearMonth);
             body.put("markdown", markdown);
-            String targetDir = cfg.getDesktopLanTargetDir();
+            String targetDir = (customTargetSubdir != null && !customTargetSubdir.trim().isEmpty())
+                    ? customTargetSubdir.trim()
+                    : cfg.getDesktopLanTargetDir();
             if (targetDir != null && !targetDir.isEmpty()) {
                 body.put("targetSubdir", targetDir);
             }

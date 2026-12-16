@@ -1194,6 +1194,62 @@ public final class PureLogicTest {
         }
     }
 
+
+    private static void testVoiceVadAndStoreHelpers() throws Exception {
+        // Quiet hours wrap-around
+        check(VoiceVadFilter.isWithinQuietHours(23, 23, 7), "23:00 inside 23-7 quiet hours");
+        check(VoiceVadFilter.isWithinQuietHours(3, 23, 7), "03:00 inside 23-7 quiet hours");
+        check(!VoiceVadFilter.isWithinQuietHours(8, 23, 7), "08:00 outside 23-7 quiet hours");
+        check(!VoiceVadFilter.isWithinQuietHours(22, 23, 7), "22:00 outside 23-7 quiet hours");
+
+        // Pure-Java adaptive VAD detects loud speech frames and ignores silence
+        VoiceVadFilter vad = new VoiceVadFilter();
+        short[] silence = new short[512];
+        for (int f = 0; f < 5; f++) {
+            check(!vad.processFrame(silence, 512), "silence should not trigger speech");
+        }
+        short[] speech = new short[512];
+        for (int i = 0; i < 512; i++) {
+            speech[i] = (short) (Math.sin(i * 0.25) * 4500.0);
+        }
+        boolean triggered = false;
+        for (int f = 0; f < 5; f++) {
+            if (vad.processFrame(speech, 512)) triggered = true;
+        }
+        check(triggered, "sustained speech sine wave triggers adaptive VAD");
+
+        // SenseVoice metadata tag stripping
+        check(
+                "明天下午三点开会。".equals(SherpaOnnxEngine.cleanSenseVoiceOutput("<|zh|><|NEUTRAL|><|Speech|><|withitn|>明天下午三点开会。")),
+                "strips SenseVoice metadata tags cleanly");
+
+        // WAV 16kHz mono round-trip
+        File tmpWav = File.createTempFile("arkmind_voice_test_", ".wav");
+        try {
+            short[] pcm = new short[1600];
+            pcm[0] = 0;
+            pcm[100] = 16384;
+            pcm[200] = -16384;
+            VoiceStore.writeWav16kMono(tmpWav, pcm, pcm.length);
+            float[] decoded = VoiceStore.readWav16kMonoAsFloats(tmpWav);
+            check(decoded.length == 1600, "decoded WAV sample count matches");
+            check(Math.abs(decoded[100] - 0.5f) < 0.002f, "decoded positive sample matches");
+            check(Math.abs(decoded[200] + 0.5f) < 0.002f, "decoded negative sample matches");
+        } finally {
+            tmpWav.delete();
+        }
+
+        // Raw transcript markdown formatting
+        java.util.List<VoiceStore.Segment> segs = new java.util.ArrayList<VoiceStore.Segment>();
+        segs.add(new VoiceStore.Segment(
+                "v1", "2026-12-16", 1765864800000L, 4200,
+                "周四把硬件外壳 STL 发给嘉立创打印", false, true, true,
+                "", VoiceStore.STATUS_DONE, VoiceTranscriber.ENGINE_LOCAL_SENSEVOICE, ""));
+        String md = VoiceStore.buildRawTranscriptMarkdown("2026-12-16", segs);
+        check(md.contains("周四把硬件外壳 STL 发给嘉立创打印"), "raw transcript markdown contains utterance");
+        check(md.contains("📌") && md.contains("★"), "raw transcript markdown preserves pin and star badges");
+    }
+
     public static void main(String[] args) throws Exception {
         String keytoolExe = args.length > 0 ? args[0] : "keytool";
         testSyncSchedulerDates();
@@ -1212,6 +1268,7 @@ public final class PureLogicTest {
         testStartOfDayMillis();
         testLlmReasoningEmptyDiagnostic();
         testVisionRelayServerAndDesktopForward();
+        testVoiceVadAndStoreHelpers();
         testLiveLoopbackTlsWebDavAndRedirectAuthStrip(keytoolExe);
         System.out.println("ALL JAVA PURE LOGIC TESTS PASSED (" + passed + " assertions).");
     }

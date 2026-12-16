@@ -7922,9 +7922,7 @@ public final class SetupActivity extends Activity {
         if (VoiceModelManager.isSileroVadReady(this) && VoiceModelManager.isSenseVoiceReady(this)) {
             new AlertDialog.Builder(this)
                     .setTitle("本地离线模型已就绪")
-                    .setMessage(VoiceModelManager.statusSummary(this) + "
-
-是否要删除本地模型以释放空间？")
+                    .setMessage(VoiceModelManager.statusSummary(this) + "\n\n是否要删除本地模型以释放空间？")
                     .setPositiveButton("保留", null)
                     .setNegativeButton("删除模型", new DialogInterface.OnClickListener() {
                         @Override
@@ -8044,8 +8042,7 @@ public final class SetupActivity extends Activity {
                 .append(pendingCnt > 0 ? (" / 待转写 " + pendingCnt) : "").append("）");
         String last = cfg.getVoiceLastStatus();
         if (!last.isEmpty()) {
-            sb.append("
-").append(last);
+            sb.append("\n").append(last);
         }
         voiceStatusText.setText(sb.toString());
         voiceToggleBtn.setText(running ? "停止全天收音" : "开启全天收音");

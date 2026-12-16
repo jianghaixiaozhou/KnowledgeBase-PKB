@@ -6964,7 +6964,7 @@ public final class SetupActivity extends Activity {
         for (DigestFormatter.Item it : allMsg) {
             boolean grp = !"out".equals(it.direction) && !it.sender.isEmpty() && !it.sender.equals(it.title);
             String who = (grp ? (it.title + " · ") : "") + DigestFormatter.formatAttribution(it, grp);
-            String body = it.text == null ? "" : it.text;
+            String body = it.body == null ? "" : it.body;
             String srcLbl = SourceCatalog.labelOf(it.source);
             if (searching && !who.toLowerCase(Locale.ROOT).contains(q)
                     && !body.toLowerCase(Locale.ROOT).contains(q)
@@ -6972,7 +6972,7 @@ public final class SetupActivity extends Activity {
                 continue;
             }
             unified.add(new String[]{
-                    String.valueOf(it.tsMs),
+                    String.valueOf(it.ts),
                     srcLbl,
                     String.valueOf(SourceCatalog.colorOf(it.source)),
                     who,

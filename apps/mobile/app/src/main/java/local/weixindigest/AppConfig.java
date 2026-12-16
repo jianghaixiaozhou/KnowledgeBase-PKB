@@ -22,6 +22,9 @@ final class AppConfig {
     private static final String KEY_DESKTOP_API_TOKEN = "desktop_api_token";
     private static final String KEY_DESKTOP_LAN_TARGET_DIR = "desktop_lan_target_dir";
     private static final String KEY_SYNC_CHANNEL_MODE = "sync_channel_mode";
+    private static final String KEY_VISION_RELAY_PORT = "vision_relay_port";
+    private static final String KEY_VISION_RELAY_TOKEN = "vision_relay_token";
+    private static final String KEY_VISION_RELAY_LAST_STATUS = "vision_relay_last_status";
 
     static final String SYNC_CHANNEL_LAN_FIRST = "lan_first";
     static final String SYNC_CHANNEL_LAN_ONLY = "lan_only";
@@ -158,6 +161,32 @@ final class AppConfig {
 
     boolean isOrganizeByYearMonth() {
         return prefs.getBoolean(KEY_WEBDAV_ORGANIZE_YM, true);
+    }
+
+    int getVisionRelayPort() {
+        int p = prefs.getInt(KEY_VISION_RELAY_PORT, VisionRelayManager.DEFAULT_PORT);
+        return (p > 0 && p < 65536) ? p : VisionRelayManager.DEFAULT_PORT;
+    }
+
+    void setVisionRelayPort(int port) {
+        int clamped = (port > 0 && port < 65536) ? port : VisionRelayManager.DEFAULT_PORT;
+        prefs.edit().putInt(KEY_VISION_RELAY_PORT, clamped).apply();
+    }
+
+    String getVisionRelayToken() {
+        return prefs.getString(KEY_VISION_RELAY_TOKEN, "");
+    }
+
+    void setVisionRelayToken(String token) {
+        prefs.edit().putString(KEY_VISION_RELAY_TOKEN, token == null ? "" : token.trim()).apply();
+    }
+
+    String getVisionRelayLastStatus() {
+        return prefs.getString(KEY_VISION_RELAY_LAST_STATUS, "");
+    }
+
+    void setVisionRelayLastStatus(String status) {
+        prefs.edit().putString(KEY_VISION_RELAY_LAST_STATUS, status == null ? "" : status.trim()).apply();
     }
 
     void setOrganizeByYearMonth(boolean enabled) {

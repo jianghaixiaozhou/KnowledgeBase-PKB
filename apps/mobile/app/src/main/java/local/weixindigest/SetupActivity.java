@@ -193,6 +193,9 @@ public final class SetupActivity extends Activity {
     private EditText lanTokenInput;
     private EditText lanTargetDirInput;
     private TextView lanStatusText;
+    private TextView visionRelayStatusText;
+    private EditText visionRelayTokenInput;
+    private Button visionRelayToggleBtn;
     private EditText webdavUrlInput;
     private EditText webdavUserInput;
     private EditText webdavPassInput;
@@ -2168,6 +2171,52 @@ public final class SetupActivity extends Activity {
 
         root.addView(lanCard, UiStyle.cardParams(this));
 
+        // Card 0.5: Wearable Camera Hotspot Relay (Timer Camera X -> Phone -> Desktop)
+        LinearLayout visionCard = UiStyle.createCard(this);
+        visionCard.addView(UiStyle.createCardTitle(this, "随身相机热点中转（Timer Camera X）"));
+        TextView visionTip = UiStyle.createSubtleText(this,
+                "外出时开启手机 2.4GHz 热点并打开下方接收服务，相机连上热点会自动把照片传到手机，再由手机经 Tailscale / 局域网转发到电脑端 raw/sources/vision/。");
+        LinearLayout.LayoutParams vtlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        vtlp.setMargins(0, dp(4), 0, dp(6));
+        visionCard.addView(visionTip, vtlp);
+
+        visionRelayStatusText = UiStyle.createSubtleText(this, "");
+        LinearLayout.LayoutParams vslp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        vslp.setMargins(0, 0, 0, dp(4));
+        visionCard.addView(visionRelayStatusText, vslp);
+
+        visionRelayTokenInput = UiStyle.addLabeledInput(
+                this, visionCard, "相机中转密钥（可选，与相机配网一致）", "留空表示热点内免密接收",
+                InputType.TYPE_CLASS_TEXT);
+
+        LinearLayout visionBtnRow = new LinearLayout(this);
+        visionBtnRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams vbp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        vbp.setMargins(0, dp(10), 0, dp(2));
+        visionRelayToggleBtn = UiStyle.createPrimaryButton(this, "开启相机接收服务");
+        visionRelayToggleBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                toggleVisionRelayService();
+            }
+        });
+        Button visionFlushBtn = UiStyle.createTonalButton(this, "立即转发到电脑端");
+        visionFlushBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                runFlushVisionRelayNow();
+            }
+        });
+        busyLockButtons.add(visionFlushBtn);
+        visionBtnRow.addView(visionRelayToggleBtn, lh1);
+        visionBtnRow.addView(visionFlushBtn, lh2);
+        visionCard.addView(visionBtnRow, vbp);
+
+        root.addView(visionCard, UiStyle.cardParams(this));
+
         // Card 1: WebDAV settings
         LinearLayout davCard = UiStyle.createCard(this);
         davCard.addView(UiStyle.createCardTitle(this, "坚果云 / WebDAV 输出目录"));
@@ -3084,6 +3133,9 @@ public final class SetupActivity extends Activity {
         pendingDailyHour = cfg.getDailyHour();
         pendingDailyMinute = cfg.getDailyMinute();
         intervalInput.setText(String.valueOf(cfg.getIntervalMinutes()));
+        if (visionRelayTokenInput != null) {
+            visionRelayTokenInput.setText(cfg.getVisionRelayToken());
+        }
         applySyncModeSelection(cfg.getSyncMode());
         todoAutoOnSyncSwitch.setChecked(cfg.isTodoAutoOnSync());
 
@@ -3156,6 +3208,19 @@ public final class SetupActivity extends Activity {
     protected void onResume() {
         super.onResume();
         WeixinListener.addStateListener(listenerStateCallback);
+        VisionRelayService.setStatusListener(new Runnable() {
+            @Override
+            public void run() {
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!isFinishing() && !isDestroyed()) {
+                            updateVisionRelayCardUi();
+                        }
+                    }
+                });
+            }
+        });
         if (WeixinListener.enabled(this)) {
             if (!WeixinListener.isConnected()) {
                 if (!autoReconnectTriggeredInResume) {
@@ -3211,7 +3276,80 @@ public final class SetupActivity extends Activity {
     @Override
     protected void onPause() {
         WeixinListener.removeStateListener(listenerStateCallback);
+        VisionRelayService.setStatusListener(null);
         super.onPause();
+    }
+
+    private void updateVisionRelayCardUi() {
+        if (visionRelayStatusText == null || visionRelayToggleBtn == null) return;
+        AppConfig cfg = AppConfig.get(this);
+        boolean running = VisionRelayService.isRunning();
+        int port = running ? VisionRelayService.getBoundPort() : cfg.getVisionRelayPort();
+        int pending = VisionRelayService.pendingCount(this);
+        int sessionRec = VisionRelayService.getSessionReceivedCount();
+        String lastMsg = cfg.getVisionRelayLastStatus();
+        StringBuilder sb = new StringBuilder();
+        sb.append(running ? "● 接收服务运行中" : "○ 接收服务已停止")
+                .append(" · 端口 ").append(port)
+                .append(" · 待转发 ").append(pending).append(" 张");
+        if (sessionRec > 0) {
+            sb.append("（本次已收 ").append(sessionRec).append(" 张）");
+        }
+        if (running) {
+            List<String> ips = VisionRelayManager.listLocalIpv4Hints();
+            if (!ips.isEmpty()) {
+                sb.append("\n本机地址：").append(ips.get(0)).append(":").append(port)
+                        .append("（相机连热点自动打给网关）");
+            }
+        }
+        if (!lastMsg.isEmpty()) {
+            sb.append("\n最近状态：").append(lastMsg);
+        }
+        visionRelayStatusText.setText(sb.toString());
+        visionRelayToggleBtn.setText(running ? "停止相机接收服务" : "开启相机接收服务");
+    }
+
+    private void toggleVisionRelayService() {
+        AppConfig cfg = AppConfig.get(this);
+        if (visionRelayTokenInput != null) {
+            cfg.setVisionRelayToken(visionRelayTokenInput.getText().toString().trim());
+        }
+        saveLanFromUiSilent();
+        if (VisionRelayService.isRunning()) {
+            VisionRelayService.stopRelay(this);
+            Toast.makeText(this, "已停止随身相机接收服务", Toast.LENGTH_SHORT).show();
+        } else {
+            VisionRelayService.startRelay(this);
+            Toast.makeText(this, "随身相机热点接收已开启（端口 " + cfg.getVisionRelayPort() + "）", Toast.LENGTH_SHORT).show();
+        }
+        if (rootShell != null) {
+            rootShell.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    if (!isFinishing() && !isDestroyed()) updateVisionRelayCardUi();
+                }
+            }, 350L);
+        }
+    }
+
+    private void runFlushVisionRelayNow() {
+        saveLanFromUiSilent();
+        setBusy(true);
+        Toast.makeText(this, "正在转发随身相机照片到电脑端...", Toast.LENGTH_SHORT).show();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final VisionRelayManager.FlushResult res = VisionRelayService.flushPending(SetupActivity.this);
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        setBusy(false);
+                        updateVisionRelayCardUi();
+                        Toast.makeText(SetupActivity.this, res.message, Toast.LENGTH_LONG).show();
+                    }
+                });
+            }
+        }, "vision-relay-manual-flush").start();
     }
 
     private void attemptForceReconnectListener() {
@@ -6539,6 +6677,7 @@ public final class SetupActivity extends Activity {
                 ? ("\n最近捕捉系统通知：" + new SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(new Date(lastNotifTs)))
                 : "\n最近尚未捕捉到系统通知";
 
+        updateVisionRelayCardUi();
         // Header badge & banners
         if (connected) {
             headerPermBadge.setText("● 监听运行中");

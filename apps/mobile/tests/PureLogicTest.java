@@ -1076,6 +1076,124 @@ public final class PureLogicTest {
         return new EventQueue.TodoItem(title, "daily", "", title, title, "", status, "manual", "", 0, 0, 0);
     }
 
+    private static void testVisionRelayServerAndDesktopForward() throws Exception {
+        File tmpDir = java.nio.file.Files.createTempDirectory("arkmind-vision-relay-test").toFile();
+        VisionRelayManager.RelayServer relay = new VisionRelayManager.RelayServer(tmpDir, 0, "sec123", null);
+        java.net.ServerSocket mockDesktop = new java.net.ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"));
+        final List<String> capturedRequests = Collections.synchronizedList(new ArrayList<String>());
+        final java.util.concurrent.atomic.AtomicInteger mockStatus = new java.util.concurrent.atomic.AtomicInteger(200);
+        Thread desktopThread = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                while (!mockDesktop.isClosed()) {
+                    try {
+                        java.net.Socket s = mockDesktop.accept();
+                        try {
+                            InputStream in = s.getInputStream();
+                            ByteArrayOutputStream reqBuf = new ByteArrayOutputStream();
+                            byte[] tmp = new byte[4096];
+                            s.setSoTimeout(1000);
+                            int contentLen = -1;
+                            int headerEnd = -1;
+                            while (true) {
+                                int n = in.read(tmp);
+                                if (n < 0) break;
+                                reqBuf.write(tmp, 0, n);
+                                byte[] cur = reqBuf.toByteArray();
+                                if (headerEnd < 0) {
+                                    String asStr = new String(cur, StandardCharsets.ISO_8859_1);
+                                    int idx = asStr.indexOf("\r\n\r\n");
+                                    if (idx >= 0) {
+                                        headerEnd = idx + 4;
+                                        for (String line : asStr.substring(0, idx).split("\r\n")) {
+                                            if (line.toLowerCase(java.util.Locale.ROOT).startsWith("content-length:")) {
+                                                contentLen = Integer.parseInt(line.substring(15).trim());
+                                            }
+                                        }
+                                    }
+                                }
+                                if (headerEnd >= 0 && contentLen >= 0 && cur.length >= headerEnd + contentLen) {
+                                    break;
+                                }
+                            }
+                            capturedRequests.add(new String(reqBuf.toByteArray(), StandardCharsets.ISO_8859_1));
+                            int code = mockStatus.get();
+                            String resp = "HTTP/1.1 " + code + " OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}";
+                            s.getOutputStream().write(resp.getBytes(StandardCharsets.ISO_8859_1));
+                            s.getOutputStream().flush();
+                        } finally {
+                            s.close();
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+        }, "mock-desktop-upload");
+        desktopThread.setDaemon(true);
+        desktopThread.start();
+
+        try {
+            int port = relay.start();
+            check(port > 0, "relay bound to ephemeral port");
+
+            // 1. Unauthorized upload should return 401
+            byte[] fakeJpg = new byte[]{(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 0x00, 0x10, 'J', 'F', 'I', 'F', (byte) 0xFF, (byte) 0xD9};
+            java.net.HttpURLConnection unauth = (java.net.HttpURLConnection) new URL("http://127.0.0.1:" + port + "/vision/upload").openConnection();
+            unauth.setRequestMethod("POST");
+            unauth.setRequestProperty("Content-Type", "image/jpeg");
+            unauth.setDoOutput(true);
+            unauth.getOutputStream().write(fakeJpg);
+            checkEquals(401, unauth.getResponseCode(), "relay rejects missing bearer token");
+            unauth.disconnect();
+
+            // 2. Authorized upload succeeds, returns X-ArkMind-Epoch, and queues 1 photo
+            long capturedEpoch = 1797391200L; // 2026-12-16 in Asia/Shanghai
+            for (int attempt = 0; attempt < 2; attempt++) {
+                java.net.HttpURLConnection c = (java.net.HttpURLConnection) new URL("http://127.0.0.1:" + port + "/vision/upload").openConnection();
+                c.setRequestMethod("POST");
+                c.setRequestProperty("Content-Type", "image/jpeg");
+                c.setRequestProperty("Authorization", "Bearer sec123");
+                c.setRequestProperty("X-ArkMind-Filename", "cam_20261216_112000_000001.jpg");
+                c.setRequestProperty("X-ArkMind-Captured-At", String.valueOf(capturedEpoch));
+                c.setRequestProperty("X-ArkMind-Idempotency-Key", "timercam-ABC-1");
+                c.setRequestProperty("X-ArkMind-Battery-Mv", "4050");
+                c.setDoOutput(true);
+                c.getOutputStream().write(fakeJpg);
+                checkEquals(200, c.getResponseCode(), "relay accepts valid jpeg attempt " + attempt);
+                check(c.getHeaderField("X-ArkMind-Epoch") != null, "relay sends X-ArkMind-Epoch header");
+                c.disconnect();
+            }
+            checkEquals(1, VisionRelayManager.listQueue(tmpDir).size(), "idempotency deduplicates duplicate upload");
+
+            // 3. Flush when desktop returns 500 -> retains photo on disk
+            mockStatus.set(500);
+            String desktopBase = "http://127.0.0.1:" + mockDesktop.getLocalPort();
+            VisionRelayManager.FlushResult failRes = VisionRelayManager.flushQueueToDesktop(tmpDir, desktopBase, "desk-tok");
+            check(!failRes.ok && failRes.remaining == 1, "desktop 500 retains queued photo");
+
+            // 4. Flush when desktop returns 200 -> sends exact multipart & deletes local queue file
+            mockStatus.set(200);
+            capturedRequests.clear();
+            VisionRelayManager.FlushResult okRes = VisionRelayManager.flushQueueToDesktop(tmpDir, desktopBase, "desk-tok");
+            check(okRes.ok && okRes.uploaded == 1 && okRes.remaining == 0, "desktop 200 flushes and cleans queue");
+            checkEquals(1, capturedRequests.size(), "desktop received 1 request");
+            String rawReq = capturedRequests.get(0);
+            check(rawReq.contains("POST /api/v1/projects/current/sources/upload"), "targets sources/upload endpoint");
+            check(rawReq.contains("Authorization: Bearer desk-tok"), "forwards desktop bearer token");
+            check(rawReq.contains("Idempotency-Key: timercam-ABC-1"), "preserves camera idempotency key");
+            check(rawReq.contains("name=\"subdir\"\r\n\r\nvision/2026-12-16"), "routes to vision/YYYY-MM-DD subdir");
+            check(rawReq.contains("name=\"trigger_ingest\"\r\n\r\nfalse"), "disables per-photo ingest");
+        } finally {
+            relay.stop();
+            mockDesktop.close();
+            File[] leftover = tmpDir.listFiles();
+            if (leftover != null) {
+                for (File f : leftover) f.delete();
+            }
+            tmpDir.delete();
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         String keytoolExe = args.length > 0 ? args[0] : "keytool";
         testSyncSchedulerDates();
@@ -1093,6 +1211,7 @@ public final class PureLogicTest {
         testHealthImageProcessor();
         testStartOfDayMillis();
         testLlmReasoningEmptyDiagnostic();
+        testVisionRelayServerAndDesktopForward();
         testLiveLoopbackTlsWebDavAndRedirectAuthStrip(keytoolExe);
         System.out.println("ALL JAVA PURE LOGIC TESTS PASSED (" + passed + " assertions).");
     }

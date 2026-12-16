@@ -20,6 +20,7 @@ import {
   CheckCircle2,
   Circle,
   Pencil,
+  Camera,
 } from "lucide-react"
 import { listen } from "@tauri-apps/api/event"
 import { useWikiStore } from "@/stores/wiki-store"
@@ -76,6 +77,11 @@ import {
   type AutonomousGovernanceStatus,
 } from "@/lib/autonomous-governance"
 import { getCloudSyncStatus, runCloudSyncNow, syncTodosNow, type CloudSyncStatus } from "@/lib/cloud-sync"
+import {
+  listVisionPhotosForDay,
+  runVisionDailyDigest,
+  VISION_DIGEST_UPDATED_EVENT,
+} from "@/lib/vision-daily-digest"
 import { normalizePath } from "@/lib/path-utils"
 import type { FileNode } from "@/types/wiki"
 
@@ -157,6 +163,8 @@ export function TodayWorkbench() {
   const [autoPilot, setAutoPilot] = useState<AutoPilotStatus | null>(null)
   const [sagConfig, setSagConfig] = useState<SagSearchConfig | null>(null)
   const [autoGovStatus, setAutoGovStatus] = useState<AutonomousGovernanceStatus | null>(null)
+  const [todayVisionPhotoCount, setTodayVisionPhotoCount] = useState(0)
+  const [runningVisionDigest, setRunningVisionDigest] = useState(false)
   const [governanceStep, setGovernanceStep] = useState<string>("")
   const [sagStatus, setSagStatus] = useState<SagIndexStatus | null>(null)
   const [cloudStatus, setCloudStatus] = useState<CloudSyncStatus | null>(null)
@@ -567,6 +575,12 @@ export function TodayWorkbench() {
     if (govRes.status === "fulfilled") setAutoGovStatus(govRes.value)
     if (idxRes.status === "fulfilled") setSagStatus(idxRes.value)
     if (csRes.status === "fulfilled") setCloudStatus(csRes.value)
+    try {
+      const visionPhotos = await listVisionPhotosForDay(project.path, getLocalTodayDateStr())
+      setTodayVisionPhotoCount(visionPhotos.length)
+    } catch {
+      setTodayVisionPhotoCount(0)
+    }
   }, [project?.path])
 
   useEffect(() => {
@@ -577,9 +591,40 @@ export function TodayWorkbench() {
     const onAutoGovUpdated = () => {
       void loadDashboardMetrics()
     }
+    const onVisionDigestUpdated = () => {
+      void loadDashboardMetrics()
+      if (project?.path) {
+        void loadProactiveSuggestions(project.path)
+          .then((loaded) => setSuggestions(loaded))
+          .catch(() => {})
+      }
+    }
     window.addEventListener(AUTONOMOUS_GOVERNANCE_UPDATED_EVENT, onAutoGovUpdated)
-    return () => window.removeEventListener(AUTONOMOUS_GOVERNANCE_UPDATED_EVENT, onAutoGovUpdated)
-  }, [loadDashboardMetrics])
+    window.addEventListener(VISION_DIGEST_UPDATED_EVENT, onVisionDigestUpdated)
+    return () => {
+      window.removeEventListener(AUTONOMOUS_GOVERNANCE_UPDATED_EVENT, onAutoGovUpdated)
+      window.removeEventListener(VISION_DIGEST_UPDATED_EVENT, onVisionDigestUpdated)
+    }
+  }, [loadDashboardMetrics, project?.path])
+
+  const handleRunVisionDigest = async () => {
+    if (!project?.path || runningVisionDigest) return
+    setRunningVisionDigest(true)
+    try {
+      const res = await runVisionDailyDigest(project.path, {
+        onProgress: (step) => showNotice(step),
+      })
+      showNotice(res.message)
+      const freshSuggestions = await loadProactiveSuggestions(project.path)
+      setSuggestions(freshSuggestions)
+      bumpDataVersion()
+      await loadDashboardMetrics()
+    } catch (err) {
+      showNotice(`生成视觉摘要失败：${String(err)}`)
+    } finally {
+      setRunningVisionDigest(false)
+    }
+  }
 
   const handleRunGovernance = async () => {
     if (!project?.path || runningGovernance) return
@@ -791,6 +836,22 @@ export function TodayWorkbench() {
             >
               <BookOpen className="h-3.5 w-3.5" />
               <span>浏览知识库</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleRunVisionDigest}
+              disabled={runningVisionDigest}
+              className="flex items-center gap-1.5 rounded-xl border border-border px-3 py-2 text-xs font-medium text-foreground/85 hover:border-primary/40 hover:text-primary disabled:opacity-50"
+              title="识别 raw/sources/vision/今日 目录中的随身相机照片，生成《线下视觉摘要》并推送待办建议"
+            >
+              <Camera className={`h-3.5 w-3.5 ${runningVisionDigest ? "animate-pulse" : ""}`} />
+              <span>
+                {runningVisionDigest
+                  ? "识别视觉中..."
+                  : todayVisionPhotoCount > 0
+                    ? `今日视觉 (${todayVisionPhotoCount})`
+                    : "线下视觉摘要"}
+              </span>
             </button>
             <button
               type="button"

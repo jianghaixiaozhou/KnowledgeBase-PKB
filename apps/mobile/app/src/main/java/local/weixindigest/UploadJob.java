@@ -507,6 +507,10 @@ public final class UploadJob extends JobService {
             if (uploadedCount == 0) {
                 cfg.recordSuccess(lastDetail);
             }
+            // Best-effort flush of any queued wearable camera photos when Desktop (LAN/Tailscale) is reachable
+            if (VisionRelayService.pendingCount(appCtx) > 0 && !cfg.getDesktopApiUrl().isEmpty()) {
+                VisionRelayService.flushPending(appCtx);
+            }
             return new SyncResult(true, lastDetail);
         }
     }

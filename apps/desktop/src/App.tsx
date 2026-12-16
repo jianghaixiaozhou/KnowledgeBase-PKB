@@ -696,8 +696,9 @@ function App() {
 
   useEffect(() => {
     let unlisten: (() => void) | null = null
-    void import("@tauri-apps/api/event").then(({ listen }) =>
-      listen("autopilot-updated", async () => {
+    let unlistenSourceUpload: (() => void) | null = null
+    void import("@tauri-apps/api/event").then(async ({ listen }) => {
+      unlisten = await listen("autopilot-updated", async () => {
         const pp = useWikiStore.getState().project?.path
         if (!pp) return
         try {
@@ -713,9 +714,20 @@ function App() {
             // ignore
           }
         }
-      }),
-    ).then((fn) => {
-      unlisten = fn
+      })
+
+      // Auto-trigger debounced daily vision digest when wearable camera / mobile relay uploads photos
+      unlistenSourceUpload = await listen<{ subdir?: string }>("arkmind:source-uploaded", async (ev) => {
+        const pp = useWikiStore.getState().project?.path
+        const subdir = ev.payload?.subdir ?? ""
+        if (!pp || !subdir) return
+        try {
+          const { scheduleAutoVisionDigestForUpload } = await import("@/lib/vision-daily-digest")
+          scheduleAutoVisionDigestForUpload(pp, subdir)
+        } catch {
+          // ignore
+        }
+      })
     })
 
     // Periodic check for scheduled full-cycle autonomous governance (reviews + structural & LLM semantic lint + auto-fix)
@@ -738,6 +750,7 @@ function App() {
 
     return () => {
       if (unlisten) unlisten()
+      if (unlistenSourceUpload) unlistenSourceUpload()
       window.clearTimeout(initialDelay)
       window.clearInterval(scheduleTimer)
     }

@@ -1686,36 +1686,7 @@ public final class SetupActivity extends Activity {
 
         root.addView(overviewCard, UiStyle.cardParams(this));
 
-        // Card 2: Honor Health auto-capture setting & guidance
-        LinearLayout autoCard = UiStyle.createCard(this);
-        autoCard.addView(UiStyle.createCardTitle(this, "荣耀运动健康自动收集"));
-        autoCard.addView(UiStyle.createHairline(this, 8, 4));
-        healthNotifSwitch = addSwitchRow(
-                autoCard,
-                "自动收集健康通知",
-                "自动解析荣耀运动健康的常驻步数栏、睡眠晨报、运动总结与心率提醒");
-        healthNotifSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-            @Override
-            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
-                AppConfig c = AppConfig.get(SetupActivity.this);
-                if (c.isHealthNotifEnabled() == isChecked) return;
-                c.setHealthNotifEnabled(isChecked);
-                refreshStatus();
-            }
-        });
-
-        LinearLayout guideBox = new LinearLayout(this);
-        guideBox.setOrientation(LinearLayout.VERTICAL);
-        guideBox.setBackground(UiStyle.rounded(this, UiStyle.BG_SUBTLE, 0, 0, 10));
-        guideBox.setPadding(dp(12), dp(10), dp(12), dp(10));
-        TextView guideTv = UiStyle.createSubtleText(this,
-                "开启建议：在「荣耀运动健康 → 我的 → 设置」中开启“消息通知”与“计步通知栏常驻/动态步数”，并在手机系统通知管理中允许荣耀运动健康通知及后台保活。");
-        guideBox.addView(guideTv);
-        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        glp.setMargins(0, dp(8), 0, 0);
-        autoCard.addView(guideBox, glp);
-        root.addView(autoCard, UiStyle.cardParams(this));
+        // Honor Health auto-capture setting moved to Settings -> 系统与更新
 
         // Card 3: Captured health records list
         LinearLayout listCard = UiStyle.createCard(this);
@@ -1979,104 +1950,8 @@ public final class SetupActivity extends Activity {
         tllp.setMargins(0, dp(10), 0, 0);
         listCard.addView(todoListContainer, tllp);
 
-        // Card 2 (Bottom, Collapsible): Advanced Daily Digest Lookback & Auto-Dynamic Settings
-        LinearLayout genCard = UiStyle.createCard(this);
-        LinearLayout advHeader = new LinearLayout(this);
-        advHeader.setOrientation(LinearLayout.HORIZONTAL);
-        advHeader.setGravity(Gravity.CENTER_VERTICAL);
-        advHeader.addView(UiStyle.createCardTitle(this, "智能梳理偏好与统计"),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        todoAdvancedToggleText = UiStyle.createPillBadge(this, "展开设置 ▾", UiStyle.BG_SUBTLE, UiStyle.TEXT_SECONDARY);
-        advHeader.addView(todoAdvancedToggleText);
-        genCard.addView(advHeader);
-
-        todoGenMetaText = UiStyle.createSubtleText(this, "");
-        LinearLayout.LayoutParams gmlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        gmlp.setMargins(0, dp(4), 0, 0);
-        genCard.addView(todoGenMetaText, gmlp);
-
-        todoAdvancedBody = new LinearLayout(this);
-        todoAdvancedBody.setOrientation(LinearLayout.VERTICAL);
-        todoAdvancedBody.setVisibility(View.GONE);
-
-        TextView rangeLabel = UiStyle.createSubtleText(this, "参考往日日报时间范围：");
-        LinearLayout.LayoutParams rllp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rllp.setMargins(0, dp(10), 0, 0);
-        todoAdvancedBody.addView(rangeLabel, rllp);
-
-        LinearLayout chipRow = createSegmentedTrack();
-        LinearLayout.LayoutParams crlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        crlp.setMargins(0, dp(6), 0, dp(10));
-        int[] lookbacks = new int[]{3, 7, 14, 30};
-        for (int i = 0; i < lookbacks.length; i++) {
-            final int days = lookbacks[i];
-            TextView chip = new TextView(this);
-            chip.setText("近 " + days + " 天");
-            chip.setGravity(Gravity.CENTER);
-            chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-            chip.setPadding(dp(4), dp(7), dp(4), dp(7));
-            chip.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    AppConfig.get(SetupActivity.this).setTodoLookbackDays(days);
-                    updateTodoLookbackChips();
-                }
-            });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            todoLookbackChips.put(days, chip);
-            chipRow.addView(chip, lp);
-        }
-        todoAdvancedBody.addView(chipRow, crlp);
-
-        LinearLayout dynRow = new LinearLayout(this);
-        dynRow.setOrientation(LinearLayout.HORIZONTAL);
-        dynRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout dynCol = new LinearLayout(this);
-        dynCol.setOrientation(LinearLayout.VERTICAL);
-        TextView dynTitle = new TextView(this);
-        dynTitle.setText("手机端自动动态更新待办");
-        dynTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-        dynTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        dynTitle.setTextColor(UiStyle.TEXT_PRIMARY);
-        dynCol.addView(dynTitle);
-        dynCol.addView(UiStyle.createSubtleText(this, "默认关闭（推荐由电脑端单脑去重并推送到建议箱）"));
-        dynRow.addView(dynCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        Switch dynSwitch = new Switch(this);
-        UiStyle.styleSwitch(this, dynSwitch);
-        dynSwitch.setChecked(AppConfig.get(this).isAutoDynamicTodoEnabled());
-        dynSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-            @Override
-            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
-                AppConfig.get(SetupActivity.this).setAutoDynamicTodoEnabled(isChecked);
-                if (isChecked) {
-                    TodoPlanner.triggerDynamicRefreshThrottledAsync(SetupActivity.this, new Runnable() {
-                        @Override public void run() { refreshStatus(); }
-                    });
-                }
-            }
-        });
-        dynRow.addView(dynSwitch);
-        LinearLayout.LayoutParams drlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        drlp.setMargins(0, 0, 0, dp(10));
-        todoAdvancedBody.addView(dynRow, drlp);
-
         generateTodoBtn = null;
-        genCard.addView(todoAdvancedBody);
-
-        advHeader.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                boolean open = todoAdvancedBody.getVisibility() != View.VISIBLE;
-                todoAdvancedBody.setVisibility(open ? View.VISIBLE : View.GONE);
-                todoAdvancedToggleText.setText(open ? "收起 ▴" : "展开设置 ▾");
-            }
-        });
-
         root.addView(listCard, UiStyle.cardParams(this));
-        root.addView(genCard, UiStyle.cardParams(this));
 
         return wrapScroll(root);
     }
@@ -2986,6 +2861,83 @@ public final class SetupActivity extends Activity {
         visionCard.addView(vBtns, vblp);
 
         root.addView(visionCard, UiStyle.cardParams(this));
+
+        // Relocated from Todo tab: AI Todo Lookback & Local Auto-Dynamic Settings
+        LinearLayout genCard = UiStyle.createCard(this);
+        genCard.addView(UiStyle.createCardTitle(this, "待办智能梳理偏好与统计"));
+        todoGenMetaText = UiStyle.createSubtleText(this, "");
+        LinearLayout.LayoutParams gmlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        gmlp.setMargins(0, dp(4), 0, 0);
+        genCard.addView(todoGenMetaText, gmlp);
+
+        todoAdvancedBody = new LinearLayout(this);
+        todoAdvancedBody.setOrientation(LinearLayout.VERTICAL);
+
+        TextView rangeLabel = UiStyle.createSubtleText(this, "参考往日日报时间范围：");
+        LinearLayout.LayoutParams rllp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rllp.setMargins(0, dp(10), 0, 0);
+        todoAdvancedBody.addView(rangeLabel, rllp);
+
+        LinearLayout chipRow = createSegmentedTrack();
+        LinearLayout.LayoutParams crlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        crlp.setMargins(0, dp(6), 0, dp(10));
+        int[] lookbacks = new int[]{3, 7, 14, 30};
+        for (int i = 0; i < lookbacks.length; i++) {
+            final int days = lookbacks[i];
+            TextView chip = new TextView(this);
+            chip.setText("近 " + days + " 天");
+            chip.setGravity(Gravity.CENTER);
+            chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            chip.setPadding(dp(4), dp(7), dp(4), dp(7));
+            chip.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    AppConfig.get(SetupActivity.this).setTodoLookbackDays(days);
+                    updateTodoLookbackChips();
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            todoLookbackChips.put(days, chip);
+            chipRow.addView(chip, lp);
+        }
+        todoAdvancedBody.addView(chipRow, crlp);
+
+        LinearLayout dynRow = new LinearLayout(this);
+        dynRow.setOrientation(LinearLayout.HORIZONTAL);
+        dynRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout dynCol = new LinearLayout(this);
+        dynCol.setOrientation(LinearLayout.VERTICAL);
+        TextView dynTitle = new TextView(this);
+        dynTitle.setText("手机端自动动态更新待办");
+        dynTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        dynTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        dynTitle.setTextColor(UiStyle.TEXT_PRIMARY);
+        dynCol.addView(dynTitle);
+        dynCol.addView(UiStyle.createSubtleText(this, "默认关闭（推荐由电脑端单脑去重并推送到建议箱）"));
+        dynRow.addView(dynCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Switch dynSwitch = new Switch(this);
+        UiStyle.styleSwitch(this, dynSwitch);
+        dynSwitch.setChecked(AppConfig.get(this).isAutoDynamicTodoEnabled());
+        dynSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                AppConfig.get(SetupActivity.this).setAutoDynamicTodoEnabled(isChecked);
+                if (isChecked) {
+                    TodoPlanner.triggerDynamicRefreshThrottledAsync(SetupActivity.this, new Runnable() {
+                        @Override public void run() { refreshStatus(); }
+                    });
+                }
+            }
+        });
+        dynRow.addView(dynSwitch);
+        todoAdvancedBody.addView(dynRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        genCard.addView(todoAdvancedBody);
+        root.addView(genCard, UiStyle.cardParams(this));
+
         return root;
     }
 
@@ -3233,6 +3185,36 @@ public final class SetupActivity extends Activity {
         wsCard.addView(goHealthTv);
 
         root.addView(wsCard, UiStyle.cardParams(this));
+
+        // Relocated from Health sub-tab: Honor Health auto-capture setting & guidance
+        LinearLayout healthAutoCard = UiStyle.createCard(this);
+        healthAutoCard.addView(UiStyle.createCardTitle(this, "荣耀运动健康自动收集"));
+        healthAutoCard.addView(UiStyle.createHairline(this, 8, 4));
+        healthNotifSwitch = addSwitchRow(
+                healthAutoCard,
+                "自动收集健康通知",
+                "自动解析荣耀运动健康的常驻步数栏、睡眠晨报、运动总结与心率提醒");
+        healthNotifSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                AppConfig c = AppConfig.get(SetupActivity.this);
+                if (c.isHealthNotifEnabled() == isChecked) return;
+                c.setHealthNotifEnabled(isChecked);
+                refreshStatus();
+            }
+        });
+        LinearLayout guideBox = new LinearLayout(this);
+        guideBox.setOrientation(LinearLayout.VERTICAL);
+        guideBox.setBackground(UiStyle.rounded(this, UiStyle.BG_SUBTLE, 0, 0, 10));
+        guideBox.setPadding(dp(12), dp(10), dp(12), dp(10));
+        TextView guideTv = UiStyle.createSubtleText(this,
+                "开启建议：在「荣耀运动健康 → 我的 → 设置」中开启“消息通知”与“计步通知栏常驻/动态步数”，并在手机系统通知管理中允许荣耀运动健康通知及后台保活。");
+        guideBox.addView(guideTv);
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        glp.setMargins(0, dp(8), 0, 0);
+        healthAutoCard.addView(guideBox, glp);
+        root.addView(healthAutoCard, UiStyle.cardParams(this));
 
         // Card 1: In-app auto-updater
         LinearLayout updCard = UiStyle.createCard(this);

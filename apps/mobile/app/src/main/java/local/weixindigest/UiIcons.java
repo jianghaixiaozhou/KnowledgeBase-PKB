@@ -246,6 +246,14 @@ public final class UiIcons {
                 path.lineTo(9.6f, 17.2f);
                 path.lineTo(19f, 7.6f);
                 canvas.drawPath(path, strokePaint);
+            } else if ("media".equals(name)) {
+                canvas.drawRoundRect(new RectF(u * 2.5f, u * 4.5f, u * 21.5f, u * 19.5f), u * 3f, u * 3f, stroke);
+                Path play = new Path();
+                play.moveTo(u * 10f, u * 9f);
+                play.lineTo(u * 16f, u * 12f);
+                play.lineTo(u * 10f, u * 15f);
+                play.close();
+                canvas.drawPath(play, fill);
             } else if ("bell".equals(name)) {
                 path.moveTo(6.2f, 16.5f);
                 path.lineTo(17.8f, 16.5f);

@@ -102,13 +102,26 @@ public final class SherpaOnnxEngine {
         }
     }
 
+    static final class TranscribeResult {
+        final String text;
+        final boolean hasBgmMedia;
+        TranscribeResult(String text, boolean hasBgmMedia) {
+            this.text = text == null ? "" : text;
+            this.hasBgmMedia = hasBgmMedia;
+        }
+    }
+
     static String transcribeWavLocally(Context ctx, File wavFile) throws Exception {
+        return transcribeWavLocallyDetailed(ctx, wavFile).text;
+    }
+
+    static TranscribeResult transcribeWavLocallyDetailed(Context ctx, File wavFile) throws Exception {
         if (!VoiceModelManager.isSenseVoiceReady(ctx)) {
             throw new IllegalStateException("本地 SenseVoice 模型尚未下载，请先在全天收音卡片点击下载");
         }
         float[] samples = VoiceStore.readWav16kMonoAsFloats(wavFile);
         if (samples.length < 1600) {
-            return "";
+            return new TranscribeResult("", false);
         }
         synchronized (REC_LOCK) {
             OfflineRecognizer rec = ensureRecognizerLocked(ctx);
@@ -118,7 +131,8 @@ public final class SherpaOnnxEngine {
                 rec.decode(stream);
                 OfflineRecognizerResult res = rec.getResult(stream);
                 String raw = res == null ? "" : res.getText();
-                return cleanSenseVoiceOutput(raw);
+                boolean hasBgm = detectMediaAudioTag(raw);
+                return new TranscribeResult(cleanSenseVoiceOutput(raw), hasBgm);
             } finally {
                 try {
                     stream.release();
@@ -234,6 +248,12 @@ public final class SherpaOnnxEngine {
     /**
      * Strips SenseVoice special metadata tokens such as <|zh|>, <|NEUTRAL|>, <|Speech|>, <|withitn|>.
      */
+    public static boolean detectMediaAudioTag(String raw) {
+        if (raw == null || raw.isEmpty()) return false;
+        String lower = raw.toLowerCase(java.util.Locale.ROOT);
+        return lower.contains("<|bgm|>") || lower.contains("<|applause|>");
+    }
+
     public static String cleanSenseVoiceOutput(String raw) {
         if (raw == null || raw.isEmpty()) return "";
         String cleaned = raw.replaceAll("<\\|[^|<>]+\\|>", " ");

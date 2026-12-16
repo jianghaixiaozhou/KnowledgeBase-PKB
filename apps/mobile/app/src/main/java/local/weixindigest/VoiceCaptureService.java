@@ -369,7 +369,7 @@ public final class VoiceCaptureService extends Service {
                 wav.delete();
                 return;
             }
-            boolean markMedia = playingMedia && AppConfig.PLAYBACK_TAG.equals(pbPolicy);
+            boolean markMedia = playingMedia;
             boolean sleepModeNow = cfg.isVoiceSleepMonitorEnabled() && isQuietHourNow(cfg);
             if (sleepModeNow) {
                 int peakDb = VoiceSleepMonitor.computeApproxDb(pcm, sampleCount);

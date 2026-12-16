@@ -235,6 +235,10 @@ public final class VoiceStore {
     }
 
     static void markTranscribed(Context ctx, String day, String id, String text, String engine, String speaker) {
+        markTranscribed(ctx, day, id, text, engine, speaker, false);
+    }
+
+    static void markTranscribed(Context ctx, String day, String id, String text, String engine, String speaker, boolean mediaDetected) {
         synchronized (LOCK) {
             List<Segment> list = loadSegmentsLocked(ctx, day);
             for (Segment seg : list) {
@@ -244,10 +248,32 @@ public final class VoiceStore {
                     seg.engine = engine == null ? "" : engine;
                     seg.errorMsg = "";
                     if (speaker != null && !speaker.trim().isEmpty()) seg.speaker = speaker.trim();
+                    if (mediaDetected) seg.mediaPlayback = true;
                     break;
                 }
             }
             saveSegmentsLocked(ctx, day, list);
+        }
+    }
+
+    static boolean updateMediaPlayback(Context ctx, String day, String id, boolean isMedia) {
+        synchronized (LOCK) {
+            List<Segment> list = loadSegmentsLocked(ctx, day);
+            boolean updated = false;
+            for (Segment seg : list) {
+                if (seg.id.equals(id)) {
+                    seg.mediaPlayback = isMedia;
+                    if (isMedia) {
+                        seg.speaker = "";
+                    }
+                    updated = true;
+                    break;
+                }
+            }
+            if (updated) {
+                saveSegmentsLocked(ctx, day, list);
+            }
+            return updated;
         }
     }
 

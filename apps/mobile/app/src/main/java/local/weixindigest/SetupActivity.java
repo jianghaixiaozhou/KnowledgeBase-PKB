@@ -1126,33 +1126,7 @@ public final class SetupActivity extends Activity {
         searchCard.addView(homeCrossSearchBox, cslp);
         root.addView(searchCard, UiStyle.cardParams(this));
 
-        // Card 2.5: Collapsible Today Summary & Log (Rich Markdown Rendering)
-        LinearLayout digestCard = UiStyle.createCard(this);
-        LinearLayout digestHead = new LinearLayout(this);
-        digestHead.setOrientation(LinearLayout.HORIZONTAL);
-        digestHead.setGravity(Gravity.CENTER_VERTICAL);
-        digestHead.addView(UiStyle.createCardTitle(this, "今日总结与日志"),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        homeDigestTogglePill = UiStyle.createPillBadge(this, "展开全文 ▾", UiStyle.PRIMARY_SOFT, UiStyle.PRIMARY_TEXT);
-        digestHead.addView(homeDigestTogglePill);
-        digestHead.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                homeDigestExpanded = !homeDigestExpanded;
-                refreshHomeDigestAndFeed();
-            }
-        });
-        digestCard.addView(digestHead);
-
-        homeDigestText = UiStyle.createSubtleText(this, "暂无今日总结，将按自动同步计划自动提炼，也可点击概览右侧「同步」立即生成。");
-        homeDigestText.setTextColor(UiStyle.TEXT_PRIMARY);
-        homeDigestText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-        homeDigestText.setLineSpacing(dp(4), 1f);
-        homeDigestText.setTextIsSelectable(true);
-        LinearLayout.LayoutParams dtlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        dtlp.setMargins(0, dp(10), 0, 0);
-        digestCard.addView(homeDigestText, dtlp);
-        root.addView(digestCard, UiStyle.cardParams(this));
+        // Daily digest preview card removed from Today; accessible via sync status bar or unified search
 
         // Card 3: Collapsible Live Feed of Today's Collected Details (Messages + Voice)
         LinearLayout feedCard = UiStyle.createCard(this);
@@ -7236,7 +7210,6 @@ public final class SetupActivity extends Activity {
                 for (int i = exports.size() - 1; i >= 0; i--) {
                     EventQueue.ExportRecord rec = exports.get(i);
                     if (rec.markdown == null || rec.markdown.trim().isEmpty()) continue;
-                    if (today.equals(rec.day)) continue;
                     int s = SearchScorer.score(parsedQuery, rec.day + " 日志", rec.day, rec.markdown);
                     if (s > 0) {
                         String shortDay = rec.day.length() >= 10 ? rec.day.substring(5) : rec.day;
@@ -7399,6 +7372,7 @@ public final class SetupActivity extends Activity {
         List<String[]> unified = new ArrayList<String[]>();
         int notifMatchCount = 0;
         int voiceMatchCount = 0;
+        final java.util.Map<String, VoiceStore.Segment> voiceById = new java.util.HashMap<String, VoiceStore.Segment>();
         for (DigestFormatter.Item it : allMsg) {
             boolean grp = !"out".equals(it.direction) && !it.sender.isEmpty() && !it.sender.equals(it.title);
             String who = (grp ? (it.title + " · ") : "") + DigestFormatter.formatAttribution(it, grp);
@@ -7418,13 +7392,32 @@ public final class SetupActivity extends Activity {
                     body,
                     "notif",
                     "",
-                    String.valueOf(relScore)
+                    String.valueOf(relScore),
+                    "",
+                    ""
             });
         }
         for (VoiceStore.Segment seg : allVoice) {
             if (seg.text == null || seg.text.trim().isEmpty()) continue;
-            String who = (seg.speaker != null && !seg.speaker.isEmpty()) ? seg.speaker : "全天收音";
-            int relScore = searching ? SearchScorer.score(parsedQuery, who, "语音", seg.text) : 1;
+            voiceById.put(seg.id, seg);
+            String spk = seg.speaker == null ? "" : seg.speaker.trim();
+            boolean isMedia = seg.mediaPlayback || "媒体".equals(spk);
+            boolean hasPerson = !spk.isEmpty() && !"媒体".equals(spk);
+            String who;
+            if (hasPerson && isMedia) {
+                who = spk + " · 媒体";
+            } else if (hasPerson) {
+                who = spk;
+            } else if (isMedia) {
+                who = "媒体";
+            } else {
+                who = "未识别人声";
+            }
+            String badgeLbl = isMedia ? "媒体" : (hasPerson ? "声纹" : "语音");
+            int accentColor = isMedia
+                    ? UiStyle.ACCENT_VITAL
+                    : (hasPerson && !"我".equals(spk) ? UiStyle.OK_TEXT : UiStyle.PRIMARY);
+            int relScore = searching ? SearchScorer.score(parsedQuery, who, badgeLbl + " 语音", seg.text) : 1;
             if (searching && relScore <= 0) {
                 continue;
             }
@@ -7432,13 +7425,15 @@ public final class SetupActivity extends Activity {
             if ("notif".equals(homeFeedFilter)) continue;
             unified.add(new String[]{
                     String.valueOf(seg.timestampMs),
-                    "语音",
-                    String.valueOf(UiStyle.PRIMARY),
+                    badgeLbl,
+                    String.valueOf(accentColor),
                     who,
                     seg.text.trim(),
                     "voice",
                     seg.pinned ? "1" : "",
-                    String.valueOf(relScore)
+                    String.valueOf(relScore),
+                    isMedia ? "1" : "",
+                    seg.id
             });
         }
         TextView allBtn = homeFeedFilterBtns.get("all");
@@ -7490,15 +7485,31 @@ public final class SetupActivity extends Activity {
             String body = item[4];
             boolean isVoice = "voice".equals(item[5]);
             boolean isPinned = "1".equals(item[6]);
+            boolean isMedia = item.length > 8 && "1".equals(item[8]);
+            final String segIdForItem = item.length > 9 ? item[9] : "";
 
             // Warm editorial sub-card with left color accent bar
             LinearLayout cardWrap = new LinearLayout(this);
             cardWrap.setOrientation(LinearLayout.HORIZONTAL);
-            int cardBg = isVoice ? 0xFFF5F6FC : 0xFFFBF9F5;
-            int cardBorder = isVoice ? 0xFFDCE0F4 : UiStyle.BORDER;
+            int cardBg = isMedia ? 0xFFEDF8FA : (isVoice ? 0xFFF5F6FC : 0xFFFBF9F5);
+            int cardBorder = isMedia ? 0xFFCBEBF0 : (isVoice ? 0xFFDCE0F4 : UiStyle.BORDER);
             cardWrap.setBackground(UiStyle.rippleRounded(this, cardBg, cardBorder, 1, 12, UiStyle.PRIMARY_RIPPLE));
             cardWrap.setClickable(true);
             cardWrap.setFocusable(true);
+            if (isVoice && !segIdForItem.isEmpty()) {
+                final String dayForAssign = today;
+                cardWrap.setOnLongClickListener(new View.OnLongClickListener() {
+                    @Override
+                    public boolean onLongClick(View v) {
+                        VoiceStore.Segment segObj = voiceById.get(segIdForItem);
+                        if (segObj != null) {
+                            showAssignSpeakerDialog(dayForAssign, segObj);
+                            return true;
+                        }
+                        return false;
+                    }
+                });
+            }
             LinearLayout.LayoutParams cwlp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             cwlp.setMargins(0, 0, 0, (i < limit - 1) ? dp(8) : 0);
@@ -7518,9 +7529,11 @@ public final class SetupActivity extends Activity {
             top.setGravity(Gravity.CENTER_VERTICAL);
 
             android.widget.ImageView iconIv = new android.widget.ImageView(this);
-            iconIv.setImageDrawable(UiIcons.get(this, isVoice ? "mic" : "bell", 13, accentColor));
+            String iconName = isMedia ? "media" : (isVoice ? "mic" : "bell");
+            int iconBg = isMedia ? UiStyle.ACCENT_VITAL_BG : (isVoice ? UiStyle.PRIMARY_SOFT : 0xFFFFFFFF);
+            iconIv.setImageDrawable(UiIcons.get(this, iconName, 13, accentColor));
             iconIv.setScaleType(android.widget.ImageView.ScaleType.CENTER);
-            iconIv.setBackground(UiStyle.rounded(this, isVoice ? UiStyle.PRIMARY_SOFT : 0xFFFFFFFF, cardBorder, 1, 12));
+            iconIv.setBackground(UiStyle.rounded(this, iconBg, cardBorder, 1, 12));
             LinearLayout.LayoutParams iclp = new LinearLayout.LayoutParams(dp(22), dp(22));
             iclp.setMargins(0, 0, dp(7), 0);
             top.addView(iconIv, iclp);
@@ -9395,14 +9408,21 @@ public final class SetupActivity extends Activity {
         for (String n : names) {
             if (!"我".equals(n)) choices.add(n);
         }
+        final String MEDIA_CHOICE = "标记为媒体（外界外放/视频）";
+        choices.add(MEDIA_CHOICE);
         choices.add("➕ 新建人物名称...");
         final String[] arr = choices.toArray(new String[0]);
         new AlertDialog.Builder(this)
-                .setTitle("指定说话人（自动学习声纹）")
+                .setTitle("指定说话人或来源（自动学习声纹）")
                 .setItems(arr, new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface dialog, int which) {
-                        if (which == arr.length - 1) {
+                        if (MEDIA_CHOICE.equals(arr[which])) {
+                            VoiceStore.updateMediaPlayback(SetupActivity.this, day, seg.id, true);
+                            updateVoiceUi();
+                            refreshHomeDigestAndFeed();
+                            Toast.makeText(SetupActivity.this, "已标记为「媒体」（不录入人声声纹）", Toast.LENGTH_SHORT).show();
+                        } else if (which == arr.length - 1) {
                             final EditText et = new EditText(SetupActivity.this);
                             et.setHint("输入人物名称（如：老王 / 产品经理）");
                             new AlertDialog.Builder(SetupActivity.this)
@@ -9428,8 +9448,10 @@ public final class SetupActivity extends Activity {
     }
 
     private void assignAndLearnSpeaker(final String day, final VoiceStore.Segment seg, final String speakerName) {
+        VoiceStore.updateMediaPlayback(this, day, seg.id, false);
         VoiceStore.updateSpeaker(this, day, seg.id, speakerName);
         updateVoiceUi();
+        refreshHomeDigestAndFeed();
         if (seg.audioPath == null || seg.audioPath.isEmpty() || !new java.io.File(seg.audioPath).isFile()) {
             Toast.makeText(this, "已标记为「" + speakerName + "」（该片段无原音频，未提取声纹）", Toast.LENGTH_SHORT).show();
             return;

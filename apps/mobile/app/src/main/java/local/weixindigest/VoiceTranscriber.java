@@ -77,8 +77,11 @@ public final class VoiceTranscriber {
                 try {
                     String text;
                     String usedEngine;
+                    boolean detectedMediaBgm = false;
                     if (!useCloud) {
-                        text = SherpaOnnxEngine.transcribeWavLocally(ctx, wav);
+                        SherpaOnnxEngine.TranscribeResult tr = SherpaOnnxEngine.transcribeWavLocallyDetailed(ctx, wav);
+                        text = tr.text;
+                        detectedMediaBgm = tr.hasBgmMedia;
                         usedEngine = ENGINE_LOCAL_SENSEVOICE;
                     } else {
                         text = transcribeViaCloudOpenAi(cfg, wav);
@@ -102,7 +105,7 @@ public final class VoiceTranscriber {
                                 if (!mr.speaker.isEmpty()) detectedSpeaker = mr.speaker;
                             }
                         } catch (Throwable ignored) {}
-                        VoiceStore.markTranscribed(ctx, day, seg.id, text, usedEngine, detectedSpeaker);
+                        VoiceStore.markTranscribed(ctx, day, seg.id, text, usedEngine, detectedSpeaker, detectedMediaBgm);
                         doneCount++;
                     }
                     cfg.setVoiceLastStatus("已转写 " + VoiceStore.formatClockTime(seg.timestampMs)

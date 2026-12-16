@@ -430,7 +430,7 @@ public final class VoiceTranscriber {
         List<VoiceStore.Segment> matched = VoiceStore.searchSegments(ctx, q);
         if (matched.isEmpty()) {
             // Fall back to keyword-split search + recent 2 days context
-            String[] tokens = q.split("[\s，。！？?、：:]+");
+            String[] tokens = q.split("[\\s，。！？?、：:]+");
             java.util.LinkedHashSet<String> seen = new java.util.LinkedHashSet<String>();
             for (String tok : tokens) {
                 if (tok.length() < 2) continue;

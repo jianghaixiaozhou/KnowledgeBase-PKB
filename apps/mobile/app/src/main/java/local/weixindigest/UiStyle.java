@@ -466,4 +466,50 @@ final class UiStyle {
         sw.setTrackTintList(new android.content.res.ColorStateList(
                 states, new int[]{PRIMARY_BORDER, BORDER}));
     }
+
+    static TextView createCircleCheck(Context ctx, boolean checked, View.OnClickListener onClick) {
+        TextView cb = new TextView(ctx);
+        cb.setText(checked ? "✓" : "");
+        cb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        cb.setTypeface(Typeface.DEFAULT_BOLD);
+        cb.setGravity(android.view.Gravity.CENTER);
+        cb.setTextColor(0xFFFFFFFF);
+        if (checked) {
+            cb.setBackground(rippleRounded(ctx, OK_TEXT, OK_TEXT, 0, 14, PRIMARY_RIPPLE));
+        } else {
+            cb.setBackground(rippleRounded(ctx, BG_CARD, PRIMARY_BORDER, 2, 14, PRIMARY_RIPPLE));
+        }
+        cb.setClickable(true);
+        cb.setFocusable(true);
+        cb.setOnClickListener(onClick);
+        return cb;
+    }
+
+    static LinearLayout createStatChip(
+            Context ctx, String value, String label, int bgColor, int valueColor) {
+        LinearLayout box = new LinearLayout(ctx);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(android.view.Gravity.CENTER);
+        box.setPadding(dp(ctx, 8), dp(ctx, 8), dp(ctx, 8), dp(ctx, 8));
+        box.setBackground(rounded(ctx, bgColor, BORDER, 1, 12));
+
+        TextView vTv = new TextView(ctx);
+        vTv.setText(value);
+        vTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+        vTv.setTypeface(Typeface.DEFAULT_BOLD);
+        vTv.setTextColor(valueColor);
+        vTv.setMaxLines(1);
+        box.addView(vTv);
+
+        TextView lTv = new TextView(ctx);
+        lTv.setText(label);
+        lTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        lTv.setTextColor(TEXT_SECONDARY);
+        lTv.setMaxLines(1);
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        llp.setMargins(0, dp(ctx, 2), 0, 0);
+        box.addView(lTv, llp);
+        return box;
+    }
 }

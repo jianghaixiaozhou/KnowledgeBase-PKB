@@ -1316,7 +1316,23 @@ public final class PureLogicTest {
         testVoiceVadAndStoreHelpers();
         testVoiceprintAndHotwords();
         testAudioDecoderAndSleepMonitor();
+        testVoiceprintImporterPureLogic();
         testLiveLoopbackTlsWebDavAndRedirectAuthStrip(keytoolExe);
         System.out.println("ALL JAVA PURE LOGIC TESTS PASSED (" + passed + " assertions).");
+    }
+
+    private static void testVoiceprintImporterPureLogic() {
+        byte[] enc = "RESOUND-ENC-1\n1234567890123456".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        assertTrue("encrypted header detected", VoiceprintImporter.isEncryptedHeader(enc));
+        assertTrue("zip header not encrypted", !VoiceprintImporter.isEncryptedHeader(new byte[]{'P', 'K', 3, 4}));
+
+        java.nio.ByteBuffer buf = java.nio.ByteBuffer.allocate(192 * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        for (int i = 0; i < 192; i++) {
+            buf.putFloat((i + 1) * 0.01f);
+        }
+        float[] decoded = VoiceprintImporter.decodeFloatVectorLE(buf.array());
+        assertTrue("decoded 192-dim LE float vector", decoded != null && decoded.length == 192);
+        assertTrue("decoded value matches", Math.abs(decoded[0] - 0.01f) < 1e-6f && Math.abs(decoded[191] - 1.92f) < 1e-5f);
+        assertTrue("reject short blob", VoiceprintImporter.decodeFloatVectorLE(new byte[16]) == null);
     }
 }

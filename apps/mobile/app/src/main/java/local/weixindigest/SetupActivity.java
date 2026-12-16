@@ -63,6 +63,7 @@ public final class SetupActivity extends Activity {
     private static final int REQ_PICK_PHOTO_NOTE_IMAGES = 106;
     private static final int REQ_PICK_HEALTH_IMAGES = 107;
     private static final int REQ_PICK_AUDIO_IMPORT = 108;
+    private static final int REQ_PICK_VOICEPRINT_IMPORT = 109;
     private static final int REQ_PERM_ACTIVITY = 201;
     private static final int REQ_PERM_LOCATION = 202;
     private static final int REQ_PERM_RECORD_AUDIO = 203;
@@ -147,6 +148,15 @@ public final class SetupActivity extends Activity {
     private LinearLayout settingsVoiceSubPage;
     private LinearLayout settingsTopToolsCard;
     private TextView voiceLivePill;
+    private TextView voiceTopicTileLabel;
+    private VoiceChartView voiceHourlyChart;
+    private TextView voiceChartMetaText;
+    private TextView voiceStatSegments;
+    private TextView voiceStatMinutes;
+    private TextView voiceStatSpeakers;
+    private TextView todoHeroSubText;
+    private LinearLayout todoAdvancedBody;
+    private TextView todoAdvancedToggleText;
     private TextView voiceModelBannerSub;
     private TextView voiceModelBannerBadge;
     private Switch voiceSleepSwitch;
@@ -1812,152 +1822,41 @@ public final class SetupActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
 
-        // Card 1: Generator
-        LinearLayout genCard = UiStyle.createCard(this);
-        genCard.addView(UiStyle.createCardTitle(this, "往日日报智能待办"));
-        TextView genSub = UiStyle.createSubtleText(this,
-                "参考一定时间范围的往日日报与今日消息，自动识别在后续日报中已完结的事项并去重，生成当日与当周待办并自动更新今日日报。");
-        genSub.setLineSpacing(dp(2), 1f);
-        LinearLayout.LayoutParams gslp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        gslp.setMargins(0, dp(4), 0, dp(10));
-        genCard.addView(genSub, gslp);
-
-        TextView rangeLabel = UiStyle.createSubtleText(this, "参考往日日报时间范围：");
-        genCard.addView(rangeLabel);
-
-        LinearLayout chipRow = createSegmentedTrack();
-        LinearLayout.LayoutParams crlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        crlp.setMargins(0, dp(6), 0, dp(10));
-        int[] lookbacks = new int[]{3, 7, 14, 30};
-        for (int i = 0; i < lookbacks.length; i++) {
-            final int days = lookbacks[i];
-            TextView chip = new TextView(this);
-            chip.setText("近 " + days + " 天");
-            chip.setGravity(Gravity.CENTER);
-            chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-            chip.setPadding(dp(4), dp(7), dp(4), dp(7));
-            chip.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    AppConfig.get(SetupActivity.this).setTodoLookbackDays(days);
-                    updateTodoLookbackChips();
-                }
-            });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            todoLookbackChips.put(days, chip);
-            chipRow.addView(chip, lp);
-        }
-        genCard.addView(chipRow, crlp);
-
-        LinearLayout dynRow = new LinearLayout(this);
-        dynRow.setOrientation(LinearLayout.HORIZONTAL);
-        dynRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout dynCol = new LinearLayout(this);
-        dynCol.setOrientation(LinearLayout.VERTICAL);
-        TextView dynTitle = new TextView(this);
-        dynTitle.setText("自动动态更新待办（增删改查）");
-        dynTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-        dynTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        dynTitle.setTextColor(UiStyle.TEXT_PRIMARY);
-        dynCol.addView(dynTitle);
-        dynCol.addView(UiStyle.createSubtleText(this, "默认关闭（推荐由电脑端单脑去重并推送到建议箱，避免双端重复）"));
-        dynRow.addView(dynCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        Switch dynSwitch = new Switch(this);
-        dynSwitch.setChecked(AppConfig.get(this).isAutoDynamicTodoEnabled());
-        dynSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-            @Override
-            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
-                AppConfig.get(SetupActivity.this).setAutoDynamicTodoEnabled(isChecked);
-                if (isChecked) {
-                    TodoPlanner.triggerDynamicRefreshThrottledAsync(SetupActivity.this, new Runnable() {
-                        @Override public void run() { refreshStatus(); }
-                    });
-                }
-            }
-        });
-        dynRow.addView(dynSwitch);
-        LinearLayout.LayoutParams drlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        drlp.setMargins(0, 0, 0, dp(10));
-        genCard.addView(dynRow, drlp);
-
-        generateTodoBtn = UiStyle.createPrimaryButton(this, "结合当前记录与电脑知识库动态更新待办");
-        generateTodoBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                runGenerateTodos();
-            }
-        });
-        busyLockButtons.add(generateTodoBtn);
-        genCard.addView(generateTodoBtn, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        Button addTodoBtn = UiStyle.createTonalButton(this, "+ 手动新增待办条目");
-        addTodoBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                String defaultScope = "weekly".equals(selectedTodoFilter)
-                        ? EventQueue.TodoItem.SCOPE_WEEKLY : EventQueue.TodoItem.SCOPE_DAILY;
-                showTodoEditDialog(null, defaultScope);
-            }
-        });
-        LinearLayout.LayoutParams atlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        atlp.setMargins(0, dp(8), 0, dp(6));
-        genCard.addView(addTodoBtn, atlp);
-
-        Button syncTodoBtn = UiStyle.createTonalButton(this, "与电脑端同步清单与 AI 建议");
-        syncTodoBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                runSyncTodosWithDesktop(false);
-            }
-        });
-        busyLockButtons.add(syncTodoBtn);
-        LinearLayout.LayoutParams stlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        stlp.setMargins(0, 0, 0, dp(8));
-        genCard.addView(syncTodoBtn, stlp);
-
-        todoGenMetaText = UiStyle.createSubtleText(this, "");
-        genCard.addView(todoGenMetaText);
-
-        // Card 1 (Top): Interactive Todo List with Inline Quick-Add
+        // Card 1 (Top): Clean Focus Todo Workspace
         LinearLayout listCard = UiStyle.createCard(this);
 
         LinearLayout quickHeader = new LinearLayout(this);
         quickHeader.setOrientation(LinearLayout.HORIZONTAL);
         quickHeader.setGravity(Gravity.CENTER_VERTICAL);
-        TextView todoListTitle = UiStyle.createCardTitle(this, "今日待办");
-        quickHeader.addView(todoListTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        Button quickEvolveBtn = UiStyle.createChipButton(this, "动态生成");
-        quickEvolveBtn.setBackground(UiStyle.rounded(this, UiStyle.PRIMARY, 0, 0, 14));
+        LinearLayout titleCol = new LinearLayout(this);
+        titleCol.setOrientation(LinearLayout.VERTICAL);
+        titleCol.addView(UiStyle.createCardTitle(this, "待办清单"));
+        todoHeroSubText = UiStyle.createSubtleText(this, "轻点圆圈完成 · 点击内容编辑 · 右滑完成");
+        todoHeroSubText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        titleCol.addView(todoHeroSubText);
+        quickHeader.addView(titleCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button quickEvolveBtn = UiStyle.createChipButton(this, "✨ 梳理");
+        quickEvolveBtn.setBackground(UiStyle.rippleRounded(this, UiStyle.PRIMARY, 0, 0, 12, UiStyle.PRIMARY_RIPPLE));
         quickEvolveBtn.setTextColor(0xFFFFFFFF);
         quickEvolveBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                runGenerateTodos();
-            }
+            @Override public void onClick(View v) { runGenerateTodos(); }
         });
         busyLockButtons.add(quickEvolveBtn);
         LinearLayout.LayoutParams qelp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        qelp.setMargins(0, 0, dp(6), 0);
+        qelp.setMargins(dp(6), 0, dp(6), 0);
         quickHeader.addView(quickEvolveBtn, qelp);
-        Button quickSyncBtn = UiStyle.createChipButton(this, "即时同步");
+
+        Button quickSyncBtn = UiStyle.createChipButton(this, "🔄 同步");
         quickSyncBtn.setTextColor(UiStyle.PRIMARY_TEXT);
         quickSyncBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                runSyncTodosWithDesktop(false);
-            }
+            @Override public void onClick(View v) { runSyncTodosWithDesktop(false); }
         });
         quickHeader.addView(quickSyncBtn);
         LinearLayout.LayoutParams qhlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        qhlp.setMargins(0, 0, 0, dp(8));
+        qhlp.setMargins(0, 0, 0, dp(10));
         listCard.addView(quickHeader, qhlp);
 
         todoAutoEvolveBanner = new TextView(this);
@@ -1972,16 +1871,16 @@ public final class SetupActivity extends Activity {
         ablp.setMargins(0, 0, 0, dp(8));
         listCard.addView(todoAutoEvolveBanner, ablp);
 
-        // Inline Quick-Add Row (no popup dialog needed)
+        // Frictionless Inline Quick-Add Row
         LinearLayout quickAddRow = new LinearLayout(this);
         quickAddRow.setOrientation(LinearLayout.HORIZONTAL);
         quickAddRow.setGravity(Gravity.CENTER_VERTICAL);
-        final EditText quickTodoInput = UiStyle.createStyledInput(this, "随手记一句（如「明天回电话」），自动归类同步…");
+        final EditText quickTodoInput = UiStyle.createStyledInput(this, "记一件待办（如「明天回电话」）…");
         quickTodoInput.setSingleLine(true);
         LinearLayout.LayoutParams qilp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         qilp.setMargins(0, 0, dp(8), 0);
         quickAddRow.addView(quickTodoInput, qilp);
-        Button quickAddBtn = UiStyle.createPrimaryButton(this, "记下");
+        Button quickAddBtn = UiStyle.createPrimaryButton(this, "＋ 记下");
         quickAddBtn.setMinHeight(dp(42));
         quickAddBtn.setMinimumHeight(dp(42));
         quickAddBtn.setPadding(dp(14), dp(6), dp(14), dp(8));
@@ -1989,7 +1888,12 @@ public final class SetupActivity extends Activity {
             @Override
             public void onClick(View v) {
                 String title = quickTodoInput.getText().toString().trim();
-                if (title.isEmpty()) return;
+                if (title.isEmpty()) {
+                    String defaultScope = "weekly".equals(selectedTodoFilter)
+                            ? EventQueue.TodoItem.SCOPE_WEEKLY : EventQueue.TodoItem.SCOPE_DAILY;
+                    showTodoEditDialog(null, defaultScope);
+                    return;
+                }
                 long nowMs = System.currentTimeMillis();
                 String today = SyncScheduler.todayDay(nowMs);
                 boolean isLaterHint = (title.contains("明天") || title.contains("后天") || title.contains("下周")
@@ -2033,8 +1937,44 @@ public final class SetupActivity extends Activity {
         quickAddRow.addView(quickAddBtn);
         LinearLayout.LayoutParams qarlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        qarlp.setMargins(0, 0, 0, dp(10));
+        qarlp.setMargins(0, 0, 0, dp(6));
         listCard.addView(quickAddRow, qarlp);
+
+        // Quick-prefix helper pills (1-tap Today / Tomorrow / Detailed Dialog)
+        LinearLayout quickHintRow = new LinearLayout(this);
+        quickHintRow.setOrientation(LinearLayout.HORIZONTAL);
+        quickHintRow.setGravity(Gravity.CENTER_VERTICAL);
+        String[][] quickTags = new String[][]{
+                {"今天 ", "☀ 今天"},
+                {"明天 ", "🌤 明天"},
+                {"下周 ", "📅 下周"}
+        };
+        for (final String[] qt : quickTags) {
+            TextView tagChip = makeVoiceMiniChip(qt[1], new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    String cur = quickTodoInput.getText().toString();
+                    if (!cur.startsWith(qt[0])) {
+                        quickTodoInput.setText(qt[0] + cur);
+                        quickTodoInput.setSelection(quickTodoInput.getText().length());
+                    }
+                    quickTodoInput.requestFocus();
+                }
+            });
+            quickHintRow.addView(tagChip);
+        }
+        TextView detailAddChip = makeVoiceMiniChip("✎ 详细新建", new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                String defaultScope = "weekly".equals(selectedTodoFilter)
+                        ? EventQueue.TodoItem.SCOPE_WEEKLY : EventQueue.TodoItem.SCOPE_DAILY;
+                showTodoEditDialog(null, defaultScope);
+            }
+        });
+        detailAddChip.setTextColor(UiStyle.PRIMARY_TEXT);
+        quickHintRow.addView(detailAddChip);
+        LinearLayout.LayoutParams qhrlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        qhrlp.setMargins(0, 0, 0, dp(10));
+        listCard.addView(quickHintRow, qhrlp);
 
         todoSuggestionsContainer = new LinearLayout(this);
         todoSuggestionsContainer.setOrientation(LinearLayout.VERTICAL);
@@ -2044,6 +1984,7 @@ public final class SetupActivity extends Activity {
         sgclp.setMargins(0, 0, 0, dp(10));
         listCard.addView(todoSuggestionsContainer, sgclp);
 
+        // 3-bucket Segmented Tabs (live counts updated in refreshTodoList)
         LinearLayout segRow = createSegmentedTrack();
         String[][] filters = new String[][]{
                 {"daily", "今天做"},
@@ -2081,14 +2022,117 @@ public final class SetupActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         todoScopeHeaderText = UiStyle.createSubtleText(this, "");
-        LinearLayout.LayoutParams shlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        shlp.setMargins(0, dp(10), 0, dp(6));
-        listCard.addView(todoScopeHeaderText, shlp);
+        todoScopeHeaderText.setVisibility(View.GONE);
+        listCard.addView(todoScopeHeaderText);
 
         todoListContainer = new LinearLayout(this);
         todoListContainer.setOrientation(LinearLayout.VERTICAL);
-        listCard.addView(todoListContainer);
+        LinearLayout.LayoutParams tllp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tllp.setMargins(0, dp(10), 0, 0);
+        listCard.addView(todoListContainer, tllp);
+
+        // Card 2 (Bottom, Collapsible): Advanced Daily Digest Lookback & Auto-Dynamic Settings
+        LinearLayout genCard = UiStyle.createCard(this);
+        LinearLayout advHeader = new LinearLayout(this);
+        advHeader.setOrientation(LinearLayout.HORIZONTAL);
+        advHeader.setGravity(Gravity.CENTER_VERTICAL);
+        advHeader.addView(UiStyle.createCardTitle(this, "智能梳理偏好与统计"),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        todoAdvancedToggleText = UiStyle.createPillBadge(this, "展开设置 ▾", UiStyle.BG_SUBTLE, UiStyle.TEXT_SECONDARY);
+        advHeader.addView(todoAdvancedToggleText);
+        genCard.addView(advHeader);
+
+        todoGenMetaText = UiStyle.createSubtleText(this, "");
+        LinearLayout.LayoutParams gmlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        gmlp.setMargins(0, dp(4), 0, 0);
+        genCard.addView(todoGenMetaText, gmlp);
+
+        todoAdvancedBody = new LinearLayout(this);
+        todoAdvancedBody.setOrientation(LinearLayout.VERTICAL);
+        todoAdvancedBody.setVisibility(View.GONE);
+
+        TextView rangeLabel = UiStyle.createSubtleText(this, "参考往日日报时间范围：");
+        LinearLayout.LayoutParams rllp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rllp.setMargins(0, dp(10), 0, 0);
+        todoAdvancedBody.addView(rangeLabel, rllp);
+
+        LinearLayout chipRow = createSegmentedTrack();
+        LinearLayout.LayoutParams crlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        crlp.setMargins(0, dp(6), 0, dp(10));
+        int[] lookbacks = new int[]{3, 7, 14, 30};
+        for (int i = 0; i < lookbacks.length; i++) {
+            final int days = lookbacks[i];
+            TextView chip = new TextView(this);
+            chip.setText("近 " + days + " 天");
+            chip.setGravity(Gravity.CENTER);
+            chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            chip.setPadding(dp(4), dp(7), dp(4), dp(7));
+            chip.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    AppConfig.get(SetupActivity.this).setTodoLookbackDays(days);
+                    updateTodoLookbackChips();
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            todoLookbackChips.put(days, chip);
+            chipRow.addView(chip, lp);
+        }
+        todoAdvancedBody.addView(chipRow, crlp);
+
+        LinearLayout dynRow = new LinearLayout(this);
+        dynRow.setOrientation(LinearLayout.HORIZONTAL);
+        dynRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout dynCol = new LinearLayout(this);
+        dynCol.setOrientation(LinearLayout.VERTICAL);
+        TextView dynTitle = new TextView(this);
+        dynTitle.setText("手机端自动动态更新待办");
+        dynTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        dynTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        dynTitle.setTextColor(UiStyle.TEXT_PRIMARY);
+        dynCol.addView(dynTitle);
+        dynCol.addView(UiStyle.createSubtleText(this, "默认关闭（推荐由电脑端单脑去重并推送到建议箱）"));
+        dynRow.addView(dynCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Switch dynSwitch = new Switch(this);
+        UiStyle.styleSwitch(this, dynSwitch);
+        dynSwitch.setChecked(AppConfig.get(this).isAutoDynamicTodoEnabled());
+        dynSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                AppConfig.get(SetupActivity.this).setAutoDynamicTodoEnabled(isChecked);
+                if (isChecked) {
+                    TodoPlanner.triggerDynamicRefreshThrottledAsync(SetupActivity.this, new Runnable() {
+                        @Override public void run() { refreshStatus(); }
+                    });
+                }
+            }
+        });
+        dynRow.addView(dynSwitch);
+        LinearLayout.LayoutParams drlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        drlp.setMargins(0, 0, 0, dp(10));
+        todoAdvancedBody.addView(dynRow, drlp);
+
+        generateTodoBtn = UiStyle.createPrimaryButton(this, "结合当前记录与电脑知识库深度梳理");
+        generateTodoBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { runGenerateTodos(); }
+        });
+        busyLockButtons.add(generateTodoBtn);
+        todoAdvancedBody.addView(generateTodoBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        genCard.addView(todoAdvancedBody);
+
+        advHeader.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                boolean open = todoAdvancedBody.getVisibility() != View.VISIBLE;
+                todoAdvancedBody.setVisibility(open ? View.VISIBLE : View.GONE);
+                todoAdvancedToggleText.setText(open ? "收起 ▴" : "展开设置 ▾");
+            }
+        });
 
         root.addView(listCard, UiStyle.cardParams(this));
         root.addView(genCard, UiStyle.cardParams(this));
@@ -3645,6 +3689,10 @@ public final class SetupActivity extends Activity {
         } else if (requestCode == REQ_PICK_AUDIO_IMPORT) {
             if (resultCode == RESULT_OK && data != null && data.getData() != null) {
                 importExternalAudioUri(data.getData());
+            }
+        } else if (requestCode == REQ_PICK_VOICEPRINT_IMPORT) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                importVoiceprintFromUri(data.getData(), null);
             }
         } else if (requestCode == REQ_PICK_HEALTH_IMAGES) {
             if (resultCode != RESULT_OK || data == null) return;
@@ -6441,7 +6489,16 @@ public final class SetupActivity extends Activity {
                 if (!isDoneItem && !isLaterItem) list.add(t);
             }
         }
-        todoScopeHeaderText.setText("今天做 " + todayCnt + " · 以后/等待 " + laterCnt + " · 已完成 " + doneCnt2 + "（右滑完成 · 左滑移到以后）");
+        TextView dailyTabTv = todoFilterBtns.get("daily");
+        if (dailyTabTv != null) dailyTabTv.setText("今天做 (" + todayCnt + ")");
+        TextView weeklyTabTv = todoFilterBtns.get("weekly");
+        if (weeklyTabTv != null) weeklyTabTv.setText("以后 / 等待 (" + laterCnt + ")");
+        TextView histTabTv = todoFilterBtns.get("history");
+        if (histTabTv != null) histTabTv.setText("已完成 (" + doneCnt2 + ")");
+        if (todoHeroSubText != null) {
+            todoHeroSubText.setText("今日 " + todayCnt + " 项 · 待办共 " + (todayCnt + laterCnt) + " 项 · 点击内容编辑 · 右滑完成");
+        }
+        todoScopeHeaderText.setText("今天做 " + todayCnt + " · 以后/等待 " + laterCnt + " · 已完成 " + doneCnt2);
 
         todoListContainer.removeAllViews();
         if (list.isEmpty()) {
@@ -6487,36 +6544,39 @@ public final class SetupActivity extends Activity {
         final boolean capActive = "active".equals(selectedTodoStatusFilter) && !expandAllActiveTodos;
         final int renderLimit = capActive ? Math.min(FOCUS_TODO_LIMIT, list.size()) : list.size();
         for (int i = 0; i < renderLimit; i++) {
-            if (i > 0) todoListContainer.addView(UiStyle.createHairline(this, 6, 6));
             final EventQueue.TodoItem item = list.get(i);
             final boolean isTerminal = EventQueue.TodoItem.isTerminal(item.status);
+            final boolean isDoneCheck = EventQueue.TodoItem.isCompleted(item.status);
 
             LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.VERTICAL);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(12), dp(11), dp(10), dp(11));
+            row.setBackground(UiStyle.rippleRounded(
+                    this,
+                    isTerminal ? UiStyle.BG_SUBTLE : UiStyle.BG_CARD,
+                    UiStyle.BORDER, 1, 14, UiStyle.PRIMARY_RIPPLE));
 
-            LinearLayout top = new LinearLayout(this);
-            top.setOrientation(LinearLayout.HORIZONTAL);
-            top.setGravity(Gravity.TOP);
-
-            CheckBox quickCb = new CheckBox(this);
-            quickCb.setOnCheckedChangeListener(null);
-            quickCb.setChecked(EventQueue.TodoItem.isCompleted(item.status));
-            quickCb.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            // Custom warm-paper circular checkbox (replaces native CheckBox)
+            TextView circleCheck = UiStyle.createCircleCheck(this, isDoneCheck, new View.OnClickListener() {
                 @Override
-                public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                public void onClick(View v) {
+                    boolean nextDone = !isDoneCheck;
                     EventQueue.get(SetupActivity.this).setTodoStatus(
                             item.id,
-                            isChecked
+                            nextDone
                                     ? EventQueue.TodoItem.STATUS_COMPLETED
                                     : EventQueue.TodoItem.STATUS_IN_PROGRESS);
                     refreshStatus();
                     runSyncTodosWithDesktop(true);
-                    refreshTodayDigestAsync(isChecked ? "已完成并同步电脑" : "已恢复为进行中并同步");
+                    refreshTodayDigestAsync(nextDone ? "已完成并同步电脑" : "已恢复为进行中并同步");
                 }
             });
-            top.addView(quickCb);
+            LinearLayout.LayoutParams cblp = new LinearLayout.LayoutParams(dp(26), dp(26));
+            cblp.setMargins(0, 0, dp(10), 0);
+            row.addView(circleCheck, cblp);
 
-            // Clean 3-state model: no 7-state dropdown clutter; swipe right=done, swipe left=later
+            // Clean 3-state swipe gestures (right=done, left=defer/archive)
             final boolean isLaterBucket = !isTerminal && (
                     EventQueue.TodoItem.STATUS_NOT_STARTED.equals(EventQueue.TodoItem.normalizeStatus(item.status))
                             || EventQueue.TodoItem.STATUS_PENDING_CONFIRM.equals(EventQueue.TodoItem.normalizeStatus(item.status)));
@@ -6534,14 +6594,12 @@ public final class SetupActivity extends Activity {
                         float dy = Math.abs(ev.getRawY() - touchDown[1]);
                         if (Math.abs(dx) > swipeThresholdPx && Math.abs(dx) > dy * 1.6f) {
                             if (dx > 0) {
-                                // Swipe Right -> Complete
                                 EventQueue.get(SetupActivity.this).setTodoStatus(
                                         item.id, EventQueue.TodoItem.STATUS_COMPLETED);
                                 refreshStatus();
                                 runSyncTodosWithDesktop(true);
                                 Toast.makeText(SetupActivity.this, "右滑已完成 ✓", Toast.LENGTH_SHORT).show();
                             } else {
-                                // Swipe Left -> Move to Later (or archive if already Later)
                                 String nextSt = isLaterBucket
                                         ? EventQueue.TodoItem.STATUS_CLOSED_UNNECESSARY
                                         : EventQueue.TodoItem.STATUS_NOT_STARTED;
@@ -6559,11 +6617,15 @@ public final class SetupActivity extends Activity {
                 }
             });
 
+            // Center text column — tap anywhere to edit/manage
             LinearLayout col = new LinearLayout(this);
             col.setOrientation(LinearLayout.VERTICAL);
+            col.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { showTodoEditDialog(item, item.scope); }
+            });
             TextView titleTv = new TextView(this);
             titleTv.setText(item.title);
-            titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+            titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.2f);
             titleTv.setTypeface(Typeface.DEFAULT_BOLD);
             titleTv.setTextColor(isTerminal ? UiStyle.TEXT_MUTED : UiStyle.TEXT_PRIMARY);
             if (isTerminal) {
@@ -6573,6 +6635,8 @@ public final class SetupActivity extends Activity {
 
             if (!item.note.isEmpty()) {
                 TextView noteTv = UiStyle.createSubtleText(this, item.note);
+                noteTv.setMaxLines(2);
+                noteTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                 nlp.setMargins(0, dp(2), 0, 0);
@@ -6582,32 +6646,20 @@ public final class SetupActivity extends Activity {
             String originText = EventQueue.TodoItem.ORIGIN_MANUAL.equals(item.origin)
                     ? "手动"
                     : (EventQueue.TodoItem.ORIGIN_DESKTOP.equals(item.origin) ? "电脑同步" : "日报提炼");
-            String srcMeta = originText + " · " + item.targetKey
-                    + (item.sourceDays.isEmpty() ? "" : (" · " + item.sourceDays));
-            TextView srcTv = UiStyle.createSubtleText(this, srcMeta);
-            srcTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            TextView srcTv = UiStyle.createSubtleText(this, originText + " · " + item.targetKey);
+            srcTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
             srcTv.setTextColor(UiStyle.TEXT_MUTED);
             LinearLayout.LayoutParams srlp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            srlp.setMargins(0, dp(2), 0, 0);
+            srlp.setMargins(0, dp(3), 0, 0);
             col.addView(srcTv, srlp);
 
-            top.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            row.addView(top);
+            row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-            LinearLayout actRow = new LinearLayout(this);
-            actRow.setOrientation(LinearLayout.HORIZONTAL);
-            actRow.setGravity(Gravity.END);
-            LinearLayout.LayoutParams arlp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            arlp.setMargins(0, dp(4), 0, 0);
-
+            // Single clean right-side quick action pill (no 3-button clutter)
             if (!isTerminal) {
-                Button moveBtn = UiStyle.createChipButton(this, isLaterBucket ? "↑ 今天" : "→ 以后");
-                moveBtn.setTextColor(UiStyle.PRIMARY_TEXT);
-                moveBtn.setOnClickListener(new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
+                TextView movePill = makeVoiceMiniChip(isLaterBucket ? "↑今天" : "→以后", new View.OnClickListener() {
+                    @Override public void onClick(View v) {
                         EventQueue.get(SetupActivity.this).setTodoStatus(
                                 item.id,
                                 isLaterBucket
@@ -6617,46 +6669,30 @@ public final class SetupActivity extends Activity {
                         runSyncTodosWithDesktop(true);
                     }
                 });
+                movePill.setTextColor(UiStyle.PRIMARY_TEXT);
                 LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                mlp.setMargins(0, 0, dp(6), 0);
-                actRow.addView(moveBtn, mlp);
-            }
-
-            Button editBtn = UiStyle.createChipButton(this, "编辑");
-            editBtn.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    showTodoEditDialog(item, item.scope);
-                }
-            });
-            actRow.addView(editBtn);
-
-            Button delBtn = UiStyle.createChipButton(this, isTerminal ? "彻底清除" : "非必要结束");
-            delBtn.setTextColor(UiStyle.ERR_TEXT);
-            delBtn.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    if (isTerminal) {
+                mlp.setMargins(dp(8), 0, 0, 0);
+                row.addView(movePill, mlp);
+            } else {
+                TextView delPill = makeVoiceMiniChip("清除", new View.OnClickListener() {
+                    @Override public void onClick(View v) {
                         EventQueue.get(SetupActivity.this).deleteTodoPermanent(item.id);
                         refreshStatus();
                         refreshTodayDigestAsync("已彻底清除待办");
-                    } else {
-                        EventQueue.get(SetupActivity.this).setTodoStatus(
-                                item.id, EventQueue.TodoItem.STATUS_CLOSED_UNNECESSARY);
-                        refreshStatus();
-                        refreshTodayDigestAsync("已标记为已结束（非必要）");
-                        runSyncTodosWithDesktop(true);
                     }
-                }
-            });
-            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            dlp.setMargins(dp(6), 0, 0, 0);
-            actRow.addView(delBtn, dlp);
+                });
+                delPill.setTextColor(UiStyle.ERR_TEXT);
+                LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                dlp.setMargins(dp(8), 0, 0, 0);
+                row.addView(delPill, dlp);
+            }
 
-            row.addView(actRow, arlp);
-            todoListContainer.addView(row);
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rlp.setMargins(0, 0, 0, dp(8));
+            todoListContainer.addView(row, rlp);
         }
 
         if ("active".equals(selectedTodoStatusFilter) && list.size() > FOCUS_TODO_LIMIT) {
@@ -7831,11 +7867,13 @@ public final class SetupActivity extends Activity {
                         updateVoiceUi();
                     }
                 }), lh1);
-        voiceTopicBtn = UiStyle.createTonalButton(this, "🎯 专题录音");
-        voiceTopicBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { onToggleVoiceTopic(); }
-        });
-        gridRow1.addView(voiceTopicBtn, lh2);
+        LinearLayout topicTile = UiStyle.createActionTile(
+                this, "🎯", "专题录音", UiStyle.BG_SUBTLE, UiStyle.TEXT_PRIMARY,
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) { onToggleVoiceTopic(); }
+                });
+        voiceTopicTileLabel = (TextView) topicTile.getChildAt(0);
+        gridRow1.addView(topicTile, lh2);
         heroCard.addView(gridRow1, gr1p);
 
         LinearLayout gridRow2 = new LinearLayout(this);
@@ -7897,6 +7935,47 @@ public final class SetupActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         mrlp.setMargins(0, 0, 0, dp(12));
         root.addView(modelRow, mrlp);
+
+        // Card 2.5: 24-Hour Voice Activity Canvas Chart + KPI Strip
+        LinearLayout chartCard = UiStyle.createCard(this);
+        LinearLayout chartHead = new LinearLayout(this);
+        chartHead.setOrientation(LinearLayout.HORIZONTAL);
+        chartHead.setGravity(Gravity.CENTER_VERTICAL);
+        chartHead.addView(UiStyle.createCardTitle(this, "今日语音活跃分布"),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        voiceChartMetaText = UiStyle.createSubtleText(this, "24 小时时段");
+        voiceChartMetaText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        chartHead.addView(voiceChartMetaText);
+        chartCard.addView(chartHead);
+
+        LinearLayout statRow = new LinearLayout(this);
+        statRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams statRowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        statRowLp.setMargins(0, dp(8), 0, dp(10));
+        LinearLayout.LayoutParams sChipLp1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        sChipLp1.setMargins(0, 0, dp(5), 0);
+        LinearLayout.LayoutParams sChipLp2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        sChipLp2.setMargins(dp(3), 0, dp(3), 0);
+        LinearLayout.LayoutParams sChipLp3 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        sChipLp3.setMargins(dp(5), 0, 0, 0);
+
+        LinearLayout stat1 = UiStyle.createStatChip(this, "0 段", "已录片段", UiStyle.PRIMARY_SOFT, UiStyle.PRIMARY_TEXT);
+        voiceStatSegments = (TextView) stat1.getChildAt(0);
+        LinearLayout stat2 = UiStyle.createStatChip(this, "0 分", "语音时长", UiStyle.ACCENT_PHOTO_BG, UiStyle.ACCENT_PHOTO);
+        voiceStatMinutes = (TextView) stat2.getChildAt(0);
+        LinearLayout stat3 = UiStyle.createStatChip(this, "0 人", "已认人物", UiStyle.OK_BG, UiStyle.OK_TEXT);
+        voiceStatSpeakers = (TextView) stat3.getChildAt(0);
+        statRow.addView(stat1, sChipLp1);
+        statRow.addView(stat2, sChipLp2);
+        statRow.addView(stat3, sChipLp3);
+        chartCard.addView(statRow, statRowLp);
+
+        voiceHourlyChart = new VoiceChartView(this, VoiceChartView.MODE_HOURLY_ACTIVITY);
+        voiceHourlyChart.setBackground(UiStyle.rounded(this, UiStyle.BG_SUBTLE, UiStyle.BORDER, 1, 12));
+        chartCard.addView(voiceHourlyChart, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(104)));
+        root.addView(chartCard, UiStyle.cardParams(this));
 
         // Card 3: Cross-day transcript timeline with search & speaker recognition
         LinearLayout timelineCard = UiStyle.createCard(this);
@@ -8039,19 +8118,27 @@ public final class SetupActivity extends Activity {
     }
 
     private void confirmWipeRecentVoice() {
-        new AlertDialog.Builder(this)
-                .setTitle("抹除最近 5 分钟录音")
-                .setMessage("将永久删除最近 5 分钟内的原音频和转写文字，确认继续？")
-                .setPositiveButton("确认抹除", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        int removed = VoiceStore.deleteRecentMinutes(SetupActivity.this, 5);
-                        Toast.makeText(SetupActivity.this, "已彻底抹除 " + removed + " 段录音", Toast.LENGTH_SHORT).show();
-                        updateVoiceUi();
-                    }
-                })
-                .setNegativeButton("取消", null)
-                .show();
+        LinearLayout card = UiStyle.createDialogCard(this, "抹除最近 5 分钟录音", "隐私保护");
+        final android.app.AlertDialog[] holder = new android.app.AlertDialog[1];
+        TextView msg = makeVoiceBodyText("将永久删除最近 5 分钟内的原音频和转写文字，删除后不可恢复。");
+        msg.setTextColor(UiStyle.TEXT_SECONDARY);
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mlp.setMargins(0, 0, 0, dp(14));
+        card.addView(msg, mlp);
+        Button okBtn = UiStyle.createPrimaryButton(this, "确认彻底抹除");
+        okBtn.setBackground(UiStyle.rippleRounded(this, UiStyle.ERR_TEXT, 0, 0, 12, UiStyle.PRIMARY_RIPPLE));
+        okBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                int removed = VoiceStore.deleteRecentMinutes(SetupActivity.this, 5);
+                Toast.makeText(SetupActivity.this, "已彻底抹除 " + removed + " 段录音", Toast.LENGTH_SHORT).show();
+                updateVoiceUi();
+                if (holder[0] != null) holder[0].dismiss();
+            }
+        });
+        card.addView(okBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        holder[0] = UiStyle.showCardDialog(this, card);
     }
 
     private void runVoiceSummaryAndSyncNow() {
@@ -8085,9 +8172,12 @@ public final class SetupActivity extends Activity {
         List<VoiceStore.Segment> segments = (voiceSearchQuery != null && !voiceSearchQuery.isEmpty())
                 ? VoiceStore.searchSegments(this, voiceSearchQuery)
                 : VoiceStore.loadSegments(this, selectedVoiceDay);
+        String activeTopicNow = VoiceCaptureService.getActiveTopic();
+        if (voiceTopicTileLabel != null) {
+            voiceTopicTileLabel.setText(activeTopicNow.isEmpty() ? "🎯 专题录音" : ("⏹ 结束：" + activeTopicNow));
+        }
         if (voiceTopicBtn != null) {
-            String topic = VoiceCaptureService.getActiveTopic();
-            voiceTopicBtn.setText(topic.isEmpty() ? "🎯 开启专题录音" : ("结束专题：" + topic));
+            voiceTopicBtn.setText(activeTopicNow.isEmpty() ? "🎯 开启专题录音" : ("结束专题：" + activeTopicNow));
         }
         refreshSettingsHealthBar();
         int doneCnt = 0;
@@ -8136,6 +8226,39 @@ public final class SetupActivity extends Activity {
             }
         }
 
+        // Update 24-hour activity chart & KPI stat strip
+        int[] hourly = new int[24];
+        long totalMs = 0L;
+        java.util.Set<String> spkSet = new java.util.HashSet<String>();
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        for (VoiceStore.Segment seg : segments) {
+            totalMs += Math.max(0L, seg.durationMs);
+            if (seg.speaker != null && !seg.speaker.trim().isEmpty()) {
+                spkSet.add(seg.speaker.trim());
+            }
+            if (seg.timestampMs > 0L) {
+                cal.setTimeInMillis(seg.timestampMs);
+                int hr = cal.get(java.util.Calendar.HOUR_OF_DAY);
+                if (hr >= 0 && hr < 24) hourly[hr]++;
+            }
+        }
+        if (voiceStatSegments != null) voiceStatSegments.setText(segments.size() + " 段");
+        if (voiceStatMinutes != null) {
+            long mins = (totalMs + 30_000L) / 60_000L;
+            if (mins == 0 && totalMs > 0) voiceStatMinutes.setText("<1 分");
+            else voiceStatMinutes.setText(mins + " 分");
+        }
+        if (voiceStatSpeakers != null) {
+            int knownPeople = VoiceprintStore.listSpeakerNames(this).size();
+            voiceStatSpeakers.setText(Math.max(spkSet.size(), knownPeople) + " 人");
+        }
+        if (voiceHourlyChart != null) {
+            voiceHourlyChart.setValues(hourly, "开启收音后自动绘制 24 小时活跃图");
+        }
+        if (voiceChartMetaText != null) {
+            voiceChartMetaText.setText(selectedVoiceDay.equals(today) ? "今日 24 小时" : (selectedVoiceDay + " 分布"));
+        }
+
         renderVoiceTimeline(selectedVoiceDay, segments);
     }
 
@@ -8143,33 +8266,59 @@ public final class SetupActivity extends Activity {
         if (voiceTimelineContainer == null) return;
         voiceTimelineContainer.removeAllViews();
         if (segments == null || segments.isEmpty()) {
-            voiceTimelineContainer.addView(UiStyle.createSubtleText(this,
-                    "今日暂无语音片段。先下载本地离线模型，点击「开启全天收音」后说话即可自动记录。"));
+            voiceTimelineContainer.addView(UiStyle.createEmptyState(
+                    this, "暂无语音片段", "先下载本机离线模型，开启全天收音或点「导入音频」即可开始记录。"));
             return;
         }
         int shown = 0;
-        for (int i = segments.size() - 1; i >= 0 && shown < 25; i--) {
+        for (int i = segments.size() - 1; i >= 0 && shown < 30; i--) {
             final VoiceStore.Segment seg = segments.get(i);
             shown++;
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.VERTICAL);
-            row.setPadding(dp(10), dp(8), dp(10), dp(8));
-            row.setBackground(UiStyle.rounded(this, UiStyle.BG_SUBTLE, UiStyle.BORDER, 1, 10));
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setPadding(dp(12), dp(10), dp(12), dp(10));
+            card.setBackground(UiStyle.rounded(
+                    this,
+                    seg.pinned ? UiStyle.PRIMARY_SOFT : UiStyle.BG_SUBTLE,
+                    seg.pinned ? UiStyle.PRIMARY_BORDER : UiStyle.BORDER,
+                    1, 14));
+
+            // Top row: Circular Speaker Avatar + Clock/Duration/Tags
+            LinearLayout headRow = new LinearLayout(this);
+            headRow.setOrientation(LinearLayout.HORIZONTAL);
+            headRow.setGravity(Gravity.CENTER_VERTICAL);
+
+            boolean hasSpk = seg.speaker != null && !seg.speaker.trim().isEmpty();
+            String avatarChar = hasSpk ? seg.speaker.trim().substring(0, 1) : (seg.mediaPlayback ? "📺" : "🎙");
+            TextView avatar = new TextView(this);
+            avatar.setText(avatarChar);
+            avatar.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+            avatar.setTypeface(Typeface.DEFAULT_BOLD);
+            avatar.setGravity(Gravity.CENTER);
+            avatar.setTextColor(hasSpk ? 0xFFFFFFFF : UiStyle.TEXT_SECONDARY);
+            avatar.setBackground(UiStyle.rounded(
+                    this,
+                    hasSpk ? ("我".equals(seg.speaker.trim()) ? UiStyle.PRIMARY : UiStyle.OK_TEXT) : UiStyle.BG_CARD,
+                    hasSpk ? 0 : UiStyle.BORDER, hasSpk ? 0 : 1, 13));
+            LinearLayout.LayoutParams avlp = new LinearLayout.LayoutParams(dp(26), dp(26));
+            avlp.setMargins(0, 0, dp(8), 0);
+            headRow.addView(avatar, avlp);
 
             int sec = Math.max(1, (seg.durationMs + 500) / 1000);
-            String speakerTag = (seg.speaker != null && !seg.speaker.isEmpty()) ? (" · 👤" + seg.speaker) : "";
-            String mediaTag = seg.mediaPlayback ? " · 📺外放" : "";
-            String topicTag = (seg.topic != null && !seg.topic.isEmpty()) ? (" · 🎯" + seg.topic) : "";
             String dayPrefix = (voiceSearchQuery != null && !voiceSearchQuery.isEmpty() && seg.day != null && !seg.day.isEmpty())
                     ? (seg.day + " ") : "";
-            String meta = dayPrefix + VoiceStore.formatClockTime(seg.timestampMs) + " · " + sec + "s"
-                    + speakerTag + topicTag + mediaTag
-                    + (seg.pinned ? " · 📌重点" : "")
-                    + (seg.starred ? " · ★标星" : "")
-                    + (seg.edited ? " · 已修正" : "");
-            TextView metaTv = UiStyle.createSubtleText(this, meta);
+            StringBuilder meta = new StringBuilder();
+            if (hasSpk) meta.append(seg.speaker.trim()).append(" · ");
+            meta.append(dayPrefix).append(VoiceStore.formatClockTime(seg.timestampMs)).append(" · ").append(sec).append("s");
+            if (seg.topic != null && !seg.topic.isEmpty()) meta.append(" · 🎯").append(seg.topic);
+            if (seg.mediaPlayback) meta.append(" · 📺外放");
+            if (seg.pinned) meta.append(" · 📌重点");
+            if (seg.starred) meta.append(" · ★");
+            if (seg.edited) meta.append(" · 已修正");
+            TextView metaTv = UiStyle.createSubtleText(this, meta.toString());
             metaTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-            row.addView(metaTv);
+            headRow.addView(metaTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            card.addView(headRow);
 
             String displayTxt;
             if (VoiceStore.STATUS_DONE.equals(seg.status)) {
@@ -8177,59 +8326,53 @@ public final class SetupActivity extends Activity {
             } else if (VoiceStore.STATUS_ERROR.equals(seg.status)) {
                 displayTxt = "（待重试：" + seg.errorMsg + "）";
             } else {
-                displayTxt = "（正在转写...）";
+                displayTxt = "（正在离线转写...）";
             }
             TextView bodyTv = makeVoiceBodyText(displayTxt);
+            bodyTv.setLineSpacing(dp(2), 1f);
             LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            blp.setMargins(0, dp(3), 0, dp(6));
-            row.addView(bodyTv, blp);
+            blp.setMargins(0, dp(6), 0, dp(8));
+            card.addView(bodyTv, blp);
 
             LinearLayout actions = new LinearLayout(this);
             actions.setOrientation(LinearLayout.HORIZONTAL);
             if (seg.audioPath != null && !seg.audioPath.isEmpty() && new java.io.File(seg.audioPath).isFile()) {
-                actions.addView(makeVoiceMiniChip("▶ 回听", new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        playVoiceClip(seg.audioPath);
-                    }
-                }));
+                TextView playChip = makeVoiceMiniChip("▶ 回听", new View.OnClickListener() {
+                    @Override public void onClick(View v) { playVoiceClip(seg.audioPath); }
+                });
+                playChip.setTextColor(UiStyle.PRIMARY_TEXT);
+                actions.addView(playChip);
             }
             final String segDay = (seg.day != null && !seg.day.isEmpty()) ? seg.day : day;
             actions.addView(makeVoiceMiniChip(
-                    (seg.speaker != null && !seg.speaker.isEmpty()) ? ("👤" + seg.speaker) : "👤认人",
+                    hasSpk ? ("👤 " + seg.speaker.trim()) : "👤 认人",
                     new View.OnClickListener() {
-                        @Override
-                        public void onClick(View v) {
-                            showAssignSpeakerDialog(segDay, seg);
-                        }
+                        @Override public void onClick(View v) { showAssignSpeakerDialog(segDay, seg); }
                     }));
             actions.addView(makeVoiceMiniChip("改字", new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    showEditVoiceTextDialog(day, seg);
-                }
+                @Override public void onClick(View v) { showEditVoiceTextDialog(segDay, seg); }
             }));
-            actions.addView(makeVoiceMiniChip(seg.starred ? "取消★" : "★标星", new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    VoiceStore.toggleStar(SetupActivity.this, day, seg.id);
+            actions.addView(makeVoiceMiniChip(seg.starred ? "★已标" : "☆标星", new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    VoiceStore.toggleStar(SetupActivity.this, segDay, seg.id);
                     updateVoiceUi();
                 }
             }));
-            actions.addView(makeVoiceMiniChip("删除", new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    VoiceStore.deleteSegment(SetupActivity.this, day, seg.id);
+            TextView delChip = makeVoiceMiniChip("删除", new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    VoiceStore.deleteSegment(SetupActivity.this, segDay, seg.id);
                     updateVoiceUi();
                 }
-            }));
-            row.addView(actions);
+            });
+            delChip.setTextColor(UiStyle.ERR_TEXT);
+            actions.addView(delChip);
+            card.addView(actions);
 
             LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            rlp.setMargins(0, 0, 0, dp(8));
-            voiceTimelineContainer.addView(row, rlp);
+            rlp.setMargins(0, 0, 0, dp(9));
+            voiceTimelineContainer.addView(card, rlp);
         }
     }
 
@@ -8239,7 +8382,7 @@ public final class SetupActivity extends Activity {
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         tv.setTextColor(UiStyle.TEXT_PRIMARY);
         tv.setPadding(dp(8), dp(4), dp(8), dp(4));
-        tv.setBackground(UiStyle.rounded(this, UiStyle.BG_CARD, UiStyle.BORDER, 1, 8));
+        tv.setBackground(UiStyle.rippleRounded(this, UiStyle.BG_CARD, UiStyle.BORDER, 1, 9, UiStyle.PRIMARY_RIPPLE));
         tv.setOnClickListener(listener);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -8465,73 +8608,199 @@ public final class SetupActivity extends Activity {
 
     private void showVoiceprintManagerDialog() {
         final List<VoiceprintStore.SpeakerProfile> profiles = VoiceprintStore.loadProfiles(this);
+        LinearLayout card = UiStyle.createDialogCard(
+                this, "本机人物声纹库", profiles.size() + " 位人物");
+        final android.app.AlertDialog[] holder = new android.app.AlertDialog[1];
+
+        Button importBtn = UiStyle.createPrimaryButton(this, "📥 导入声纹（支持 .zip 压缩包）");
+        importBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (holder[0] != null) holder[0].dismiss();
+                launchVoiceprintImportPicker();
+            }
+        });
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ilp.setMargins(0, 0, 0, dp(10));
+        card.addView(importBtn, ilp);
+
         if (profiles.isEmpty()) {
-            new AlertDialog.Builder(this)
-                    .setTitle("本机人物声纹库")
-                    .setMessage("还没有已学习的声纹。\n\n使用方法：在下方原话时间轴里，点击任意一段语音的「👤认人」，选择「我」或输入人名，系统会自动用 CAM++ 提取并记住该人物声纹（每人记录 2–3 段后识别非常准）。")
-                    .setPositiveButton("知道了", null)
-                    .show();
+            card.addView(UiStyle.createEmptyState(
+                    this,
+                    "还没有已学习的声纹",
+                    "可点击上方「导入声纹」直接导入 .zip 声纹包；或在原话时间轴里点「👤 认人」，系统会自动用 CAM++ 学习该人物声纹。"));
+            holder[0] = UiStyle.showCardDialog(this, card);
             return;
         }
-        final String[] items = new String[profiles.size()];
-        for (int i = 0; i < profiles.size(); i++) {
-            VoiceprintStore.SpeakerProfile p = profiles.get(i);
-            items[i] = "👤 " + p.name + "（已学习 " + p.embeddings.size() + " 条声纹样本）";
+
+        LinearLayout listBox = new LinearLayout(this);
+        listBox.setOrientation(LinearLayout.VERTICAL);
+        for (final VoiceprintStore.SpeakerProfile prof : profiles) {
+            LinearLayout row = UiStyle.createSettingsCategoryRow(
+                    this, "👤", UiStyle.PRIMARY_SOFT,
+                    prof.name,
+                    "已学习 " + prof.embeddings.size() + " 条声纹特征向量",
+                    "管理", true,
+                    new View.OnClickListener() {
+                        @Override public void onClick(View v) {
+                            if (holder[0] != null) holder[0].dismiss();
+                            showEditSpeakerProfileDialog(prof.name);
+                        }
+                    });
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rlp.setMargins(0, 0, 0, dp(8));
+            listBox.addView(row, rlp);
         }
-        new AlertDialog.Builder(this)
-                .setTitle("本机人物声纹库（点击可改名或删除）")
-                .setItems(items, new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, final int which) {
-                        final String oldName = profiles.get(which).name;
-                        final EditText et = new EditText(SetupActivity.this);
-                        et.setText(oldName);
-                        new AlertDialog.Builder(SetupActivity.this)
-                                .setTitle("管理人物：" + oldName)
-                                .setView(et)
-                                .setPositiveButton("保存新名称", new DialogInterface.OnClickListener() {
-                                    @Override
-                                    public void onClick(DialogInterface d, int w) {
-                                        String nn = et.getText().toString().trim();
-                                        if (!nn.isEmpty() && !nn.equals(oldName)) {
-                                            VoiceprintStore.renameSpeaker(SetupActivity.this, oldName, nn);
-                                            Toast.makeText(SetupActivity.this, "已改名为：" + nn, Toast.LENGTH_SHORT).show();
-                                        }
-                                    }
-                                })
-                                .setNegativeButton("删除该人物", new DialogInterface.OnClickListener() {
-                                    @Override
-                                    public void onClick(DialogInterface d, int w) {
-                                        VoiceprintStore.deleteSpeaker(SetupActivity.this, oldName);
-                                        Toast.makeText(SetupActivity.this, "已删除人物声纹：" + oldName, Toast.LENGTH_SHORT).show();
-                                    }
-                                })
-                                .setNeutralButton("取消", null)
-                                .show();
-                    }
-                })
-                .setPositiveButton("关闭", null)
-                .show();
+        ScrollView sv = new ScrollView(this);
+        sv.addView(listBox);
+        card.addView(sv, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.min(dp(280), dp(72 * profiles.size() + 12))));
+        holder[0] = UiStyle.showCardDialog(this, card);
+    }
+
+    private void showEditSpeakerProfileDialog(final String oldName) {
+        LinearLayout card = UiStyle.createDialogCard(this, "管理人物声纹", oldName);
+        final android.app.AlertDialog[] holder = new android.app.AlertDialog[1];
+        final EditText et = UiStyle.createStyledInput(this, "输入新的人物名称");
+        et.setText(oldName);
+        et.setSingleLine(true);
+        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        elp.setMargins(0, 0, 0, dp(12));
+        card.addView(et, elp);
+
+        Button saveBtn = UiStyle.createPrimaryButton(this, "保存新名称");
+        saveBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                String nn = et.getText().toString().trim();
+                if (!nn.isEmpty() && !nn.equals(oldName)) {
+                    VoiceprintStore.renameSpeaker(SetupActivity.this, oldName, nn);
+                    Toast.makeText(SetupActivity.this, "已改名为：" + nn, Toast.LENGTH_SHORT).show();
+                    updateVoiceUi();
+                }
+                if (holder[0] != null) holder[0].dismiss();
+            }
+        });
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.setMargins(0, 0, 0, dp(8));
+        card.addView(saveBtn, slp);
+
+        Button delBtn = UiStyle.createTonalButton(this, "删除该人物声纹");
+        delBtn.setTextColor(UiStyle.ERR_TEXT);
+        delBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                VoiceprintStore.deleteSpeaker(SetupActivity.this, oldName);
+                Toast.makeText(SetupActivity.this, "已删除人物声纹：" + oldName, Toast.LENGTH_SHORT).show();
+                updateVoiceUi();
+                if (holder[0] != null) holder[0].dismiss();
+            }
+        });
+        card.addView(delBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        holder[0] = UiStyle.showCardDialog(this, card);
     }
 
     private void showVoiceHotwordsDialog() {
-        final EditText et = new EditText(this);
-        et.setMinLines(4);
+        LinearLayout card = UiStyle.createDialogCard(this, "热词与同音纠错", "转写后自动替换");
+        final android.app.AlertDialog[] holder = new android.app.AlertDialog[1];
+        final EditText et = UiStyle.createStyledInput(this, "每行一条，例如：
+套声=涛声
+阿克迈=ArkMind");
+        et.setMinLines(5);
         et.setGravity(Gravity.TOP | Gravity.START);
-        et.setHint("每行一条替换规则，例如：\n套声=涛声\n阿克迈=ArkMind");
         et.setText(AppConfig.get(this).getVoiceHotwords());
-        new AlertDialog.Builder(this)
-                .setTitle("热词与同音纠错（转写后自动替换）")
-                .setView(et)
-                .setPositiveButton("保存规则", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        AppConfig.get(SetupActivity.this).setVoiceHotwords(et.getText().toString());
-                        Toast.makeText(SetupActivity.this, "已保存热词纠错规则", Toast.LENGTH_SHORT).show();
+        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        elp.setMargins(0, 0, 0, dp(12));
+        card.addView(et, elp);
+
+        Button saveBtn = UiStyle.createPrimaryButton(this, "保存纠错规则");
+        saveBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                AppConfig.get(SetupActivity.this).setVoiceHotwords(et.getText().toString());
+                Toast.makeText(SetupActivity.this, "已保存热词纠错规则", Toast.LENGTH_SHORT).show();
+                if (holder[0] != null) holder[0].dismiss();
+            }
+        });
+        card.addView(saveBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        holder[0] = UiStyle.showCardDialog(this, card);
+    }
+
+    private void launchVoiceprintImportPicker() {
+        try {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("*/*");
+            intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
+                    "application/zip",
+                    "application/x-zip-compressed",
+                    "application/octet-stream",
+                    "application/json"
+            });
+            startActivityForResult(intent, REQ_PICK_VOICEPRINT_IMPORT);
+        } catch (Exception e) {
+            Toast.makeText(this, "无法打开文件选择器：" + e.getMessage(), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void importVoiceprintFromUri(final android.net.Uri uri, final String passphrase) {
+        Toast.makeText(this, "正在解析并导入声纹...", Toast.LENGTH_SHORT).show();
+        new Thread(new Runnable() {
+            @Override public void run() {
+                final VoiceprintImporter.ImportResult res =
+                        VoiceprintImporter.importFromUri(SetupActivity.this, uri, passphrase);
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        if (isFinishing() || isDestroyed()) return;
+                        if (res.needPassphrase) {
+                            showVoiceprintPassphraseDialog(uri, res.message);
+                            return;
+                        }
+                        Toast.makeText(SetupActivity.this, res.message, Toast.LENGTH_LONG).show();
+                        if (res.ok) {
+                            updateVoiceUi();
+                            rebuildSettingsCategoryMenu();
+                        }
                     }
-                })
-                .setNegativeButton("取消", null)
-                .show();
+                });
+            }
+        }, "arkmind-voiceprint-import").start();
+    }
+
+    private void showVoiceprintPassphraseDialog(final android.net.Uri uri, String hintMsg) {
+        LinearLayout card = UiStyle.createDialogCard(this, "导入声纹 · 输入解密口令", "已加密");
+        final android.app.AlertDialog[] holder = new android.app.AlertDialog[1];
+        TextView tip = makeVoiceBodyText(hintMsg == null || hintMsg.isEmpty()
+                ? "该声纹压缩包已开启加密，请输入导出时设置的口令：" : hintMsg);
+        tip.setTextColor(UiStyle.TEXT_SECONDARY);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.setMargins(0, 0, 0, dp(10));
+        card.addView(tip, tlp);
+
+        final EditText pwInput = UiStyle.createStyledInput(this, "请输入口令");
+        pwInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        pwInput.setSingleLine(true);
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        plp.setMargins(0, 0, 0, dp(12));
+        card.addView(pwInput, plp);
+
+        Button goBtn = UiStyle.createPrimaryButton(this, "解密并导入声纹");
+        goBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                String pw = pwInput.getText().toString();
+                if (pw.isEmpty()) return;
+                if (holder[0] != null) holder[0].dismiss();
+                importVoiceprintFromUri(uri, pw);
+            }
+        });
+        card.addView(goBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        holder[0] = UiStyle.showCardDialog(this, card);
     }
 
     private void refreshSettingsHealthBar() {
@@ -8829,6 +9098,15 @@ public final class SetupActivity extends Activity {
         spkHotRow.addView(hotBtn, lh2);
         behavCard.addView(spkHotRow, shlp);
 
+        Button importVpBtn = UiStyle.createPrimaryButton(this, "📥 导入声纹");
+        importVpBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { launchVoiceprintImportPicker(); }
+        });
+        LinearLayout.LayoutParams ivplp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ivplp.setMargins(0, 0, 0, dp(10));
+        behavCard.addView(importVpBtn, ivplp);
+
         // Playback policy row
         LinearLayout pbRow = new LinearLayout(this);
         pbRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -9109,33 +9387,35 @@ public final class SetupActivity extends Activity {
         VoiceSleepMonitor.SleepNightLog log = VoiceSleepMonitor.loadNight(this, day);
         LinearLayout card = UiStyle.createDialogCard(this, "🌙 夜间睡眠声音地图", day);
 
-        // Visual loudness bar strip
-        LinearLayout chartRow = new LinearLayout(this);
-        chartRow.setOrientation(LinearLayout.HORIZONTAL);
-        chartRow.setGravity(Gravity.BOTTOM);
-        chartRow.setPadding(dp(6), dp(8), dp(6), dp(6));
-        chartRow.setBackground(UiStyle.rounded(this, UiStyle.BG_SUBTLE, UiStyle.BORDER, 1, 12));
+        // Bespoke anti-aliased Canvas dB loudness chart
+        VoiceChartView sleepChart = new VoiceChartView(this, VoiceChartView.MODE_SLEEP_DB);
+        sleepChart.setBackground(UiStyle.rounded(this, UiStyle.BG_SUBTLE, UiStyle.BORDER, 1, 14));
+        int[] dbArr;
         if (log.dbTimeline.isEmpty()) {
-            chartRow.addView(UiStyle.createSubtleText(this,
-                    "暂无夜间声音采样。请在「设置 → 全天语音与声纹」开启夜间睡眠监测，睡前保持全天收音开启即可自动绘制。"));
+            dbArr = new int[0];
         } else {
             int maxBars = Math.min(48, log.dbTimeline.size());
             int step = Math.max(1, log.dbTimeline.size() / maxBars);
+            java.util.List<Integer> sampled = new java.util.ArrayList<Integer>();
             for (int i = 0; i < log.dbTimeline.size(); i += step) {
-                int db = log.dbTimeline.get(i);
-                View bar = new View(this);
-                int h = Math.max(dp(4), dp((int) (db * 0.85f)));
-                int color = db >= 58 ? UiStyle.ERR_TEXT : (db >= 42 ? UiStyle.WARN_TEXT : UiStyle.PRIMARY);
-                bar.setBackground(UiStyle.rounded(this, color, 0, 0, 3));
-                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, h, 1f);
-                blp.setMargins(dp(1), 0, dp(1), 0);
-                chartRow.addView(bar, blp);
+                sampled.add(log.dbTimeline.get(i));
             }
+            dbArr = new int[sampled.size()];
+            for (int i = 0; i < sampled.size(); i++) dbArr[i] = sampled.get(i);
         }
+        sleepChart.setValues(dbArr, "暂无夜间采样，请在「设置 → 全天语音」开启夜间睡眠监测");
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(96));
-        clp.setMargins(0, 0, 0, dp(10));
-        card.addView(chartRow, clp);
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(122));
+        clp.setMargins(0, 0, 0, dp(6));
+        card.addView(sleepChart, clp);
+
+        TextView legend = UiStyle.createSubtleText(this, "🟢 安静 (<42 dB)   🟡 轻响 (42–58 dB)   🔴 明显声响 (>58 dB)");
+        legend.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        legend.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams lglp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lglp.setMargins(0, 0, 0, dp(10));
+        card.addView(legend, lglp);
 
         LinearLayout evList = new LinearLayout(this);
         evList.setOrientation(LinearLayout.VERTICAL);

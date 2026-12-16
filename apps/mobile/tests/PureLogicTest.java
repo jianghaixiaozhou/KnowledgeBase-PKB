@@ -1250,6 +1250,29 @@ public final class PureLogicTest {
         check(md.contains("📌") && md.contains("★"), "raw transcript markdown preserves pin and star badges");
     }
 
+
+    private static void testVoiceprintAndHotwords() {
+        java.util.List<VoiceprintStore.SpeakerProfile> profiles = new java.util.ArrayList<VoiceprintStore.SpeakerProfile>();
+        java.util.List<float[]> meEmbs = new java.util.ArrayList<float[]>();
+        meEmbs.add(VoiceprintStore.l2Normalize(new float[]{1.0f, 0.0f, 0.0f, 0.0f}));
+        profiles.add(new VoiceprintStore.SpeakerProfile("我", meEmbs));
+
+        java.util.List<float[]> wangEmbs = new java.util.ArrayList<float[]>();
+        wangEmbs.add(VoiceprintStore.l2Normalize(new float[]{0.0f, 1.0f, 0.0f, 0.0f}));
+        profiles.add(new VoiceprintStore.SpeakerProfile("老王", wangEmbs));
+
+        VoiceprintStore.MatchResult r1 = VoiceprintStore.identifyInProfiles(
+                profiles, new float[]{0.95f, 0.1f, 0.0f, 0.0f}, 0.56f);
+        check("我".equals(r1.speaker), "voiceprint identifies speaker '我'");
+
+        VoiceprintStore.MatchResult r2 = VoiceprintStore.identifyInProfiles(
+                profiles, new float[]{0.0f, 0.0f, 1.0f, 0.0f}, 0.56f);
+        check(r2.speaker.isEmpty(), "voiceprint rejects orthogonal unknown speaker");
+
+        String fixed = VoiceStore.applyHotwords("今天测试套声和阿克迈同步", "套声=涛声\n阿克迈=ArkMind");
+        check("今天测试涛声和ArkMind同步".equals(fixed), "hotword rules replace homophones cleanly");
+    }
+
     public static void main(String[] args) throws Exception {
         String keytoolExe = args.length > 0 ? args[0] : "keytool";
         testSyncSchedulerDates();
@@ -1269,6 +1292,7 @@ public final class PureLogicTest {
         testLlmReasoningEmptyDiagnostic();
         testVisionRelayServerAndDesktopForward();
         testVoiceVadAndStoreHelpers();
+        testVoiceprintAndHotwords();
         testLiveLoopbackTlsWebDavAndRedirectAuthStrip(keytoolExe);
         System.out.println("ALL JAVA PURE LOGIC TESTS PASSED (" + passed + " assertions).");
     }

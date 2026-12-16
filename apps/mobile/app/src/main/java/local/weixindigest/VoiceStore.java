@@ -38,6 +38,8 @@ public final class VoiceStore {
         public String status;
         public String engine;
         public String errorMsg;
+        public String speaker;
+        public String topic;
 
         public Segment(
                 String id, String day, long timestampMs, int durationMs,
@@ -55,6 +57,8 @@ public final class VoiceStore {
             this.status = status == null ? STATUS_PENDING : status;
             this.engine = engine == null ? "" : engine;
             this.errorMsg = errorMsg == null ? "" : errorMsg;
+            this.speaker = "";
+            this.topic = "";
         }
 
         public JSONObject toJson() {
@@ -72,6 +76,8 @@ public final class VoiceStore {
                 obj.put("status", status);
                 obj.put("engine", engine);
                 obj.put("errorMsg", errorMsg);
+                obj.put("speaker", speaker == null ? "" : speaker);
+                obj.put("topic", topic == null ? "" : topic);
             } catch (Exception ignored) {
             }
             return obj;
@@ -79,7 +85,7 @@ public final class VoiceStore {
 
         public static Segment fromJson(JSONObject obj) {
             if (obj == null) return null;
-            return new Segment(
+            Segment s = new Segment(
                     obj.optString("id", ""),
                     obj.optString("day", ""),
                     obj.optLong("timestampMs", 0L),
@@ -92,6 +98,9 @@ public final class VoiceStore {
                     obj.optString("status", STATUS_PENDING),
                     obj.optString("engine", ""),
                     obj.optString("errorMsg", ""));
+            s.speaker = obj.optString("speaker", "");
+            s.topic = obj.optString("topic", "");
+            return s;
         }
     }
 
@@ -192,6 +201,11 @@ public final class VoiceStore {
 
     static Segment addPendingSegment(
             Context ctx, String day, long timestampMs, int durationMs, File wavFile, boolean pinned) {
+        return addPendingSegment(ctx, day, timestampMs, durationMs, wavFile, pinned, "");
+    }
+
+    static Segment addPendingSegment(
+            Context ctx, String day, long timestampMs, int durationMs, File wavFile, boolean pinned, String topic) {
         synchronized (LOCK) {
             String id = "v_" + timestampMs + "_" + (int) (Math.random() * 1000);
             Segment seg = new Segment(
@@ -199,6 +213,7 @@ public final class VoiceStore {
                     "", false, false, pinned,
                     wavFile == null ? "" : wavFile.getAbsolutePath(),
                     STATUS_PENDING, "", "");
+            seg.topic = topic == null ? "" : topic.trim();
             List<Segment> list = loadSegmentsLocked(ctx, day);
             list.add(seg);
             saveSegmentsLocked(ctx, day, list);
@@ -207,6 +222,10 @@ public final class VoiceStore {
     }
 
     static void markTranscribed(Context ctx, String day, String id, String text, String engine) {
+        markTranscribed(ctx, day, id, text, engine, null);
+    }
+
+    static void markTranscribed(Context ctx, String day, String id, String text, String engine, String speaker) {
         synchronized (LOCK) {
             List<Segment> list = loadSegmentsLocked(ctx, day);
             for (Segment seg : list) {
@@ -215,6 +234,7 @@ public final class VoiceStore {
                     seg.status = STATUS_DONE;
                     seg.engine = engine == null ? "" : engine;
                     seg.errorMsg = "";
+                    if (speaker != null && !speaker.trim().isEmpty()) seg.speaker = speaker.trim();
                     break;
                 }
             }
@@ -415,6 +435,8 @@ public final class VoiceStore {
             sb.append("- **").append(clock).append("** (").append(sec).append("s)");
             if (seg.pinned) sb.append(" 📌");
             if (seg.starred) sb.append(" ★");
+            if (seg.topic != null && !seg.topic.isEmpty()) sb.append(" [").append(seg.topic).append("]");
+            if (seg.speaker != null && !seg.speaker.isEmpty()) sb.append(" 【").append(seg.speaker).append("】");
             if (seg.edited) sb.append(" [已修正]");
             sb.append("：").append(txt).append("\n");
         }
@@ -539,5 +561,85 @@ public final class VoiceStore {
         } finally {
             fos.close();
         }
+    }
+
+    static boolean updateSpeaker(Context ctx, String day, String id, String speakerName) {
+        synchronized (LOCK) {
+            List<Segment> list = loadSegmentsLocked(ctx, day);
+            for (Segment seg : list) {
+                if (seg.id.equals(id)) {
+                    seg.speaker = speakerName == null ? "" : speakerName.trim();
+                    saveSegmentsLocked(ctx, day, list);
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    static List<String> listAvailableDays(Context ctx) {
+        synchronized (LOCK) {
+            List<String> days = new ArrayList<String>();
+            File dir = new File(rootDir(ctx), "transcripts");
+            File[] files = dir.listFiles();
+            if (files != null) {
+                for (File f : files) {
+                    if (f.getName().endsWith(".json") && f.getName().length() == 15) {
+                        days.add(f.getName().substring(0, 10));
+                    }
+                }
+            }
+            String today = todayString();
+            if (!days.contains(today)) days.add(today);
+            java.util.Collections.sort(days);
+            return days;
+        }
+    }
+
+    static List<Segment> searchSegments(Context ctx, String query) {
+        List<Segment> out = new ArrayList<Segment>();
+        if (query == null || query.trim().isEmpty()) return out;
+        String q = query.trim().toLowerCase(Locale.ROOT);
+        synchronized (LOCK) {
+            List<String> days = listAvailableDays(ctx);
+            for (int i = days.size() - 1; i >= 0; i--) {
+                List<Segment> segs = loadSegmentsLocked(ctx, days.get(i));
+                for (int j = segs.size() - 1; j >= 0; j--) {
+                    Segment s = segs.get(j);
+                    String hay = ((s.text == null ? "" : s.text) + " "
+                            + (s.speaker == null ? "" : s.speaker) + " "
+                            + (s.topic == null ? "" : s.topic)).toLowerCase(Locale.ROOT);
+                    if (hay.contains(q)) {
+                        out.add(s);
+                        if (out.size() >= 40) return out;
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Applies user-configured homophone / hotword replacement rules (format: "wrong=right" per line).
+     */
+    public static String applyHotwords(String text, String rulesText) {
+        if (text == null || text.isEmpty() || rulesText == null || rulesText.trim().isEmpty()) {
+            return text == null ? "" : text;
+        }
+        String result = text;
+        String[] lines = rulesText.split("\r?\n");
+        for (String line : lines) {
+            String trimmed = line.trim();
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue;
+            int eq = trimmed.indexOf('=');
+            if (eq <= 0) eq = trimmed.indexOf("->");
+            if (eq <= 0) continue;
+            String from = trimmed.substring(0, eq).trim();
+            String to = trimmed.substring(eq + (trimmed.charAt(eq) == '=' ? 1 : 2)).trim();
+            if (!from.isEmpty() && !to.isEmpty()) {
+                result = result.replace(from, to);
+            }
+        }
+        return result;
     }
 }

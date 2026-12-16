@@ -35,6 +35,7 @@ final class AppConfig {
     private static final String KEY_VOICE_QUIET_END = "voice_quiet_end_hour";
     private static final String KEY_VOICE_AUTO_SYNC = "voice_auto_sync_desktop";
     private static final String KEY_VOICE_LAST_STATUS = "voice_last_status";
+    private static final String KEY_VOICE_HOTWORDS = "voice_hotwords_rules";
 
     static final String SYNC_CHANNEL_LAN_FIRST = "lan_first";
     static final String SYNC_CHANNEL_LAN_ONLY = "lan_only";
@@ -1240,5 +1241,13 @@ final class AppConfig {
 
     void setVoiceLastStatus(String status) {
         prefs.edit().putString(KEY_VOICE_LAST_STATUS, status == null ? "" : status.trim()).apply();
+    }
+
+    String getVoiceHotwords() {
+        return prefs.getString(KEY_VOICE_HOTWORDS, "套声=涛声\n阿克迈=ArkMind");
+    }
+
+    void setVoiceHotwords(String rules) {
+        prefs.edit().putString(KEY_VOICE_HOTWORDS, rules == null ? "" : rules.trim()).apply();
     }
 }

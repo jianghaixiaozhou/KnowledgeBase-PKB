@@ -92,7 +92,17 @@ public final class VoiceTranscriber {
                             VoiceStore.markTranscribed(ctx, day, seg.id, "（无明显人声内容）", usedEngine);
                         }
                     } else {
-                        VoiceStore.markTranscribed(ctx, day, seg.id, text, usedEngine);
+                        text = VoiceStore.applyHotwords(text, cfg.getVoiceHotwords());
+                        String detectedSpeaker = "";
+                        try {
+                            float[] emb = SherpaOnnxEngine.extractSpeakerEmbedding(ctx, wav);
+                            if (emb != null) {
+                                VoiceprintStore.MatchResult mr = VoiceprintStore.identify(
+                                        ctx, emb, VoiceprintStore.DEFAULT_MATCH_THRESHOLD);
+                                if (!mr.speaker.isEmpty()) detectedSpeaker = mr.speaker;
+                            }
+                        } catch (Throwable ignored) {}
+                        VoiceStore.markTranscribed(ctx, day, seg.id, text, usedEngine, detectedSpeaker);
                         doneCount++;
                     }
                     cfg.setVoiceLastStatus("已转写 " + VoiceStore.formatClockTime(seg.timestampMs)
@@ -143,6 +153,8 @@ public final class VoiceTranscriber {
             transcriptForLlm.append("[").append(VoiceStore.formatClockTime(seg.timestampMs)).append("]");
             if (seg.pinned) transcriptForLlm.append(" [重点打点]");
             if (seg.starred) transcriptForLlm.append(" [标星]");
+            if (seg.topic != null && !seg.topic.isEmpty()) transcriptForLlm.append(" [专题:").append(seg.topic).append("]");
+            if (seg.speaker != null && !seg.speaker.isEmpty()) transcriptForLlm.append(" 【").append(seg.speaker).append("】");
             transcriptForLlm.append(" ").append(txt).append("\n");
         }
         if (validCount == 0) {
@@ -324,5 +336,70 @@ public final class VoiceTranscriber {
             is.close();
         }
         return new String(baos.toByteArray(), StandardCharsets.UTF_8);
+    }
+
+    /**
+     * Generates a dedicated meeting/topic memo for segments tagged with topicTitle and syncs to Desktop.
+     */
+    static UploadJob.SyncResult generateAndSyncTopicMemo(Context ctx, String day, String topicTitle) {
+        if (topicTitle == null || topicTitle.trim().isEmpty()) {
+            return generateAndSyncDailyVoiceSummary(ctx, day, true);
+        }
+        String cleanTopic = topicTitle.trim();
+        processPendingForDay(ctx, day);
+        List<VoiceStore.Segment> all = VoiceStore.loadSegments(ctx, day);
+        List<VoiceStore.Segment> matched = new java.util.ArrayList<VoiceStore.Segment>();
+        StringBuilder body = new StringBuilder();
+        for (VoiceStore.Segment seg : all) {
+            if (seg != null && cleanTopic.equals(seg.topic) && seg.text != null && !seg.text.trim().isEmpty()) {
+                matched.add(seg);
+                body.append("[").append(VoiceStore.formatClockTime(seg.timestampMs)).append("]");
+                if (seg.speaker != null && !seg.speaker.isEmpty()) {
+                    body.append(" 【").append(seg.speaker).append("】");
+                }
+                if (seg.pinned) body.append(" [重点]");
+                body.append(" ").append(seg.text.trim()).append("\n");
+            }
+        }
+        if (matched.isEmpty()) {
+            return new UploadJob.SyncResult(true, "专题「" + cleanTopic + "」暂无已转写内容");
+        }
+        AppConfig cfg = AppConfig.get(ctx);
+        String memo = "";
+        if (cfg.isLlmEnabled() && cfg.hasLlmCredentials()) {
+            try {
+                String sys = "你是 ArkMind 会议与专题纪要助手。请根据带说话人标签的真实原话，生成结构化中文专题纪要："
+                        + "## 专题概览 / ## 核心结论与共识 / ## 分工与后续行动 / ## 关键原话摘录。绝不编造未提及信息。";
+                memo = LlmClient.stripCodeFences(LlmClient.complete(
+                        cfg.getLlmBaseUrl(), cfg.getLlmModel(), cfg.getLlmApiKey(),
+                        cfg.getLlmApiFormat(), sys,
+                        "专题：" + cleanTopic + "\n日期：" + day + "\n\n原话：\n" + trimForLlm(body.toString(), 14000),
+                        1800)).trim();
+            } catch (Exception e) {
+                memo = "> （大模型整理暂不可用：" + LlmClient.explain(e) + "）";
+            }
+        }
+        StringBuilder doc = new StringBuilder();
+        doc.append("# ").append(day).append(" 专题纪要：").append(cleanTopic).append("\n\n");
+        if (!memo.isEmpty()) doc.append(memo).append("\n\n");
+        doc.append(VoiceStore.buildRawTranscriptMarkdown(day, matched));
+        String md = doc.toString();
+
+        // Also refresh the full daily voice summary & sync to Desktop
+        UploadJob.SyncResult dailyRes = generateAndSyncDailyVoiceSummary(ctx, day, true);
+        if (cfg.hasWebdav()) {
+            try {
+                String baseUrl = cfg.getWebdavUrl().trim();
+                if (!baseUrl.endsWith("/")) baseUrl = baseUrl + "/";
+                String topicDirUrl = baseUrl + WebDavClient.encodePathSegment("语音日记") + "/";
+                String safeName = cleanTopic.replaceAll("[\\/:*?"<>|\s]+", "_");
+                WebDavClient.uploadMarkdown(
+                        topicDirUrl, cfg.getWebdavUser(), cfg.getWebdavPass(),
+                        day + "_专题_" + safeName + ".md", md);
+            } catch (Exception ignored) {
+            }
+        }
+        return new UploadJob.SyncResult(dailyRes.ok,
+                "专题「" + cleanTopic + "」纪要已生成（" + matched.size() + " 段）· " + dailyRes.message);
     }
 }

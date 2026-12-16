@@ -35,7 +35,12 @@ public final class VoiceModelManager {
 
     private static final long MIN_SILERO_BYTES = 500_000L;
     private static final long MIN_SENSEVOICE_MODEL_BYTES = 50_000_000L;
+    private static final String[] SPEAKER_MODEL_URLS = new String[] {
+            "https://hf-mirror.com/csukuangfj/speaker-embedding-models/resolve/main/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx",
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
+    };
     private static final long MIN_TOKENS_BYTES = 10_000L;
+    private static final long MIN_SPEAKER_BYTES = 10_000_000L;
 
     private static final AtomicBoolean sDownloading = new AtomicBoolean(false);
 
@@ -71,6 +76,19 @@ public final class VoiceModelManager {
         return new File(senseVoiceDir(ctx), "tokens.txt");
     }
 
+    static File speakerModelFile(Context ctx) {
+        return new File(modelsRoot(ctx), "campplus_zh.onnx");
+    }
+
+    static boolean isSpeakerModelReady(Context ctx) {
+        File f = speakerModelFile(ctx);
+        return f.isFile() && f.length() >= MIN_SPEAKER_BYTES;
+    }
+
+    static boolean areAllModelsReady(Context ctx) {
+        return isSileroVadReady(ctx) && isSenseVoiceReady(ctx) && isSpeakerModelReady(ctx);
+    }
+
     static boolean isSileroVadReady(Context ctx) {
         File f = sileroVadFile(ctx);
         return f.isFile() && f.length() >= MIN_SILERO_BYTES;
@@ -90,7 +108,7 @@ public final class VoiceModelManager {
     static long installedTotalBytes(Context ctx) {
         long sum = 0;
         File[] files = new File[] {
-                sileroVadFile(ctx), senseVoiceModelFile(ctx), senseVoiceTokensFile(ctx)
+                sileroVadFile(ctx), senseVoiceModelFile(ctx), senseVoiceTokensFile(ctx), speakerModelFile(ctx)
         };
         for (File f : files) {
             if (f.isFile()) sum += f.length();
@@ -101,9 +119,13 @@ public final class VoiceModelManager {
     static String statusSummary(Context ctx) {
         boolean vad = isSileroVadReady(ctx);
         boolean asr = isSenseVoiceReady(ctx);
-        if (vad && asr) {
+        boolean spk = isSpeakerModelReady(ctx);
+        if (vad && asr && spk) {
             long mb = Math.max(1L, installedTotalBytes(ctx) / (1024L * 1024L));
-            return "本地模型已就绪（Silero VAD + SenseVoice int8，约 " + mb + " MB）";
+            return "离线模型已全部就绪（Silero VAD + SenseVoice + CAM++ 声纹认人，约 " + mb + " MB）";
+        }
+        if (vad && asr) {
+            return "VAD 与 SenseVoice 已就绪，点下方可补齐 CAM++ 声纹认人模型（约 28 MB）";
         }
         if (asr) {
             return "SenseVoice 已就绪（Silero VAD 待补全）";
@@ -119,6 +141,7 @@ public final class VoiceModelManager {
         deleteQuietly(sileroVadFile(ctx));
         deleteQuietly(senseVoiceModelFile(ctx));
         deleteQuietly(senseVoiceTokensFile(ctx));
+        deleteQuietly(speakerModelFile(ctx));
     }
 
     static void downloadAllModels(Context ctx, AtomicBoolean cancelFlag, ProgressListener listener) throws IOException {
@@ -146,6 +169,14 @@ public final class VoiceModelManager {
                 downloadWithMirrors(
                         SENSEVOICE_MODEL_URLS, senseVoiceModelFile(ctx), MIN_SENSEVOICE_MODEL_BYTES,
                         "下载 SenseVoice int8 离线模型", cancelFlag, listener);
+            }
+            if (cancelFlag != null && cancelFlag.get()) {
+                throw new IOException("已取消下载");
+            }
+            if (!isSpeakerModelReady(ctx)) {
+                downloadWithMirrors(
+                        SPEAKER_MODEL_URLS, speakerModelFile(ctx), MIN_SPEAKER_BYTES,
+                        "下载 CAM++ 中文声纹认人模型", cancelFlag, listener);
             }
             if (listener != null) {
                 listener.onProgress("本地模型全部就绪", 100, installedTotalBytes(ctx), installedTotalBytes(ctx));

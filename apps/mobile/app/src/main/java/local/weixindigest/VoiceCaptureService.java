@@ -46,6 +46,7 @@ public final class VoiceCaptureService extends Service {
     private static volatile boolean sRunning = false;
     private static volatile boolean sPaused = false;
     private static volatile boolean sUsingSileroVad = false;
+    private static volatile String sActiveTopic = "";
     private static final AtomicBoolean sPinNextSegment = new AtomicBoolean(false);
     private static final AtomicInteger sSessionSegments = new AtomicInteger(0);
     private static volatile Runnable sStatusListener;
@@ -64,6 +65,13 @@ public final class VoiceCaptureService extends Service {
 
     static boolean isUsingSileroVad() {
         return sUsingSileroVad;
+    }
+
+    static String getActiveTopic() { return sActiveTopic; }
+
+    static void setActiveTopic(String topic) {
+        sActiveTopic = topic == null ? "" : topic.trim();
+        notifyStatusChanged();
     }
 
     static int getSessionSegmentCount() {
@@ -346,7 +354,7 @@ public final class VoiceCaptureService extends Service {
             VoiceStore.writeWav16kMono(wav, pcm, sampleCount);
             int durationMs = (int) ((sampleCount * 1000L) / SAMPLE_RATE);
             boolean pinned = sPinNextSegment.getAndSet(false);
-            VoiceStore.addPendingSegment(this, day, startMs, durationMs, wav, pinned);
+            VoiceStore.addPendingSegment(this, day, startMs, durationMs, wav, pinned, sActiveTopic);
             sSessionSegments.incrementAndGet();
             updateNotification();
             notifyStatusChanged();

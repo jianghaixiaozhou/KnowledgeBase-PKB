@@ -7,6 +7,9 @@ import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig;
 import com.k2fsa.sherpa.onnx.OfflineRecognizerResult;
 import com.k2fsa.sherpa.onnx.OfflineSenseVoiceModelConfig;
 import com.k2fsa.sherpa.onnx.OfflineStream;
+import com.k2fsa.sherpa.onnx.OnlineStream;
+import com.k2fsa.sherpa.onnx.SpeakerEmbeddingExtractor;
+import com.k2fsa.sherpa.onnx.SpeakerEmbeddingExtractorConfig;
 import com.k2fsa.sherpa.onnx.SileroVadModelConfig;
 import com.k2fsa.sherpa.onnx.SpeechSegment;
 import com.k2fsa.sherpa.onnx.Vad;
@@ -23,6 +26,9 @@ public final class SherpaOnnxEngine {
     private static final Object REC_LOCK = new Object();
     private static OfflineRecognizer sRecognizer;
     private static String sLoadedModelPath = "";
+    private static final Object SPK_LOCK = new Object();
+    private static SpeakerEmbeddingExtractor sSpeakerExtractor;
+    private static String sLoadedSpeakerPath = "";
 
     private SherpaOnnxEngine() {}
 
@@ -156,7 +162,67 @@ public final class SherpaOnnxEngine {
         synchronized (REC_LOCK) {
             releaseRecognizerLocked();
         }
+        synchronized (SPK_LOCK) {
+            releaseSpeakerExtractorLocked();
+        }
     }
+
+    /**
+     * Extracts a normalized CAM++ speaker embedding vector from a 16kHz mono WAV clip.
+     * Returns null if the speaker model is not downloaded or audio is too short (< 0.8s).
+     */
+    static float[] extractSpeakerEmbedding(Context ctx, File wavFile) {
+        if (wavFile == null || !wavFile.isFile() || !VoiceModelManager.isSpeakerModelReady(ctx)) {
+            return null;
+        }
+        try {
+            float[] samples = VoiceStore.readWav16kMonoAsFloats(wavFile);
+            if (samples.length < 12800) { // < 0.8s is too short for reliable voiceprint
+                return null;
+            }
+            synchronized (SPK_LOCK) {
+                SpeakerEmbeddingExtractor extractor = ensureSpeakerExtractorLocked(ctx);
+                if (extractor == null) return null;
+                OnlineStream stream = extractor.createStream();
+                try {
+                    stream.acceptWaveform(samples, 16000);
+                    stream.inputFinished();
+                    if (!extractor.isReady(stream)) return null;
+                    float[] emb = extractor.compute(stream);
+                    return (emb != null && emb.length > 0) ? VoiceprintStore.l2Normalize(emb) : null;
+                } finally {
+                    try { stream.release(); } catch (Throwable ignored) {}
+                }
+            }
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static SpeakerEmbeddingExtractor ensureSpeakerExtractorLocked(Context ctx) {
+        String path = VoiceModelManager.speakerModelFile(ctx).getAbsolutePath();
+        if (sSpeakerExtractor != null && path.equals(sLoadedSpeakerPath)) {
+            return sSpeakerExtractor;
+        }
+        releaseSpeakerExtractorLocked();
+        SpeakerEmbeddingExtractorConfig cfg = new SpeakerEmbeddingExtractorConfig();
+        cfg.setModel(path);
+        cfg.setNumThreads(2);
+        cfg.setProvider("cpu");
+        cfg.setDebug(false);
+        sSpeakerExtractor = new SpeakerEmbeddingExtractor(null, cfg);
+        sLoadedSpeakerPath = path;
+        return sSpeakerExtractor;
+    }
+
+    private static void releaseSpeakerExtractorLocked() {
+        if (sSpeakerExtractor != null) {
+            try { sSpeakerExtractor.release(); } catch (Throwable ignored) {}
+            sSpeakerExtractor = null;
+            sLoadedSpeakerPath = "";
+        }
+    }
+
 
     private static void releaseRecognizerLocked() {
         if (sRecognizer != null) {

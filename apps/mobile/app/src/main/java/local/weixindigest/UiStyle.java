@@ -332,6 +332,65 @@ final class UiStyle {
         return dlg;
     }
 
+    static void clipRounded(final View view, final int radiusDp) {
+        if (view == null || android.os.Build.VERSION.SDK_INT < 21) return;
+        final float rad = dp(view.getContext(), radiusDp);
+        view.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override
+            public void getOutline(View v, android.graphics.Outline outline) {
+                outline.setRoundRect(0, 0, v.getWidth(), v.getHeight(), rad);
+            }
+        });
+        view.setClipToOutline(true);
+    }
+
+    static LinearLayout wrapClearableSearchInput(final Context ctx, final android.widget.EditText input) {
+        LinearLayout box = new LinearLayout(ctx);
+        box.setOrientation(LinearLayout.HORIZONTAL);
+        box.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        box.setBackground(rounded(ctx, BG_INPUT, BORDER, 1, 12));
+        box.setPadding(dp(ctx, 10), dp(ctx, 2), dp(ctx, 6), dp(ctx, 2));
+
+        android.widget.ImageView searchIv = new android.widget.ImageView(ctx);
+        searchIv.setImageDrawable(UiIcons.get(ctx, "search", 16, TEXT_MUTED));
+        searchIv.setScaleType(android.widget.ImageView.ScaleType.CENTER);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(dp(ctx, 20), dp(ctx, 20));
+        slp.setMargins(0, 0, dp(ctx, 6), 0);
+        box.addView(searchIv, slp);
+
+        input.setBackgroundColor(0x00000000);
+        input.setCompoundDrawables(null, null, null, null);
+        input.setPadding(0, dp(ctx, 9), dp(ctx, 4), dp(ctx, 9));
+        input.setSingleLine(true);
+        box.addView(input, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        final TextView clearBtn = new TextView(ctx);
+        clearBtn.setText("✕");
+        clearBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        clearBtn.setTextColor(TEXT_SECONDARY);
+        clearBtn.setGravity(android.view.Gravity.CENTER);
+        clearBtn.setBackground(rippleRounded(ctx, BG_SUBTLE, 0, 0, 12, PRIMARY_RIPPLE));
+        clearBtn.setVisibility(View.GONE);
+        clearBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                input.setText("");
+                v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+            }
+        });
+        box.addView(clearBtn, new LinearLayout.LayoutParams(dp(ctx, 24), dp(ctx, 24)));
+
+        input.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(android.text.Editable s) {
+                boolean hasText = s != null && s.length() > 0;
+                clearBtn.setVisibility(hasText ? View.VISIBLE : View.GONE);
+            }
+        });
+        return box;
+    }
+
     static void setLeadingIcon(Context ctx, TextView tv, String iconName, int sizeDp, int color) {
         if (tv == null || iconName == null || iconName.isEmpty()) return;
         android.graphics.drawable.Drawable d = UiIcons.get(ctx, iconName, sizeDp, color);

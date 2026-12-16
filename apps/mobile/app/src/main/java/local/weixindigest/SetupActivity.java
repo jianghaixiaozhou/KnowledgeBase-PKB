@@ -202,6 +202,7 @@ public final class SetupActivity extends Activity {
     private TextView healthStepsSubTv;
     private TextView healthVitalValTv;
     private TextView healthVitalSubTv;
+    private VoiceChartView.SleepStageBarView healthSleepStageBar;
     private TextView healthSleepStageText;
     private Switch healthNotifSwitch;
     private LinearLayout healthListContainer;
@@ -460,10 +461,12 @@ public final class SetupActivity extends Activity {
         left.setGravity(Gravity.CENTER_VERTICAL);
 
         android.widget.ImageView brandIcon = new android.widget.ImageView(this);
+        brandIcon.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
         int iconResId = getResources().getIdentifier("ic_arkmind_logo", "drawable", getPackageName());
         if (iconResId != 0) {
             brandIcon.setImageResource(iconResId);
         }
+        UiStyle.clipRounded(brandIcon, 8);
         LinearLayout.LayoutParams bilp = new LinearLayout.LayoutParams(dp(28), dp(28));
         bilp.setMargins(0, 0, dp(9), 0);
         left.addView(brandIcon, bilp);
@@ -543,7 +546,16 @@ public final class SetupActivity extends Activity {
             item.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    switchTab(tabIdx);
+                    v.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
+                    if (currentTab == tabIdx) {
+                        if (tabIdx == TAB_SETTINGS && !SUBSET_MENU.equals(selectedSettingsSubTab)) {
+                            switchSettingsSubTab(SUBSET_MENU);
+                        } else if (pages != null && tabIdx < pages.length && pages[tabIdx] instanceof ScrollView) {
+                            ((ScrollView) pages[tabIdx]).smoothScrollTo(0, 0);
+                        }
+                    } else {
+                        switchTab(tabIdx);
+                    }
                 }
             });
 
@@ -1066,8 +1078,6 @@ public final class SetupActivity extends Activity {
         // Card 2: Today Search Bar (queries summary + messages + voice)
         LinearLayout searchCard = UiStyle.createCard(this);
         homeSearchInput = UiStyle.createStyledInput(this, "查今日：搜总结、消息、语音原话或关键词...");
-        UiStyle.setLeadingIcon(this, homeSearchInput, "search", 16, UiStyle.TEXT_MUTED);
-        homeSearchInput.setSingleLine(true);
         homeSearchInput.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void beforeTextChanged(CharSequence cs, int st, int c, int a) {}
             @Override public void onTextChanged(CharSequence cs, int st, int b, int c) {}
@@ -1076,7 +1086,7 @@ public final class SetupActivity extends Activity {
                 refreshHomeDigestAndFeed();
             }
         });
-        searchCard.addView(homeSearchInput, new LinearLayout.LayoutParams(
+        searchCard.addView(UiStyle.wrapClearableSearchInput(this, homeSearchInput), new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(searchCard, UiStyle.cardParams(this));
 
@@ -1097,7 +1107,7 @@ public final class SetupActivity extends Activity {
         });
         digestCard.addView(digestHead);
 
-        homeDigestText = UiStyle.createSubtleText(this, "暂无今日总结，点击上方「生成今日总结」即可自动提炼。");
+        homeDigestText = UiStyle.createSubtleText(this, "暂无今日总结，点击上方「同步今日日报」即可自动提炼。");
         homeDigestText.setTextColor(UiStyle.TEXT_PRIMARY);
         homeDigestText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
         homeDigestText.setLineSpacing(dp(3), 1f);
@@ -1561,6 +1571,13 @@ public final class SetupActivity extends Activity {
         healthVitalSubTv = vitalPair[1];
         overviewCard.addView(metricsRow, mlp);
 
+        healthSleepStageBar = new VoiceChartView.SleepStageBarView(this);
+        healthSleepStageBar.setVisibility(View.GONE);
+        LinearLayout.LayoutParams sblp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(10));
+        sblp.setMargins(0, 0, 0, dp(8));
+        overviewCard.addView(healthSleepStageBar, sblp);
+
         healthSleepStageText = UiStyle.createSubtleText(this, "");
         healthSleepStageText.setBackground(UiStyle.rounded(this, UiStyle.BG_SUBTLE, 0, 0, 10));
         healthSleepStageText.setPadding(dp(12), dp(8), dp(12), dp(8));
@@ -1753,10 +1770,21 @@ public final class SetupActivity extends Activity {
         quickAddRow.setGravity(Gravity.CENTER_VERTICAL);
         final EditText quickTodoInput = UiStyle.createStyledInput(this, "记一件待办（如「明天回电话」）…");
         quickTodoInput.setSingleLine(true);
+        quickTodoInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
         LinearLayout.LayoutParams qilp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         qilp.setMargins(0, 0, dp(8), 0);
         quickAddRow.addView(quickTodoInput, qilp);
-        Button quickAddBtn = UiStyle.createPrimaryButton(this, "记下");
+        final Button quickAddBtn = UiStyle.createPrimaryButton(this, "记下");
+        quickTodoInput.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+            @Override
+            public boolean onEditorAction(TextView v, int actionId, android.view.KeyEvent event) {
+                if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE) {
+                    quickAddBtn.performClick();
+                    return true;
+                }
+                return false;
+            }
+        });
         UiStyle.setLeadingIcon(this, quickAddBtn, "plus", 15, 0xFFFFFFFF);
         quickAddBtn.setMinHeight(dp(42));
         quickAddBtn.setMinimumHeight(dp(42));
@@ -2021,8 +2049,6 @@ public final class SetupActivity extends Activity {
         LinearLayout topToolsCard = UiStyle.createCard(this);
         settingsSearchInput = UiStyle.createStyledInput(
                 this, "搜设置：语音、声纹、推送、局域网、坚果云、模型、更新...");
-        UiStyle.setLeadingIcon(this, settingsSearchInput, "search", 16, UiStyle.TEXT_MUTED);
-        settingsSearchInput.setSingleLine(true);
         settingsSearchInput.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
@@ -2030,7 +2056,7 @@ public final class SetupActivity extends Activity {
                 applySettingsSearchFilter(s == null ? "" : s.toString());
             }
         });
-        topToolsCard.addView(settingsSearchInput, new LinearLayout.LayoutParams(
+        topToolsCard.addView(UiStyle.wrapClearableSearchInput(this, settingsSearchInput), new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         settingsSearchEmptyText = UiStyle.createSubtleText(this, "未找到匹配的设置项，换个关键词试试（如：语音、局域网、模型、更新）");
@@ -6338,8 +6364,13 @@ public final class SetupActivity extends Activity {
                 }
                 healthSleepStageText.setText(stage.toString());
                 healthSleepStageText.setVisibility(View.VISIBLE);
+                if (healthSleepStageBar != null) {
+                    healthSleepStageBar.setStages(ctx.sleepDeepMin, ctx.sleepLightMin, ctx.sleepRemMin, ctx.sleepAwakeMin);
+                    healthSleepStageBar.setVisibility(View.VISIBLE);
+                }
             } else {
                 healthSleepStageText.setVisibility(View.GONE);
+                if (healthSleepStageBar != null) healthSleepStageBar.setVisibility(View.GONE);
             }
         }
 

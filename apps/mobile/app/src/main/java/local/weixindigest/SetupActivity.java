@@ -939,15 +939,32 @@ public final class SetupActivity extends Activity {
         v1MigrationBanner.addView(migBtn);
         root.addView(v1MigrationBanner, UiStyle.cardParams(this));
 
-        // Banner 3: recent error
+        // Banner 3: recent error (tap to dismiss)
         errorBanner = new LinearLayout(this);
-        errorBanner.setOrientation(LinearLayout.VERTICAL);
-        errorBanner.setBackground(UiStyle.rounded(this, UiStyle.ERR_BG, UiStyle.ERR_BORDER, 1, 14));
-        errorBanner.setPadding(dp(14), dp(10), dp(14), dp(10));
+        errorBanner.setOrientation(LinearLayout.HORIZONTAL);
+        errorBanner.setGravity(Gravity.CENTER_VERTICAL);
+        errorBanner.setBackground(UiStyle.rippleRounded(this, UiStyle.ERR_BG, UiStyle.ERR_BORDER, 1, 14, UiStyle.PRIMARY_RIPPLE));
+        errorBanner.setPadding(dp(14), dp(10), dp(10), dp(10));
+        errorBanner.setClickable(true);
+        errorBanner.setFocusable(true);
         errorBannerText = new TextView(this);
         errorBannerText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         errorBannerText.setTextColor(UiStyle.ERR_TEXT);
-        errorBanner.addView(errorBannerText);
+        errorBanner.addView(errorBannerText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView dismissErrTv = new TextView(this);
+        dismissErrTv.setText("✕");
+        dismissErrTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        dismissErrTv.setTextColor(UiStyle.ERR_TEXT);
+        dismissErrTv.setPadding(dp(8), dp(2), dp(4), dp(2));
+        errorBanner.addView(dismissErrTv);
+        errorBanner.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+                AppConfig.get(SetupActivity.this).clearLastError();
+                errorBanner.setVisibility(View.GONE);
+            }
+        });
         root.addView(errorBanner, UiStyle.cardParams(this));
 
         // Card 1: Clean, uncluttered today overview & actions
@@ -4906,6 +4923,7 @@ public final class SetupActivity extends Activity {
                 String msg;
                 try {
                     WebDavClient.testConnection(url, user, pass);
+                    AppConfig.get(SetupActivity.this).clearLastError();
                     msg = "WebDAV 连接与写入删除测试成功！";
                 } catch (Exception ex) {
                     msg = "WebDAV 测试失败：" + WebDavClient.explain(ex);
@@ -4915,6 +4933,7 @@ public final class SetupActivity extends Activity {
                     @Override
                     public void run() {
                         setBusy(false);
+                        refreshStatus();
                         Toast.makeText(SetupActivity.this, out, Toast.LENGTH_LONG).show();
                     }
                 });
@@ -7655,6 +7674,7 @@ public final class SetupActivity extends Activity {
             public void run() {
                 try {
                     final ArkMindSyncBridge.LanConfigInfo info = ArkMindSyncBridge.fetchLanConfig(cfg);
+                    cfg.clearLastError();
                     runOnUiThread(new Runnable() {
                         @Override
                         public void run() {

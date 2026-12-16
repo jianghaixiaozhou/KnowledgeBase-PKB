@@ -754,6 +754,7 @@ final class AppConfig {
         prefs.edit()
                 .putString(KEY_DESKTOP_API_URL, url == null ? "" : url.trim())
                 .putString(KEY_DESKTOP_API_TOKEN, token == null ? "" : token.trim())
+                .remove(KEY_LAST_ERROR)
                 .apply();
     }
 
@@ -1048,6 +1049,10 @@ final class AppConfig {
         prefs.edit()
                 .putString(KEY_LAST_ERROR, error == null ? "" : error)
                 .apply();
+    }
+
+    void clearLastError() {
+        prefs.edit().remove(KEY_LAST_ERROR).apply();
     }
 
     static String importJson(Context context, String rawJson) throws Exception {

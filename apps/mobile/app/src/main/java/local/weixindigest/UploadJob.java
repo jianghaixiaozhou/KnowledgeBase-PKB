@@ -325,14 +325,15 @@ public final class UploadJob extends JobService {
 
             String lanPath = null;
             String webdavPath = null;
-            Exception lastErr = null;
+            Exception lanErr = null;
+            Exception davErr = null;
             String channelMode = cfg.getSyncChannelMode();
             if (cfg.allowLanSync() && cfg.hasDesktopApi()) {
                 try {
                     lanPath = ArkMindSyncBridge.uploadDailyViaLan(
                             cfg, day, cfg.isOrganizeByYearMonth(), markdown);
                 } catch (Exception lanEx) {
-                    lastErr = lanEx;
+                    lanErr = lanEx;
                 }
             }
             boolean shouldCloud = cfg.allowCloudSync() && cfg.hasWebdav()
@@ -349,7 +350,7 @@ public final class UploadJob extends JobService {
                             cfg.isOrganizeByYearMonth(),
                             markdown);
                 } catch (Exception davEx) {
-                    lastErr = davEx;
+                    davErr = davEx;
                 }
             }
             if (lanPath != null || webdavPath != null) {
@@ -385,11 +386,27 @@ public final class UploadJob extends JobService {
                 cfg.recordSuccess(summary);
                 return new SyncResult(true, summary);
             } else {
-                String msg = lastErr != null ? WebDavClient.explain(lastErr) : "同步失败";
+                String msg = explainSyncErrors(lanErr, davErr);
                 cfg.recordError(msg);
                 return new SyncResult(false, msg);
             }
         }
+    }
+
+    private static String explainSyncErrors(Exception lanErr, Exception davErr) {
+        StringBuilder sb = new StringBuilder();
+        if (lanErr != null) {
+            String em = lanErr.getMessage();
+            sb.append("局域网/Tailscale 连接失败");
+            if (em != null && !em.trim().isEmpty()) {
+                sb.append("（").append(em.trim()).append("）");
+            }
+        }
+        if (davErr != null) {
+            if (sb.length() > 0) sb.append("；");
+            sb.append(WebDavClient.explain(davErr));
+        }
+        return sb.length() > 0 ? sb.toString() : "同步失败";
     }
 
     static SyncResult refreshTodayDigestAfterDataChange(Context context, boolean allowUpload) {
@@ -458,29 +475,32 @@ public final class UploadJob extends JobService {
             if (allowUpload && cfg.hasAnyActiveSyncTarget()) {
                 String lanPath = null;
                 String webdavPath = null;
-                Exception lastErr = null;
+                Exception lanErr = null;
+                Exception davErr = null;
                 String channelMode = cfg.getSyncChannelMode();
                 if (cfg.allowLanSync() && cfg.hasDesktopApi()) {
                     try {
                         lanPath = ArkMindSyncBridge.uploadDailyViaLan(
                                 cfg, today, cfg.isOrganizeByYearMonth(), markdown);
                     } catch (Exception lanEx) {
-                        lastErr = lanEx;
+                        lanErr = lanEx;
                     }
                 }
                 boolean shouldCloud = cfg.allowCloudSync() && cfg.hasWebdav()
                         && (AppConfig.SYNC_CHANNEL_BOTH.equals(channelMode) || lanPath == null);
                 if (shouldCloud) {
                     try {
-                        webdavPath = WebDavClient.uploadMarkdown(
-                                cfg.getWebdavUrl(),
+                        String dailyDavUrl = SyncPathResolver.resolveWebDavCategoryUrl(
+                                cfg.getWebdavUrl(), SyncPathResolver.CAT_DAILY);
+                        webdavPath = SyncPathResolver.CAT_DAILY + "/" + WebDavClient.uploadMarkdown(
+                                dailyDavUrl,
                                 cfg.getWebdavUser(),
                                 cfg.getWebdavPass(),
                                 today,
                                 cfg.isOrganizeByYearMonth(),
                                 markdown);
                     } catch (Exception davEx) {
-                        lastErr = davEx;
+                        davErr = davEx;
                     }
                 }
                 if (lanPath != null || webdavPath != null) {
@@ -496,7 +516,7 @@ public final class UploadJob extends JobService {
                     cfg.recordSuccess(summary);
                     return new SyncResult(true, summary);
                 } else {
-                    String msg = lastErr != null ? WebDavClient.explain(lastErr) : "同步失败";
+                    String msg = explainSyncErrors(lanErr, davErr);
                     cfg.recordError(msg);
                     return new SyncResult(false, msg);
                 }

@@ -165,6 +165,8 @@ public final class SetupActivity extends Activity {
     private boolean homeDigestExpanded = false;
     private TextView homeFeedTogglePill;
     private boolean homeFeedExpanded = false;
+    private String homeFeedFilter = "all";
+    private final Map<String, TextView> homeFeedFilterBtns = new LinkedHashMap<String, TextView>();
     private TextView voiceModelBannerSub;
     private TextView voiceModelBannerBadge;
     private Switch voiceSleepSwitch;
@@ -692,11 +694,11 @@ public final class SetupActivity extends Activity {
         if (settingsDetailBarHolder != null) {
             settingsDetailBarHolder.removeAllViews();
             if (!isMenu) {
-                String title = SUBSET_VOICE.equals(selectedSettingsSubTab) ? "全天语音、模型与声纹"
-                        : SUBSET_SYNC.equals(selectedSettingsSubTab) ? "同步、云盘与随身相机"
-                        : SUBSET_PUSH.equals(selectedSettingsSubTab) ? "推送内容与外部通道"
-                        : SUBSET_AI.equals(selectedSettingsSubTab) ? "AI 大模型与视觉识图"
-                        : "后台保活、系统与更新";
+                String title = SUBSET_VOICE.equals(selectedSettingsSubTab) ? "语音与声纹"
+                        : SUBSET_SYNC.equals(selectedSettingsSubTab) ? "同步与云盘"
+                        : SUBSET_PUSH.equals(selectedSettingsSubTab) ? "推送设置"
+                        : SUBSET_AI.equals(selectedSettingsSubTab) ? "AI 模型"
+                        : "系统与更新";
                 LinearLayout topBar = UiStyle.createSubPageTopBar(this, title, new View.OnClickListener() {
                     @Override public void onClick(View v) { switchSettingsSubTab(SUBSET_MENU); }
                 });
@@ -1136,11 +1138,43 @@ public final class SetupActivity extends Activity {
         });
         feedCard.addView(feedHeader);
 
+        LinearLayout feedFilterRow = createSegmentedTrack();
+        String[][] feedFilters = new String[][]{
+                {"all", "全部"},
+                {"notif", "通知"},
+                {"voice", "语音"}
+        };
+        homeFeedFilterBtns.clear();
+        for (final String[] ff : feedFilters) {
+            TextView seg = new TextView(this);
+            seg.setText(ff[1]);
+            seg.setGravity(Gravity.CENTER);
+            seg.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+            seg.setPadding(dp(8), dp(6), dp(8), dp(6));
+            seg.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+                    homeFeedFilter = ff[0];
+                    styleSegmentButtons(homeFeedFilterBtns, homeFeedFilter);
+                    refreshHomeDigestAndFeed();
+                }
+            });
+            homeFeedFilterBtns.put(ff[0], seg);
+            feedFilterRow.addView(seg, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        styleSegmentButtons(homeFeedFilterBtns, homeFeedFilter);
+        LinearLayout.LayoutParams ffrlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ffrlp.setMargins(0, dp(10), 0, dp(8));
+        feedCard.addView(feedFilterRow, ffrlp);
+
         feedContainer = new LinearLayout(this);
         feedContainer.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        flp.setMargins(0, dp(8), 0, 0);
+        flp.setMargins(0, dp(2), 0, 0);
         feedCard.addView(feedContainer, flp);
         root.addView(feedCard, UiStyle.cardParams(this));
 
@@ -7111,7 +7145,7 @@ public final class SetupActivity extends Activity {
             EventQueue.ExportRecord rec = queue.latestExport();
             String md = (rec != null && rec.markdown != null) ? rec.markdown.trim() : "";
             if (md.isEmpty()) {
-                homeDigestText.setText("暂无已生成的今日总结，点击上方「生成今日总结」即可自动提炼今日全部消息与语音。");
+                homeDigestText.setText("暂无已生成的今日总结，点击上方「同步今日日报」即可自动提炼今日全部消息与语音。");
                 homeDigestText.setTextColor(UiStyle.TEXT_SECONDARY);
                 if (homeDigestTogglePill != null) homeDigestTogglePill.setVisibility(View.GONE);
             } else {
@@ -7173,39 +7207,56 @@ public final class SetupActivity extends Activity {
         List<VoiceStore.Segment> allVoice = VoiceStore.loadSegments(this, today);
 
         List<String[]> unified = new ArrayList<String[]>();
+        int notifMatchCount = 0;
+        int voiceMatchCount = 0;
         for (DigestFormatter.Item it : allMsg) {
             boolean grp = !"out".equals(it.direction) && !it.sender.isEmpty() && !it.sender.equals(it.title);
             String who = (grp ? (it.title + " · ") : "") + DigestFormatter.formatAttribution(it, grp);
-            String body = it.body == null ? "" : it.body;
+            String body = it.body == null ? "" : it.body.trim();
             String srcLbl = SourceCatalog.labelOf(it.source);
             if (searching && !who.toLowerCase(Locale.ROOT).contains(q)
                     && !body.toLowerCase(Locale.ROOT).contains(q)
                     && !srcLbl.toLowerCase(Locale.ROOT).contains(q)) {
                 continue;
             }
+            notifMatchCount++;
+            if ("voice".equals(homeFeedFilter)) continue;
             unified.add(new String[]{
                     String.valueOf(it.ts),
                     srcLbl,
                     String.valueOf(SourceCatalog.colorOf(it.source)),
                     who,
-                    body
+                    body,
+                    "notif",
+                    ""
             });
         }
         for (VoiceStore.Segment seg : allVoice) {
             if (seg.text == null || seg.text.trim().isEmpty()) continue;
-            String who = (seg.speaker != null && !seg.speaker.isEmpty()) ? ("👤 " + seg.speaker) : "全天收音";
+            String who = (seg.speaker != null && !seg.speaker.isEmpty()) ? seg.speaker : "全天收音";
             if (searching && !who.toLowerCase(Locale.ROOT).contains(q)
                     && !seg.text.toLowerCase(Locale.ROOT).contains(q)) {
                 continue;
             }
+            voiceMatchCount++;
+            if ("notif".equals(homeFeedFilter)) continue;
             unified.add(new String[]{
                     String.valueOf(seg.timestampMs),
                     "语音",
                     String.valueOf(UiStyle.PRIMARY),
                     who,
-                    seg.text.trim()
+                    seg.text.trim(),
+                    "voice",
+                    seg.pinned ? "1" : ""
             });
         }
+        TextView allBtn = homeFeedFilterBtns.get("all");
+        TextView notifBtn = homeFeedFilterBtns.get("notif");
+        TextView voiceBtn = homeFeedFilterBtns.get("voice");
+        if (allBtn != null) allBtn.setText("全部 " + (notifMatchCount + voiceMatchCount));
+        if (notifBtn != null) notifBtn.setText("通知 " + notifMatchCount);
+        if (voiceBtn != null) voiceBtn.setText("语音 " + voiceMatchCount);
+
         java.util.Collections.sort(unified, new java.util.Comparator<String[]>() {
             @Override public int compare(String[] a, String[] b) {
                 return Long.compare(Long.parseLong(b[0]), Long.parseLong(a[0]));
@@ -7216,7 +7267,7 @@ public final class SetupActivity extends Activity {
         if (homeFeedTogglePill != null) {
             if (searching) {
                 homeFeedTogglePill.setText("匹配 " + total + " 条");
-            } else if (total <= 3) {
+            } else if (total <= 4) {
                 homeFeedTogglePill.setText("共 " + total + " 条");
             } else {
                 homeFeedTogglePill.setText(homeFeedExpanded ? "收起 ▴" : ("展开全部 (" + total + ") ▾"));
@@ -7226,62 +7277,115 @@ public final class SetupActivity extends Activity {
         if (total == 0) {
             feedContainer.addView(UiStyle.createEmptyState(
                     this,
-                    searching ? "未找到匹配的今日记录" : "今日暂未收集到详情",
+                    searching ? "未找到匹配的今日记录" : "暂无该类今日记录",
                     searching ? "换个关键词试试，或清空搜索框查看今日全部内容"
                               : "开启全天收音或通知监听后，今日的消息与语音转写将实时汇总在此"));
             return;
         }
 
-        int limit = (searching || homeFeedExpanded) ? Math.min(total, 50) : Math.min(total, 3);
+        int limit = (searching || homeFeedExpanded) ? Math.min(total, 50) : Math.min(total, 4);
         SimpleDateFormat hhmm = new SimpleDateFormat("HH:mm", Locale.CHINA);
         for (int i = 0; i < limit; i++) {
-            if (i > 0) feedContainer.addView(UiStyle.createHairline(this, 6, 6));
             String[] item = unified.get(i);
             long ts = Long.parseLong(item[0]);
             String badgeLbl = item[1];
-            int badgeColor = Integer.parseInt(item[2]);
+            int accentColor = Integer.parseInt(item[2]);
             String who = item[3];
             String body = item[4];
+            boolean isVoice = "voice".equals(item[5]);
+            boolean isPinned = "1".equals(item[6]);
 
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.VERTICAL);
+            // Warm editorial sub-card with left color accent bar
+            LinearLayout cardWrap = new LinearLayout(this);
+            cardWrap.setOrientation(LinearLayout.HORIZONTAL);
+            int cardBg = isVoice ? 0xFFF5F6FC : 0xFFFBF9F5;
+            int cardBorder = isVoice ? 0xFFDCE0F4 : UiStyle.BORDER;
+            cardWrap.setBackground(UiStyle.rippleRounded(this, cardBg, cardBorder, 1, 12, UiStyle.PRIMARY_RIPPLE));
+            cardWrap.setClickable(true);
+            cardWrap.setFocusable(true);
+            LinearLayout.LayoutParams cwlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            cwlp.setMargins(0, 0, 0, (i < limit - 1) ? dp(8) : 0);
+
+            View stripe = new View(this);
+            stripe.setBackground(UiStyle.rounded(this, accentColor, 0, 0, 4));
+            LinearLayout.LayoutParams stlp = new LinearLayout.LayoutParams(dp(3), ViewGroup.LayoutParams.MATCH_PARENT);
+            stlp.setMargins(dp(8), dp(10), 0, dp(10));
+            cardWrap.addView(stripe, stlp);
+
+            LinearLayout contentCol = new LinearLayout(this);
+            contentCol.setOrientation(LinearLayout.VERTICAL);
+            contentCol.setPadding(dp(10), dp(10), dp(12), dp(10));
 
             LinearLayout top = new LinearLayout(this);
             top.setOrientation(LinearLayout.HORIZONTAL);
             top.setGravity(Gravity.CENTER_VERTICAL);
 
-            TextView tag = UiStyle.createPillBadge(this, badgeLbl, UiStyle.BG_SUBTLE, badgeColor);
-            tag.setPadding(dp(7), dp(2), dp(7), dp(2));
-            top.addView(tag);
+            android.widget.ImageView iconIv = new android.widget.ImageView(this);
+            iconIv.setImageDrawable(UiIcons.get(this, isVoice ? "mic" : "bell", 13, accentColor));
+            iconIv.setScaleType(android.widget.ImageView.ScaleType.CENTER);
+            iconIv.setBackground(UiStyle.rounded(this, isVoice ? UiStyle.PRIMARY_SOFT : 0xFFFFFFFF, cardBorder, 1, 12));
+            LinearLayout.LayoutParams iclp = new LinearLayout.LayoutParams(dp(22), dp(22));
+            iclp.setMargins(0, 0, dp(7), 0);
+            top.addView(iconIv, iclp);
 
             TextView whoTv = new TextView(this);
             whoTv.setText(who);
-            whoTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+            whoTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
             whoTv.setTypeface(Typeface.DEFAULT_BOLD);
             whoTv.setTextColor(UiStyle.TEXT_PRIMARY);
             whoTv.setMaxLines(1);
             whoTv.setEllipsize(TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            wlp.setMargins(dp(8), 0, dp(8), 0);
+            wlp.setMargins(0, 0, dp(6), 0);
             top.addView(whoTv, wlp);
+
+            if (isPinned) {
+                TextView pinBadge = UiStyle.createPillBadge(this, "重点", UiStyle.ACCENT_PHOTO_BG, UiStyle.ACCENT_PHOTO);
+                pinBadge.setPadding(dp(6), dp(2), dp(6), dp(2));
+                LinearLayout.LayoutParams pblp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                pblp.setMargins(0, 0, dp(5), 0);
+                top.addView(pinBadge, pblp);
+            }
+
+            TextView tag = UiStyle.createPillBadge(this, badgeLbl, 0xFFFFFFFF, accentColor);
+            tag.setPadding(dp(7), dp(2), dp(7), dp(2));
+            LinearLayout.LayoutParams tglp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tglp.setMargins(0, 0, dp(6), 0);
+            top.addView(tag, tglp);
 
             TextView timeTv = UiStyle.createSubtleText(this, hhmm.format(new Date(ts)));
             timeTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
             top.addView(timeTv);
-            row.addView(top);
+            contentCol.addView(top);
 
-            TextView bodyTv = new TextView(this);
+            final TextView bodyTv = new TextView(this);
             bodyTv.setText(body);
-            bodyTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-            bodyTv.setTextColor(UiStyle.TEXT_SECONDARY);
-            bodyTv.setMaxLines(homeFeedExpanded || searching ? 6 : 2);
+            bodyTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+            bodyTv.setTextColor(UiStyle.TEXT_PRIMARY);
+            bodyTv.setLineSpacing(dp(3), 1f);
+            final int collapsedLines = (homeFeedExpanded || searching) ? 5 : 3;
+            bodyTv.setMaxLines(collapsedLines);
             bodyTv.setEllipsize(TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            blp.setMargins(0, dp(4), 0, 0);
-            row.addView(bodyTv, blp);
+            blp.setMargins(0, dp(6), 0, 0);
+            contentCol.addView(bodyTv, blp);
 
-            feedContainer.addView(row);
+            cardWrap.setOnClickListener(new View.OnClickListener() {
+                private boolean itemExpanded = false;
+                @Override
+                public void onClick(View v) {
+                    v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+                    itemExpanded = !itemExpanded;
+                    bodyTv.setMaxLines(itemExpanded ? 40 : collapsedLines);
+                }
+            });
+
+            cardWrap.addView(contentCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            feedContainer.addView(cardWrap, cwlp);
         }
     }
 
@@ -9320,16 +9424,16 @@ public final class SetupActivity extends Activity {
         settingsMenuContainer.removeAllViews();
         AppConfig cfg = AppConfig.get(this);
 
-        // Group 1: Voice & Capture
-        settingsMenuContainer.addView(UiStyle.createSectionCaption(this, "声音与采集"));
+        // Group 1: Capture
+        settingsMenuContainer.addView(UiStyle.createSectionCaption(this, "采集"));
         int spkCount = VoiceprintStore.listSpeakerNames(this).size();
         boolean voiceReady = VoiceModelManager.areAllModelsReady(this);
-        String voiceSub = (VoiceCaptureService.isRunning() ? "收音中" : "未开启")
-                + " · " + (voiceReady ? "离线模型就绪" : "待下载模型")
+        String voiceSub = (VoiceCaptureService.isRunning() ? "收音中" : "未收音")
+                + " · " + (voiceReady ? "模型就绪" : "待下载")
                 + " · " + spkCount + " 位声纹";
         addSettingsMenuRow(
                 "mic", UiStyle.PRIMARY_SOFT, UiStyle.PRIMARY,
-                "全天语音、本地模型与声纹", voiceSub,
+                "语音与声纹", voiceSub,
                 voiceReady ? "就绪" : "待配", voiceReady,
                 new View.OnClickListener() {
                     @Override public void onClick(View v) { switchSettingsSubTab(SUBSET_VOICE); }
@@ -9338,8 +9442,8 @@ public final class SetupActivity extends Activity {
         boolean relayOn = VisionRelayService.isRunning();
         addSettingsMenuRow(
                 "camera", UiStyle.ACCENT_PHOTO_BG, UiStyle.ACCENT_PHOTO,
-                "随身相机热点中转（Timer Camera X）",
-                relayOn ? ("接收服务运行中 · 端口 " + VisionRelayService.getBoundPort()) : "点击配置热点接收密钥与转发",
+                "随身相机",
+                relayOn ? ("热点接收中 · 端口 " + VisionRelayService.getBoundPort()) : "配置热点密钥与照片转发",
                 relayOn ? "运行中" : "", relayOn,
                 new View.OnClickListener() {
                     @Override public void onClick(View v) { switchSettingsSubTab(SUBSET_SYNC); }
@@ -9348,46 +9452,46 @@ public final class SetupActivity extends Activity {
         // Group 2: Sync & Push
         settingsMenuContainer.addView(UiStyle.createSectionCaption(this, "同步与推送"));
         boolean syncOk = cfg.hasAnyActiveSyncTarget();
-        String syncSub = (cfg.hasDesktopApi() ? "局域网已配对" : "局域网未配")
-                + " · " + (cfg.hasWebdav() ? "坚果云已连接" : "坚果云未配");
+        String syncSub = (cfg.hasDesktopApi() ? "局域网已配" : "局域网未配")
+                + " · " + (cfg.hasWebdav() ? "坚果云已连" : "坚果云未配");
         addSettingsMenuRow(
                 "cloud", UiStyle.ACCENT_VITAL_BG, UiStyle.ACCENT_VITAL,
-                "局域网直连、坚果云与同步频率", syncSub,
-                syncOk ? "已连通" : "待配置", syncOk,
+                "同步与云盘", syncSub,
+                syncOk ? "已连通" : "待配", syncOk,
                 new View.OnClickListener() {
                     @Override public void onClick(View v) { switchSettingsSubTab(SUBSET_SYNC); }
                 });
 
         boolean whOn = cfg.isWebhookEnabled() && !cfg.getWebhookUrl().isEmpty();
-        String pushSubDesc = (cfg.isPushVoiceMergeIntoDigest() ? "语音合并进日报" : "通知与语音分文件")
-                + " · " + (whOn ? "Webhook 已启用" : "可配飞书/钉钉/企微");
+        String pushSubDesc = (cfg.isPushVoiceMergeIntoDigest() ? "语音合入日报" : "通知语音分目录")
+                + " · " + (whOn ? "Webhook 已启" : "可配群机器人");
         addSettingsMenuRow(
                 "send", UiStyle.ACCENT_MEAL_BG, UiStyle.ACCENT_MEAL,
-                "推送内容与通道", pushSubDesc,
-                whOn ? "已启通道" : "自定义", true,
+                "推送设置", pushSubDesc,
+                whOn ? "已启用" : "", true,
                 new View.OnClickListener() {
                     @Override public void onClick(View v) { switchSettingsSubTab(SUBSET_PUSH); }
                 });
 
-        // Group 3: AI & Models
-        settingsMenuContainer.addView(UiStyle.createSectionCaption(this, "AI 大模型与识图"));
+        // Group 3: AI
+        settingsMenuContainer.addView(UiStyle.createSectionCaption(this, "智能"));
         boolean llmOk = cfg.isLlmEnabled() && cfg.hasLlmCredentials();
-        String aiSub = llmOk ? ("当前模型：" + cfg.getLlmModel()) : "点击配置 DeepSeek / OpenAI / Anthropic 接口";
+        String aiSub = llmOk ? ("当前：" + cfg.getLlmModel()) : "配置总结与识图大模型";
         addSettingsMenuRow(
                 "sparkles", UiStyle.ACCENT_TODO_BG, UiStyle.ACCENT_TODO,
-                "AI 总结模型与视觉识图接口", aiSub,
-                llmOk ? "已启用" : "未配置", llmOk,
+                "AI 模型", aiSub,
+                llmOk ? "已启用" : "未配", llmOk,
                 new View.OnClickListener() {
                     @Override public void onClick(View v) { switchSettingsSubTab(SUBSET_AI); }
                 });
 
-        // Group 4: System, Permissions & Updates (unified)
-        settingsMenuContainer.addView(UiStyle.createSectionCaption(this, "系统、保活与更新"));
+        // Group 4: System
+        settingsMenuContainer.addView(UiStyle.createSectionCaption(this, "系统"));
         boolean notifOk = WeixinListener.enabled(this);
         addSettingsMenuRow(
                 "shield", UiStyle.BG_SUBTLE, UiStyle.TEXT_PRIMARY,
-                "通知源、后台保活与应用更新",
-                notifOk ? "通知监听正常 · 管理监听应用、健康源与版本更新" : "通知监听未授权 · 点击前往授权与配置保活",
+                "系统与更新",
+                notifOk ? "监听正常 · 通知源、保活与更新" : "通知未授权 · 点击前往开启",
                 notifOk ? "正常" : "需授权", notifOk,
                 new View.OnClickListener() {
                     @Override public void onClick(View v) { switchSettingsSubTab(SUBSET_SYSTEM); }

@@ -1317,6 +1317,7 @@ public final class PureLogicTest {
         testVoiceprintAndHotwords();
         testAudioDecoderAndSleepMonitor();
         testVoiceprintImporterPureLogic();
+        testWebhookPushPayloadBuilder();
         testLiveLoopbackTlsWebDavAndRedirectAuthStrip(keytoolExe);
         System.out.println("ALL JAVA PURE LOGIC TESTS PASSED (" + passed + " assertions).");
     }
@@ -1342,5 +1343,23 @@ public final class PureLogicTest {
         java.util.Map<String, java.util.List<float[]>> parsed = VoiceprintImporter.parseRowsJsonlText(jsonl);
         assertTrue("parsed owner and named person", parsed.containsKey("我") && parsed.containsKey("测试同事"));
         assertTrue("parsed 192 dims from jsonl", parsed.get("测试同事").get(0).length == 192);
+    }
+
+    private static void testWebhookPushPayloadBuilder() {
+        String fs = WebhookPushClient.buildPayloadJson(
+                "https://open.feishu.cn/open-apis/bot/v2/hook/abc", "今日总结", "完成测试");
+        assertTrue("feishu payload has msg_type text", fs.contains("\"msg_type\":\"text\"") && fs.contains("今日总结"));
+
+        String dd = WebhookPushClient.buildPayloadJson(
+                "https://oapi.dingtalk.com/robot/send?access_token=xyz", "语音日记", "记录内容");
+        assertTrue("dingtalk payload has markdown", dd.contains("\"msgtype\":\"markdown\"") && dd.contains("语音日记"));
+
+        String wc = WebhookPushClient.buildPayloadJson(
+                "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=123", "日报", "内容");
+        assertTrue("wecom payload has content", wc.contains("\"msgtype\":\"markdown\"") && wc.contains("### 日报"));
+
+        String gen = WebhookPushClient.buildPayloadJson(
+                "https://example.com/hook", "标题", "正文");
+        assertTrue("generic payload has source ArkMind", gen.contains("\"source\":\"ArkMind\""));
     }
 }

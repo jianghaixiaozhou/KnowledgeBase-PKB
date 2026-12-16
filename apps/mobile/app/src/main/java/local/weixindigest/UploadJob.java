@@ -300,6 +300,28 @@ public final class UploadJob extends JobService {
                     dailyTodos,
                     weeklyOpenTodos);
             String modeUsed = summaryEngine.startsWith("AI") ? "llm" : "local";
+            if (cfg.isPushVoiceMergeIntoDigest()) {
+                List<VoiceStore.Segment> voiceSegs = VoiceStore.loadSegments(ctx, day);
+                if (voiceSegs != null && !voiceSegs.isEmpty()) {
+                    StringBuilder vSec = new StringBuilder();
+                    vSec.append("\n\n## 🎙 今日语音摘录（共 ").append(voiceSegs.size()).append(" 段）\n\n");
+                    int added = 0;
+                    for (VoiceStore.Segment vs : voiceSegs) {
+                        if (vs.text == null || vs.text.trim().isEmpty()) continue;
+                        vSec.append("- `").append(VoiceStore.formatClockTime(vs.timestampMs)).append("` ");
+                        if (vs.speaker != null && !vs.speaker.isEmpty()) {
+                            vSec.append("**[").append(vs.speaker).append("]** ");
+                        }
+                        if (vs.pinned) vSec.append("📌 ");
+                        vSec.append(vs.text.trim()).append("\n");
+                        added++;
+                        if (added >= 20) break;
+                    }
+                    if (added > 0) {
+                        markdown = markdown + vSec.toString();
+                    }
+                }
+            }
 
             String lanPath = null;
             String webdavPath = null;
@@ -343,6 +365,21 @@ public final class UploadJob extends JobService {
                         ? (" / 睡眠 " + HealthImageProcessor.formatSleepDuration(dailyCtx.sleepTotalMin)) : "")
                         + (healthRecords.isEmpty() ? "" : (" / 身体 " + healthRecords.size()))
                         + "，" + modeDesc + "）";
+                if (cfg.isWebhookEnabled() && !cfg.getWebhookUrl().isEmpty()) {
+                    WebhookPushClient.PushResult wr = WebhookPushClient.pushMarkdown(
+                            ctx, day + " 每日日报",
+                            (dailySummaryMd != null && !dailySummaryMd.trim().isEmpty()) ? dailySummaryMd : markdown);
+                    if (wr.ok) summary = summary + " · 已推送 Webhook";
+                }
+                if (!AppConfig.VOICE_PUSH_MANUAL.equals(cfg.getVoicePushMode())) {
+                    try {
+                        List<VoiceStore.Segment> vs = VoiceStore.loadSegments(ctx, day);
+                        if (vs != null && !vs.isEmpty()) {
+                            VoiceTranscriber.generateAndSyncDailyVoiceSummary(ctx, day, true);
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
                 cfg.recordSuccess(summary);
                 return new SyncResult(true, summary);
             } else {

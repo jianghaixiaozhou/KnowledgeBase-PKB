@@ -192,14 +192,18 @@ public final class VoiceTranscriber {
         doc.append("pinned: ").append(pinnedCount).append("\n");
         doc.append("---\n\n");
         doc.append("# ").append(day).append(" 语音日记与总结\n\n");
-        if (!aiSummary.isEmpty()) {
+        if (cfg.isPushVoiceSummary() && !aiSummary.isEmpty()) {
             doc.append(aiSummary).append("\n\n");
         }
-        String sleepMd = VoiceSleepMonitor.buildSleepMarkdown(VoiceSleepMonitor.loadNight(ctx, day));
-        if (!sleepMd.isEmpty()) {
-            doc.append(sleepMd).append("\n");
+        if (cfg.isPushVoiceSleep()) {
+            String sleepMd = VoiceSleepMonitor.buildSleepMarkdown(VoiceSleepMonitor.loadNight(ctx, day));
+            if (!sleepMd.isEmpty()) {
+                doc.append(sleepMd).append("\n");
+            }
         }
-        doc.append(VoiceStore.buildRawTranscriptMarkdown(day, segments));
+        if (cfg.isPushVoiceTranscript()) {
+            doc.append(VoiceStore.buildRawTranscriptMarkdown(day, segments));
+        }
 
         String finalMd = doc.toString();
         VoiceStore.saveDailySummary(ctx, day, finalMd);
@@ -239,7 +243,16 @@ public final class VoiceTranscriber {
             }
         }
 
-        if (lanOk || davOk) {
+        boolean webhookOk = false;
+        if (cfg.isWebhookEnabled() && !cfg.getWebhookUrl().isEmpty()) {
+            WebhookPushClient.PushResult wr = WebhookPushClient.pushMarkdown(
+                    ctx, day + " 语音日记", !aiSummary.isEmpty() ? aiSummary : finalMd);
+            webhookOk = wr.ok;
+            if (notes.length() > 0) notes.append("；");
+            notes.append(wr.message);
+        }
+
+        if (lanOk || davOk || webhookOk) {
             cfg.setVoiceLastStatus("语音总结已同步：" + notes.toString());
             return new UploadJob.SyncResult(true, "已同步今日语音总结（" + validCount + " 段）：" + notes.toString());
         }

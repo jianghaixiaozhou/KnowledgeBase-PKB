@@ -39,6 +39,19 @@ final class AppConfig {
     private static final String KEY_VOICE_PLAYBACK_POLICY = "voice_playback_policy";
     private static final String KEY_VOICE_SLEEP_MONITOR = "voice_sleep_monitor_enabled";
     private static final String KEY_VOICE_CUSTOM_SKILL = "voice_custom_skill_prompt";
+    private static final String KEY_PUSH_VOICE_SUMMARY = "push_voice_summary";
+    private static final String KEY_PUSH_VOICE_TRANSCRIPT = "push_voice_transcript";
+    private static final String KEY_PUSH_VOICE_SLEEP = "push_voice_sleep";
+    private static final String KEY_PUSH_VOICE_SKILLS = "push_voice_skills";
+    private static final String KEY_PUSH_VOICE_MERGE_INTO_DIGEST = "push_voice_merge_into_digest";
+    private static final String KEY_VOICE_PUSH_MODE = "voice_push_mode";
+    private static final String KEY_WEBHOOK_ENABLED = "webhook_enabled";
+    private static final String KEY_WEBHOOK_URL = "webhook_url";
+    private static final String KEY_WEBHOOK_SECRET = "webhook_secret";
+
+    public static final String VOICE_PUSH_AUTO = "auto";
+    public static final String VOICE_PUSH_MANUAL = "manual";
+    public static final String VOICE_PUSH_HOURLY = "hourly";
 
     static final String SYNC_CHANNEL_LAN_FIRST = "lan_first";
     static final String SYNC_CHANNEL_LAN_ONLY = "lan_only";
@@ -1284,5 +1297,41 @@ final class AppConfig {
 
     void setVoiceCustomSkillPrompt(String prompt) {
         prefs.edit().putString(KEY_VOICE_CUSTOM_SKILL, prompt == null ? "" : prompt.trim()).apply();
+    }
+
+    boolean isPushVoiceSummary() { return prefs.getBoolean(KEY_PUSH_VOICE_SUMMARY, true); }
+    void setPushVoiceSummary(boolean v) { prefs.edit().putBoolean(KEY_PUSH_VOICE_SUMMARY, v).apply(); }
+
+    boolean isPushVoiceTranscript() { return prefs.getBoolean(KEY_PUSH_VOICE_TRANSCRIPT, true); }
+    void setPushVoiceTranscript(boolean v) { prefs.edit().putBoolean(KEY_PUSH_VOICE_TRANSCRIPT, v).apply(); }
+
+    boolean isPushVoiceSleep() { return prefs.getBoolean(KEY_PUSH_VOICE_SLEEP, true); }
+    void setPushVoiceSleep(boolean v) { prefs.edit().putBoolean(KEY_PUSH_VOICE_SLEEP, v).apply(); }
+
+    boolean isPushVoiceSkills() { return prefs.getBoolean(KEY_PUSH_VOICE_SKILLS, true); }
+    void setPushVoiceSkills(boolean v) { prefs.edit().putBoolean(KEY_PUSH_VOICE_SKILLS, v).apply(); }
+
+    boolean isPushVoiceMergeIntoDigest() { return prefs.getBoolean(KEY_PUSH_VOICE_MERGE_INTO_DIGEST, false); }
+    void setPushVoiceMergeIntoDigest(boolean v) { prefs.edit().putBoolean(KEY_PUSH_VOICE_MERGE_INTO_DIGEST, v).apply(); }
+
+    String getVoicePushMode() {
+        String v = prefs.getString(KEY_VOICE_PUSH_MODE, VOICE_PUSH_AUTO);
+        return (v == null || v.isEmpty()) ? VOICE_PUSH_AUTO : v;
+    }
+    void setVoicePushMode(String mode) {
+        prefs.edit().putString(KEY_VOICE_PUSH_MODE, mode == null ? VOICE_PUSH_AUTO : mode).apply();
+    }
+
+    boolean isWebhookEnabled() { return prefs.getBoolean(KEY_WEBHOOK_ENABLED, false); }
+    void setWebhookEnabled(boolean v) { prefs.edit().putBoolean(KEY_WEBHOOK_ENABLED, v).apply(); }
+
+    String getWebhookUrl() { return prefs.getString(KEY_WEBHOOK_URL, "").trim(); }
+    String getWebhookSecret() { return prefs.getString(KEY_WEBHOOK_SECRET, "").trim(); }
+    void saveWebhookConfig(boolean enabled, String url, String secret) {
+        prefs.edit()
+                .putBoolean(KEY_WEBHOOK_ENABLED, enabled)
+                .putString(KEY_WEBHOOK_URL, url == null ? "" : url.trim())
+                .putString(KEY_WEBHOOK_SECRET, secret == null ? "" : secret.trim())
+                .apply();
     }
 }

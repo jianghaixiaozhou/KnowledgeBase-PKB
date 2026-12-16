@@ -17,6 +17,7 @@ import {
   Plus,
   Trash2,
   Wand2,
+  Sparkles,
   CheckCircle2,
   Circle,
   Pencil,
@@ -43,11 +44,12 @@ import {
   bucketToWireStatus,
   classifyAndCaptureInput,
   generateProactiveBrief,
-  getPendingSuggestions,
   isNearDuplicateTitle,
   loadProactivePrefs,
   loadProactiveSuggestions,
+  partitionPendingSuggestions,
   prefetchRelatedDocsForTodo,
+  recordAcceptedForecastFeedback,
   rejectProactiveSuggestion,
   saveProactivePrefs,
   saveProactiveSuggestions,
@@ -275,13 +277,14 @@ export function TodayWorkbench() {
         }
         void pushTodoSyncSilently(project.path)
         if (!silent) {
-          const pendingCnt = getPendingSuggestions(result.suggestions).length
+          const { forecasts, todoSuggestions } = partitionPendingSuggestions(result.suggestions)
+          const totalCnt = forecasts.length + todoSuggestions.length
           showNotice(
-            pendingCnt > 0
-              ? `已为你备好 ${pendingCnt} 条候选建议（未改动你的正式清单）`
+            totalCnt > 0
+              ? `已动态研判 ${forecasts.length} 条近期预判与 ${todoSuggestions.length} 条待办建议（未改动正式清单）`
               : result.progressUpdatedCount > 0
                 ? `已更新 ${result.progressUpdatedCount} 条事项进展，暂无新增打扰`
-                : "近期记录已巡检，暂无需要打扰你的新建议",
+                : "近期记录已巡检，暂无需要打扰你的新预判或建议",
           )
         }
       } catch (err) {
@@ -498,23 +501,42 @@ export function TodayWorkbench() {
       return
     }
 
-    const dup = todos.find((t) => !t.deleted && isNearDuplicateTitle(t.title, sugg.title))
+    const todoTitle =
+      sugg.kind === "forecast" && sugg.suggestedAction?.trim()
+        ? sugg.suggestedAction.trim()
+        : sugg.title
+    const todoEvidence =
+      sugg.kind === "forecast"
+        ? `预判（${sugg.timeWindow || "近期"}）：${sugg.title} · ${sugg.reason}`
+        : sugg.reason
+    const dup = todos.find((t) => !t.deleted && isNearDuplicateTitle(t.title, todoTitle))
     if (dup) {
       showNotice(`清单中已有相近事项「${dup.title}」`)
       return
     }
     const newItem: SmartTodoItem = {
       id: `manual-${now}`,
-      title: sugg.title,
+      title: todoTitle,
       status: bucketToWireStatus(targetBucket),
-      evidence: sugg.reason,
+      evidence: todoEvidence,
       sourceLabel: sugg.sourceLabel,
       recordDate: getLocalTodayDateStr(),
       origin: "manual",
       updatedAt: now,
     }
     await persistAndSyncTodos([newItem, ...todos])
-    showNotice(targetBucket === "later" ? `已放进「以后 / 等待」` : `已采纳到「今天做」`)
+    if (sugg.kind === "forecast") {
+      void recordAcceptedForecastFeedback(project.path, sugg)
+    }
+    showNotice(
+      sugg.kind === "forecast"
+        ? targetBucket === "later"
+          ? "已转为「以后 / 等待」待办，系统会记住你关注此类预判"
+          : "已转为「今天做」提前准备，系统会记住你关注此类预判"
+        : targetBucket === "later"
+          ? "已放进「以后 / 等待」"
+          : "已采纳到「今天做」",
+    )
   }
 
   const handleRejectSuggestion = async (suggId: string) => {
@@ -713,7 +735,10 @@ export function TodayWorkbench() {
 
   const visibleTodos = useMemo(() => getVisibleTodos(todos), [todos])
 
-  const pendingSuggestions = useMemo(() => getPendingSuggestions(suggestions), [suggestions])
+  const { forecasts: pendingForecasts, todoSuggestions: pendingTodoSuggestions } = useMemo(
+    () => partitionPendingSuggestions(suggestions),
+    [suggestions],
+  )
 
   const bucketCounts = useMemo(() => {
     const counts: Record<SimpleTodoBucket, number> = { today: 0, later: 0, done: 0 }
@@ -1033,9 +1058,95 @@ export function TodayWorkbench() {
                 </button>
               </div>
 
-              {/* Separate AI Proactive Suggestions Inbox */}
-              {pendingSuggestions.length > 0 && (
-                <div className="mt-3.5 rounded-xl border border-primary/25 bg-primary/[0.04] p-3">
+              {/* Layer 1: Dynamic Knowledge-Based Future Event Forecasts */}
+              {pendingForecasts.length > 0 && (
+                <div className="mt-3.5 rounded-xl border border-amber-500/30 bg-amber-500/[0.06] p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSuggestionsCollapsed((v) => !v)}
+                      className="flex items-center gap-1.5 text-xs font-semibold text-amber-800 dark:text-amber-300"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      <span>近期预判 · 提前准备 ({pendingForecasts.length})</span>
+                    </button>
+                    <span className="text-[10px] text-muted-foreground">
+                      基于个人知识库动态研判，采纳或忽略会自动校准
+                    </span>
+                  </div>
+                  {!suggestionsCollapsed && (
+                    <div className="mt-2.5 space-y-2">
+                      {pendingForecasts.map((sugg) => (
+                        <div
+                          key={sugg.id}
+                          className="flex flex-col gap-2 rounded-lg border border-amber-500/20 bg-card/95 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:text-amber-300">
+                                {sugg.signalTag || "趋势预判"}
+                              </span>
+                              {sugg.timeWindow && (
+                                <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                                  {sugg.timeWindow}
+                                </span>
+                              )}
+                              {sugg.confidence === "high" && (
+                                <span className="rounded bg-emerald-500/12 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
+                                  高概率
+                                </span>
+                              )}
+                              <span className="text-xs font-semibold text-foreground">
+                                {sugg.title}
+                              </span>
+                            </div>
+                            <p className="mt-1 text-[11px] text-muted-foreground">
+                              依据：{sugg.reason}
+                            </p>
+                            {sugg.suggestedAction && (
+                              <p className="mt-0.5 text-[11px] font-medium text-primary">
+                                建议准备：{sugg.suggestedAction}
+                              </p>
+                            )}
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleAcceptSuggestion(
+                                  sugg,
+                                  sugg.suggestedBucket === "later" ? "later" : "today",
+                                )
+                              }
+                              className="rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-medium text-white hover:opacity-90"
+                            >
+                              ✓ 转为待办
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleAcceptSuggestion(sugg, "later")}
+                              className="rounded-lg border border-border bg-background px-2 py-1 text-[11px] font-medium text-foreground/80 hover:border-amber-500/40"
+                            >
+                              以后再说
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleRejectSuggestion(sugg.id)}
+                              className="rounded-lg border border-border bg-background px-2 py-1 text-[11px] text-muted-foreground hover:border-destructive/40 hover:text-destructive"
+                            >
+                              不准/忽略
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Layer 2: Confirmed-Type AI Proactive Todo Suggestions Inbox */}
+              {pendingTodoSuggestions.length > 0 && (
+                <div className="mt-3 rounded-xl border border-primary/25 bg-primary/[0.04] p-3">
                   <div className="flex items-center justify-between gap-2">
                     <button
                       type="button"
@@ -1043,7 +1154,7 @@ export function TodayWorkbench() {
                       className="flex items-center gap-1.5 text-xs font-semibold text-primary"
                     >
                       <Wand2 className="h-3.5 w-3.5" />
-                      <span>AI 先想一步 · 建议箱 ({pendingSuggestions.length})</span>
+                      <span>AI 先想一步 · 待办建议 ({pendingTodoSuggestions.length})</span>
                     </button>
                     <span className="text-[10px] text-muted-foreground">
                       由你决定采纳或忽略，系统会记住偏好
@@ -1051,7 +1162,7 @@ export function TodayWorkbench() {
                   </div>
                   {!suggestionsCollapsed && (
                     <div className="mt-2.5 space-y-2">
-                      {pendingSuggestions.map((sugg) => (
+                      {pendingTodoSuggestions.map((sugg) => (
                         <div
                           key={sugg.id}
                           className="flex flex-col gap-2 rounded-lg border border-border/70 bg-card/90 px-3 py-2 sm:flex-row sm:items-center sm:justify-between"

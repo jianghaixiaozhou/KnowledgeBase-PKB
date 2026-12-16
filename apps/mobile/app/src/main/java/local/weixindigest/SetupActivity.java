@@ -7024,105 +7024,268 @@ public final class SetupActivity extends Activity {
         }
         try {
             org.json.JSONArray arr = new org.json.JSONArray(raw);
-            java.util.List<org.json.JSONObject> pending = new java.util.ArrayList<org.json.JSONObject>();
-            for (int i = 0; i < arr.length() && pending.size() < 3; i++) {
+            java.util.List<org.json.JSONObject> forecasts = new java.util.ArrayList<org.json.JSONObject>();
+            java.util.List<org.json.JSONObject> todoSuggs = new java.util.ArrayList<org.json.JSONObject>();
+            for (int i = 0; i < arr.length(); i++) {
                 org.json.JSONObject o = arr.optJSONObject(i);
-                if (o != null && "pending".equals(o.optString("status", "pending"))) {
-                    pending.add(o);
+                if (o == null || !"pending".equals(o.optString("status", "pending"))) continue;
+                String kind = o.optString("kind", "new_todo");
+                if ("forecast".equals(kind)) {
+                    if (forecasts.size() < 4) forecasts.add(o);
+                } else {
+                    if (todoSuggs.size() < 3) todoSuggs.add(o);
                 }
             }
-            if (pending.isEmpty()) {
+            if (forecasts.isEmpty() && todoSuggs.isEmpty()) {
                 todoSuggestionsContainer.setVisibility(View.GONE);
                 return;
             }
             todoSuggestionsContainer.setVisibility(View.VISIBLE);
-            todoSuggestionsContainer.setBackground(UiStyle.rounded(this, UiStyle.PRIMARY_SOFT, UiStyle.BORDER, 1, 12));
-            todoSuggestionsContainer.setPadding(dp(10), dp(10), dp(10), dp(10));
+            todoSuggestionsContainer.setBackground(null);
+            todoSuggestionsContainer.setPadding(0, 0, 0, 0);
 
-            TextView hdr = new TextView(this);
-            hdr.setText("✨ AI 先想一步 · 建议箱 (" + pending.size() + ")");
-            hdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-            hdr.setTypeface(Typeface.DEFAULT_BOLD);
-            hdr.setTextColor(UiStyle.PRIMARY_TEXT);
-            todoSuggestionsContainer.addView(hdr);
+            // Section 1: Dynamic Knowledge-Based Forecasts ("近期预判 · 提前准备")
+            if (!forecasts.isEmpty()) {
+                LinearLayout fcBox = new LinearLayout(this);
+                fcBox.setOrientation(LinearLayout.VERTICAL);
+                fcBox.setBackground(UiStyle.rounded(this, UiStyle.WARN_BG, UiStyle.WARN_BORDER, 1, 12));
+                fcBox.setPadding(dp(10), dp(10), dp(10), dp(10));
 
-            for (final org.json.JSONObject sObj : pending) {
-                final String sId = sObj.optString("id", "");
-                final String sTitle = sObj.optString("title", "").trim();
-                final String sReason = sObj.optString("reason", "").trim();
-                final String sKind = sObj.optString("kind", "new_todo");
-                if (sTitle.isEmpty()) continue;
+                LinearLayout fcHdrRow = new LinearLayout(this);
+                fcHdrRow.setOrientation(LinearLayout.HORIZONTAL);
+                fcHdrRow.setGravity(Gravity.CENTER_VERTICAL);
+                android.widget.ImageView fcIcon = new android.widget.ImageView(this);
+                fcIcon.setImageDrawable(UiIcons.get(this, "sparkles", 14, UiStyle.WARN_TEXT));
+                LinearLayout.LayoutParams filp = new LinearLayout.LayoutParams(dp(16), dp(16));
+                filp.setMargins(0, 0, dp(5), 0);
+                fcHdrRow.addView(fcIcon, filp);
+                TextView fcHdr = new TextView(this);
+                fcHdr.setText("近期预判 · 提前准备 (" + forecasts.size() + ")");
+                fcHdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+                fcHdr.setTypeface(Typeface.DEFAULT_BOLD);
+                fcHdr.setTextColor(UiStyle.WARN_TEXT);
+                fcHdrRow.addView(fcHdr);
+                fcBox.addView(fcHdrRow);
 
-                LinearLayout card = new LinearLayout(this);
-                card.setOrientation(LinearLayout.VERTICAL);
-                card.setBackground(UiStyle.rounded(this, 0xFFFFFFFF, UiStyle.BORDER, 1, 10));
-                card.setPadding(dp(10), dp(8), dp(10), dp(8));
-                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                clp.setMargins(0, dp(6), 0, 0);
+                for (final org.json.JSONObject fObj : forecasts) {
+                    final String sId = fObj.optString("id", "");
+                    final String sTitle = fObj.optString("title", "").trim();
+                    final String sReason = fObj.optString("reason", "").trim();
+                    final String sWindow = fObj.optString("timeWindow", "").trim();
+                    final String sTag = fObj.optString("signalTag", "趋势预判").trim();
+                    final String sConf = fObj.optString("confidence", "").trim();
+                    final String sAction = fObj.optString("suggestedAction", "").trim();
+                    if (sTitle.isEmpty()) continue;
 
-                TextView tTv = new TextView(this);
-                tTv.setText(("complete_existing".equals(sKind) ? "[似乎已完成] " : "") + sTitle);
-                tTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-                tTv.setTypeface(Typeface.DEFAULT_BOLD);
-                tTv.setTextColor(UiStyle.TEXT_PRIMARY);
-                card.addView(tTv);
+                    LinearLayout card = new LinearLayout(this);
+                    card.setOrientation(LinearLayout.VERTICAL);
+                    card.setBackground(UiStyle.rounded(this, 0xFFFFFFFF, UiStyle.WARN_BORDER, 1, 10));
+                    card.setPadding(dp(10), dp(8), dp(10), dp(8));
+                    LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    clp.setMargins(0, dp(6), 0, 0);
 
-                if (!sReason.isEmpty()) {
-                    TextView rTv = UiStyle.createSubtleText(this, sReason);
-                    rTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-                    card.addView(rTv);
+                    LinearLayout pillRow = new LinearLayout(this);
+                    pillRow.setOrientation(LinearLayout.HORIZONTAL);
+                    pillRow.setGravity(Gravity.CENTER_VERTICAL);
+                    TextView tagBadge = UiStyle.createPillBadge(this, sTag.isEmpty() ? "趋势预判" : sTag, UiStyle.WARN_BG, UiStyle.WARN_TEXT);
+                    tagBadge.setPadding(dp(6), dp(2), dp(6), dp(2));
+                    pillRow.addView(tagBadge);
+                    if (!sWindow.isEmpty()) {
+                        TextView winBadge = UiStyle.createPillBadge(this, sWindow, UiStyle.BG_SUBTLE, UiStyle.TEXT_SECONDARY);
+                        winBadge.setPadding(dp(6), dp(2), dp(6), dp(2));
+                        LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                        wlp.setMargins(dp(5), 0, 0, 0);
+                        pillRow.addView(winBadge, wlp);
+                    }
+                    if ("high".equals(sConf)) {
+                        TextView confBadge = UiStyle.createPillBadge(this, "高概率", UiStyle.OK_BG, UiStyle.OK_TEXT);
+                        confBadge.setPadding(dp(6), dp(2), dp(6), dp(2));
+                        LinearLayout.LayoutParams cflp = new LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                        cflp.setMargins(dp(5), 0, 0, 0);
+                        pillRow.addView(confBadge, cflp);
+                    }
+                    card.addView(pillRow);
+
+                    TextView tTv = new TextView(this);
+                    tTv.setText(sTitle);
+                    tTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+                    tTv.setTypeface(Typeface.DEFAULT_BOLD);
+                    tTv.setTextColor(UiStyle.TEXT_PRIMARY);
+                    tTv.setPadding(0, dp(5), 0, 0);
+                    card.addView(tTv);
+
+                    if (!sReason.isEmpty()) {
+                        TextView rTv = UiStyle.createSubtleText(this, "依据：" + sReason);
+                        rTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+                        rTv.setPadding(0, dp(3), 0, 0);
+                        card.addView(rTv);
+                    }
+                    if (!sAction.isEmpty()) {
+                        TextView aTv = new TextView(this);
+                        aTv.setText("建议准备：" + sAction);
+                        aTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+                        aTv.setTypeface(Typeface.DEFAULT_BOLD);
+                        aTv.setTextColor(UiStyle.PRIMARY_TEXT);
+                        aTv.setPadding(0, dp(3), 0, 0);
+                        card.addView(aTv);
+                    }
+
+                    LinearLayout btnRow = new LinearLayout(this);
+                    btnRow.setOrientation(LinearLayout.HORIZONTAL);
+                    btnRow.setGravity(Gravity.END);
+                    LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    blp.setMargins(0, dp(6), 0, 0);
+
+                    Button acceptBtn = UiStyle.createChipButton(this, "✓ 转为待办");
+                    acceptBtn.setBackground(UiStyle.rounded(this, UiStyle.ACCENT_PHOTO, 0, 0, 12));
+                    acceptBtn.setTextColor(0xFFFFFFFF);
+                    acceptBtn.setOnClickListener(new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            markMobileSuggestionHandled(cfg, sId, "accepted");
+                            String today = SyncScheduler.todayDay(System.currentTimeMillis());
+                            String finalTitle = !sAction.isEmpty() ? sAction : sTitle;
+                            String finalNote = "预判（" + (sWindow.isEmpty() ? "近期" : sWindow) + "）：" + sTitle
+                                    + (sReason.isEmpty() ? "" : (" · " + sReason));
+                            EventQueue q = EventQueue.get(SetupActivity.this);
+                            EventQueue.TodoItem created = q.addTodo(
+                                    EventQueue.TodoItem.SCOPE_DAILY,
+                                    today,
+                                    finalTitle,
+                                    TodoPlanner.normalizeTitle(finalTitle),
+                                    finalNote,
+                                    EventQueue.TodoItem.ORIGIN_MANUAL,
+                                    today);
+                            q.setTodoStatus(created.id, EventQueue.TodoItem.STATUS_IN_PROGRESS);
+                            refreshStatus();
+                            runSyncTodosWithDesktop(true);
+                        }
+                    });
+                    btnRow.addView(acceptBtn);
+
+                    Button dismissBtn = UiStyle.createChipButton(this, "✕ 忽略");
+                    dismissBtn.setTextColor(UiStyle.TEXT_MUTED);
+                    dismissBtn.setOnClickListener(new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            markMobileSuggestionHandled(cfg, sId, "rejected");
+                            refreshTodoList();
+                        }
+                    });
+                    LinearLayout.LayoutParams dlp2 = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    dlp2.setMargins(dp(6), 0, 0, 0);
+                    btnRow.addView(dismissBtn, dlp2);
+
+                    card.addView(btnRow, blp);
+                    fcBox.addView(card, clp);
                 }
 
-                LinearLayout btnRow = new LinearLayout(this);
-                btnRow.setOrientation(LinearLayout.HORIZONTAL);
-                btnRow.setGravity(Gravity.END);
-                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams fblp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                blp.setMargins(0, dp(6), 0, 0);
+                fblp.setMargins(0, 0, 0, todoSuggs.isEmpty() ? 0 : dp(8));
+                todoSuggestionsContainer.addView(fcBox, fblp);
+            }
 
-                Button acceptBtn = UiStyle.createChipButton(this, "complete_existing".equals(sKind) ? "✓ 确认完成" : "✓ 收下");
-                acceptBtn.setBackground(UiStyle.rounded(this, UiStyle.PRIMARY, 0, 0, 12));
-                acceptBtn.setTextColor(0xFFFFFFFF);
-                acceptBtn.setOnClickListener(new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        markMobileSuggestionHandled(cfg, sId, "accepted");
-                        String today = SyncScheduler.todayDay(System.currentTimeMillis());
-                        EventQueue q = EventQueue.get(SetupActivity.this);
-                        EventQueue.TodoItem created = q.addTodo(
-                                EventQueue.TodoItem.SCOPE_DAILY,
-                                today,
-                                sTitle,
-                                TodoPlanner.normalizeTitle(sTitle),
-                                sReason.isEmpty() ? "采纳自 AI 建议箱" : sReason,
-                                EventQueue.TodoItem.ORIGIN_MANUAL,
-                                today);
-                        q.setTodoStatus(created.id, "complete_existing".equals(sKind)
-                                ? EventQueue.TodoItem.STATUS_COMPLETED
-                                : EventQueue.TodoItem.STATUS_IN_PROGRESS);
-                        refreshStatus();
-                        runSyncTodosWithDesktop(true);
+            // Section 2: Confirmed-Type AI Todo Suggestions ("AI 先想一步 · 待办建议")
+            if (!todoSuggs.isEmpty()) {
+                LinearLayout sgBox = new LinearLayout(this);
+                sgBox.setOrientation(LinearLayout.VERTICAL);
+                sgBox.setBackground(UiStyle.rounded(this, UiStyle.PRIMARY_SOFT, UiStyle.BORDER, 1, 12));
+                sgBox.setPadding(dp(10), dp(10), dp(10), dp(10));
+
+                TextView hdr = new TextView(this);
+                hdr.setText("AI 先想一步 · 待办建议 (" + todoSuggs.size() + ")");
+                hdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+                hdr.setTypeface(Typeface.DEFAULT_BOLD);
+                hdr.setTextColor(UiStyle.PRIMARY_TEXT);
+                sgBox.addView(hdr);
+
+                for (final org.json.JSONObject sObj : todoSuggs) {
+                    final String sId = sObj.optString("id", "");
+                    final String sTitle = sObj.optString("title", "").trim();
+                    final String sReason = sObj.optString("reason", "").trim();
+                    final String sKind = sObj.optString("kind", "new_todo");
+                    if (sTitle.isEmpty()) continue;
+
+                    LinearLayout card = new LinearLayout(this);
+                    card.setOrientation(LinearLayout.VERTICAL);
+                    card.setBackground(UiStyle.rounded(this, 0xFFFFFFFF, UiStyle.BORDER, 1, 10));
+                    card.setPadding(dp(10), dp(8), dp(10), dp(8));
+                    LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    clp.setMargins(0, dp(6), 0, 0);
+
+                    TextView tTv = new TextView(this);
+                    tTv.setText(("complete_existing".equals(sKind) ? "[似乎已完成] " : "") + sTitle);
+                    tTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+                    tTv.setTypeface(Typeface.DEFAULT_BOLD);
+                    tTv.setTextColor(UiStyle.TEXT_PRIMARY);
+                    card.addView(tTv);
+
+                    if (!sReason.isEmpty()) {
+                        TextView rTv = UiStyle.createSubtleText(this, sReason);
+                        rTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+                        card.addView(rTv);
                     }
-                });
-                btnRow.addView(acceptBtn);
 
-                Button dismissBtn = UiStyle.createChipButton(this, "✕ 不需要");
-                dismissBtn.setTextColor(UiStyle.TEXT_MUTED);
-                dismissBtn.setOnClickListener(new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        markMobileSuggestionHandled(cfg, sId, "rejected");
-                        refreshTodoList();
-                    }
-                });
-                LinearLayout.LayoutParams dlp2 = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                dlp2.setMargins(dp(6), 0, 0, 0);
-                btnRow.addView(dismissBtn, dlp2);
+                    LinearLayout btnRow = new LinearLayout(this);
+                    btnRow.setOrientation(LinearLayout.HORIZONTAL);
+                    btnRow.setGravity(Gravity.END);
+                    LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    blp.setMargins(0, dp(6), 0, 0);
 
-                card.addView(btnRow, blp);
-                todoSuggestionsContainer.addView(card, clp);
+                    Button acceptBtn = UiStyle.createChipButton(this, "complete_existing".equals(sKind) ? "✓ 确认完成" : "✓ 收下");
+                    acceptBtn.setBackground(UiStyle.rounded(this, UiStyle.PRIMARY, 0, 0, 12));
+                    acceptBtn.setTextColor(0xFFFFFFFF);
+                    acceptBtn.setOnClickListener(new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            markMobileSuggestionHandled(cfg, sId, "accepted");
+                            String today = SyncScheduler.todayDay(System.currentTimeMillis());
+                            EventQueue q = EventQueue.get(SetupActivity.this);
+                            EventQueue.TodoItem created = q.addTodo(
+                                    EventQueue.TodoItem.SCOPE_DAILY,
+                                    today,
+                                    sTitle,
+                                    TodoPlanner.normalizeTitle(sTitle),
+                                    sReason.isEmpty() ? "采纳自 AI 建议箱" : sReason,
+                                    EventQueue.TodoItem.ORIGIN_MANUAL,
+                                    today);
+                            q.setTodoStatus(created.id, "complete_existing".equals(sKind)
+                                    ? EventQueue.TodoItem.STATUS_COMPLETED
+                                    : EventQueue.TodoItem.STATUS_IN_PROGRESS);
+                            refreshStatus();
+                            runSyncTodosWithDesktop(true);
+                        }
+                    });
+                    btnRow.addView(acceptBtn);
+
+                    Button dismissBtn = UiStyle.createChipButton(this, "✕ 不需要");
+                    dismissBtn.setTextColor(UiStyle.TEXT_MUTED);
+                    dismissBtn.setOnClickListener(new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            markMobileSuggestionHandled(cfg, sId, "rejected");
+                            refreshTodoList();
+                        }
+                    });
+                    LinearLayout.LayoutParams dlp2 = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    dlp2.setMargins(dp(6), 0, 0, 0);
+                    btnRow.addView(dismissBtn, dlp2);
+
+                    card.addView(btnRow, blp);
+                    sgBox.addView(card, clp);
+                }
+
+                todoSuggestionsContainer.addView(sgBox, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             }
         } catch (Exception ignored) {
             todoSuggestionsContainer.setVisibility(View.GONE);

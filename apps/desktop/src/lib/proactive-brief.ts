@@ -26,13 +26,18 @@ export interface RelatedDocHint {
 
 export interface ProactiveSuggestion {
   id: string
-  kind: "new_todo" | "complete_existing" | "topic_digest"
+  kind: "new_todo" | "complete_existing" | "topic_digest" | "forecast"
   title: string
   reason: string
   suggestedBucket?: "today" | "later"
   targetTodoId?: string
   sourcePath?: string
   sourceLabel?: string
+  /** Dynamic future-event prediction metadata (when kind === "forecast") */
+  timeWindow?: string
+  confidence?: "high" | "medium"
+  signalTag?: string
+  suggestedAction?: string
   createdAt: number
   status: "pending" | "accepted" | "deferred" | "rejected"
 }
@@ -146,7 +151,21 @@ export async function saveProactiveSuggestions(
 }
 
 export function getPendingSuggestions(items: ProactiveSuggestion[]): ProactiveSuggestion[] {
-  return items.filter((it) => it.status === "pending").slice(0, 5)
+  const pending = items.filter((it) => it.status === "pending")
+  const forecasts = pending.filter((it) => it.kind === "forecast").slice(0, 4)
+  const others = pending.filter((it) => it.kind !== "forecast").slice(0, 4)
+  return [...forecasts, ...others]
+}
+
+export function partitionPendingSuggestions(items: ProactiveSuggestion[]): {
+  forecasts: ProactiveSuggestion[]
+  todoSuggestions: ProactiveSuggestion[]
+} {
+  const pending = items.filter((it) => it.status === "pending")
+  return {
+    forecasts: pending.filter((it) => it.kind === "forecast").slice(0, 4),
+    todoSuggestions: pending.filter((it) => it.kind !== "forecast").slice(0, 4),
+  }
 }
 
 /**
@@ -306,15 +325,32 @@ export async function rejectProactiveSuggestion(
   await saveProactiveSuggestions(projectPath, next)
   if (target && target.title.trim().length >= 3) {
     try {
-      await appendFeedbackRule(
-        projectPath,
-        `用户明确不需要此类主动建议，请勿再推荐: ${target.title.trim()}`,
-      )
+      const prefix =
+        target.kind === "forecast"
+          ? `用户认为此类趋势预判不准或不关心，降低该方向权重${target.signalTag ? `（${target.signalTag}）` : ""}`
+          : "用户明确不需要此类主动建议，请勿再推荐"
+      await appendFeedbackRule(projectPath, `${prefix}: ${target.title.trim()}`)
     } catch {
       // non-fatal
     }
   }
   return next
+}
+
+export async function recordAcceptedForecastFeedback(
+  projectPath: string,
+  sugg: ProactiveSuggestion,
+): Promise<void> {
+  if (sugg.kind !== "forecast" || sugg.title.trim().length < 3) return
+  try {
+    const tagPart = sugg.signalTag ? `（${sugg.signalTag}）` : ""
+    await appendFeedbackRule(
+      projectPath,
+      `用户认可此类未来事件预判并转为待办，后续可继续重点研判此类信号${tagPart}: ${sugg.title.trim()}`,
+    )
+  } catch {
+    // non-fatal
+  }
 }
 
 function collectRecentFiles(
@@ -350,6 +386,7 @@ export interface ProactiveBriefRunOutput {
   progressUpdatedCount: number
   newSuggestionsCount: number
   completionSuggestionsCount: number
+  forecastsCount: number
 }
 
 /**
@@ -373,13 +410,13 @@ export async function generateProactiveBrief(params: {
     fileTree,
     projectPath,
     (rel) => isAllowedPersonalSourcePath(rel),
-    8,
+    12,
   )
   const wikiFiles = collectRecentFiles(
     fileTree,
     projectPath,
     (rel) => isAllowedRecentWikiContextPath(rel),
-    4,
+    8,
   )
 
   const readBlocks = async (
@@ -399,8 +436,8 @@ export async function generateProactiveBrief(params: {
   }
 
   const [personalContext, wikiContext, ontology, feedbackRules] = await Promise.all([
-    readBlocks(personalFiles, 1100),
-    readBlocks(wikiFiles, 550),
+    readBlocks(personalFiles, 1000),
+    readBlocks(wikiFiles, 600),
     loadProjectOntology(projectPath).catch(() => null),
     loadFeedbackRules(projectPath).catch(() => []),
   ])
@@ -412,6 +449,7 @@ export async function generateProactiveBrief(params: {
       progressUpdatedCount: 0,
       newSuggestionsCount: 0,
       completionSuggestionsCount: 0,
+      forecastsCount: 0,
     }
   }
 
@@ -436,21 +474,29 @@ export async function generateProactiveBrief(params: {
         .join("\n")
     : ""
 
+  const acceptedForecastHints = existingSuggestions
+    .filter((s) => s.kind === "forecast" && (s.status === "accepted" || s.status === "deferred"))
+    .slice(0, 8)
+    .map((s) => `${s.signalTag ? `[${s.signalTag}] ` : ""}${s.title}`)
+
   const prompt = [
-    `今天是 ${todayStr}。你是用户的「主动智能个人助理」。你的原则是：先做功课、不打扰、保留人的选择权、绝不重复。`,
+    `今天是 ${todayStr}。你是用户的「主动智能个人参谋」。你的职责不只是整理流水账待办，更重要的是结合用户的个人知识库与近期动态，动态研判「接下来可能发生在用户身上的事」，帮用户提前做好准备。`,
     `请阅读用户的【当前正式清单】和【近期个人记录/知识背景】，仅输出增量 Diff JSON（不要 markdown 代码块、不要解释文字）：`,
     `{`,
     `  "progressUpdates": [{"id": "已有待办id", "latestProgress": "依据最新记录的一句话最新进展（18字内）"}],`,
     `  "completionSuggestions": [{"targetTodoId": "已有待办id", "title": "原待办标题", "reason": "为何判断似乎已完成（一句话依据）"}],`,
-    `  "newSuggestions": [{"title": "高置信度新待办候选（6~20字，动词开头）", "bucket": "today|later", "reason": "为何值得关注（一句话依据）", "sourceRelPath": "可选来源路径"}],`,
+    `  "newSuggestions": [{"title": "确定要做的待办候选（6~20字，动词开头）", "bucket": "today|later", "reason": "为何值得关注（一句话依据）", "sourceRelPath": "可选来源路径"}],`,
+    `  "forecasts": [{"title": "接下来可能发生的事（8~28字，直接说清可能发生什么）", "timeWindow": "时间窗口（如：今明两天/近3天/本周内/月底前）", "confidence": "high|medium", "signalTag": "动态自定2~4字信号标签（如：跟进预警/周期节点/风险前置/提前备料/关系维护/健康节奏）", "reason": "推断依据：明确说明是从哪几条记录/对话/Wiki线索推演出的（一句话）", "suggestedAction": "建议提前准备的动作（6~22字，动词开头）", "bucket": "today|later", "sourceRelPath": "可选来源路径"}],`,
     `  "topicDigestHint": {"title": "可选：近期高频关注主题摘要建议", "reason": "一句话说明为何值得整理"}`,
     `}`,
     `硬性纪律：`,
-    `1. 宁缺毋滥！newSuggestions 最多 3 条；如果没有真正关键/急需/容易忘的个人事项，返回空数组 []。`,
-    `2. 严禁重复：凡与【当前正式清单】或【已拒绝/已删除事项】语义相近的事，绝不放入 newSuggestions；若是已有事项的新进展，请放到 progressUpdates。`,
-    `3. 严禁把知识库维护、回链、实体页、审阅队列、新闻阅读或随口闲聊当作待办。`,
+    `1. 区分确定与预判：newSuggestions 只放已有明确承诺/指令的确定待办（最多 3 条）；forecasts 放你从跨天日志、语音、聊天和 Wiki 综合研判出的「接下来可能发生的事件、风险、对方催办、周期节点或需要提前备料的决策」（最多 3 条）。`,
+    `2. 动态研判、不设死模板：由你自己综合扫描全部信号，按「发生概率 × 影响程度 × 时间紧迫度」挑出最有价值的 0~3 条 forecasts；没有扎实证据绝不硬凑、绝不说空话套话。`,
+    `3. 严禁重复：凡与【当前正式清单】或【已拒绝/已删除事项】语义相近的事，绝不放入 newSuggestions 或 forecasts；若是已有事项的新进展，请放到 progressUpdates。`,
+    `4. 严禁把知识库维护、回链、实体页、审阅队列、新闻阅读或随口闲聊当作待办或预判。`,
     aliasText ? `\n## 实体别名归一化\n${aliasText}` : "",
-    feedbackRules.length > 0 ? `\n## 用户个人偏好与纠偏规则（严格遵守）\n${feedbackRules.slice(-15).map((r) => `- ${r}`).join("\n")}` : "",
+    feedbackRules.length > 0 ? `\n## 用户个人偏好与纠偏规则（严格遵守）\n${feedbackRules.slice(-18).map((r) => `- ${r}`).join("\n")}` : "",
+    acceptedForecastHints.length > 0 ? `\n## 用户曾认可的预判方向（说明用户看重这类信号）\n${acceptedForecastHints.map((t) => `- ${t}`).join("\n")}` : "",
     existingTodoLines ? `\n## 当前正式清单\n${existingTodoLines}` : "\n## 当前正式清单\n无",
     rejectedTitles.length > 0 ? `\n## 已拒绝或已删除事项（绝不再推）\n${rejectedTitles.map((t) => `- ${t}`).join("\n")}` : "",
     personalContext ? `\n## 近期个人记录\n${personalContext}` : "",
@@ -495,6 +541,16 @@ export async function generateProactiveBrief(params: {
       title?: string
       bucket?: string
       reason?: string
+      sourceRelPath?: string
+    }>
+    forecasts?: Array<{
+      title?: string
+      timeWindow?: string
+      confidence?: string
+      signalTag?: string
+      reason?: string
+      suggestedAction?: string
+      bucket?: string
       sourceRelPath?: string
     }>
     topicDigestHint?: { title?: string; reason?: string } | null
@@ -571,6 +627,37 @@ export async function generateProactiveBrief(params: {
     newSuggestionsCount += 1
   }
 
+  let forecastsCount = 0
+  for (const fc of (parsed.forecasts ?? []).slice(0, 3)) {
+    const title = (fc.title ?? "").trim()
+    if (title.length < 4 || title.length > 56) continue
+    const action = (fc.suggestedAction ?? "").trim()
+    if (
+      blockedTitles.some(
+        (bt) => isNearDuplicateTitle(title, bt) || (action.length >= 4 && isNearDuplicateTitle(action, bt)),
+      )
+    ) {
+      continue
+    }
+    blockedTitles.push(title)
+    if (action.length >= 4) blockedTitles.push(action)
+    nextSuggestions.unshift({
+      id: `sugg-forecast-${normalizeComparableTitle(title)}-${now}`,
+      kind: "forecast",
+      title,
+      reason: (fc.reason ?? "").trim() || "基于近期个人记录与知识库线索综合推演",
+      timeWindow: (fc.timeWindow ?? "").trim() || "近期",
+      confidence: fc.confidence === "high" ? "high" : "medium",
+      signalTag: (fc.signalTag ?? "").trim() || "趋势预判",
+      suggestedAction: action || undefined,
+      suggestedBucket: fc.bucket === "later" ? "later" : "today",
+      sourceLabel: fc.sourceRelPath?.split("/").pop()?.replace(/\.md$/i, ""),
+      createdAt: now,
+      status: "pending",
+    })
+    forecastsCount += 1
+  }
+
   if (parsed.topicDigestHint?.title?.trim()) {
     const digestTitle = parsed.topicDigestHint.title.trim()
     if (!nextSuggestions.some((s) => s.status === "pending" && isNearDuplicateTitle(s.title, digestTitle))) {
@@ -599,5 +686,6 @@ export async function generateProactiveBrief(params: {
     progressUpdatedCount,
     newSuggestionsCount,
     completionSuggestionsCount,
+    forecastsCount,
   }
 }

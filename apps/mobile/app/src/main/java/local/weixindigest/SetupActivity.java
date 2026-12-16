@@ -160,6 +160,7 @@ public final class SetupActivity extends Activity {
     private TextView todoAdvancedToggleText;
     private EditText homeSearchInput;
     private String homeSearchQuery = "";
+    private LinearLayout homeCrossSearchBox;
     private TextView homeDigestText;
     private TextView homeDigestTogglePill;
     private boolean homeDigestExpanded = false;
@@ -1043,61 +1044,68 @@ public final class SetupActivity extends Activity {
         metaPill.addView(overviewMetaText, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        overviewCard.addView(metaPill, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        Button syncTodayBtn = UiStyle.createPrimaryButton(this, "同步今日日报");
-        UiStyle.setLeadingIcon(this, syncTodayBtn, "refresh", 17, 0xFFFFFFFF);
-        syncTodayBtn.setOnClickListener(new View.OnClickListener() {
+        // Subtle inline manual-sync chip tucked on the right of the auto-sync status bar
+        Button quickSyncBtn = UiStyle.createChipButton(this, "同步");
+        quickSyncBtn.setTextColor(UiStyle.PRIMARY_TEXT);
+        quickSyncBtn.setBackground(UiStyle.rippleRounded(this, UiStyle.PRIMARY_SOFT, UiStyle.PRIMARY_BORDER, 1, 10, UiStyle.PRIMARY_RIPPLE));
+        quickSyncBtn.setPadding(dp(10), dp(5), dp(10), dp(5));
+        UiStyle.setLeadingIcon(this, quickSyncBtn, "refresh", 13, UiStyle.PRIMARY_TEXT);
+        quickSyncBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 runManualSync(SyncScheduler.todayDay(System.currentTimeMillis()));
             }
         });
-        busyLockButtons.add(syncTodayBtn);
-        LinearLayout.LayoutParams btnFull = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        btnFull.setMargins(0, dp(12), 0, 0);
-        overviewCard.addView(syncTodayBtn, btnFull);
+        busyLockButtons.add(quickSyncBtn);
+        LinearLayout.LayoutParams qslp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        qslp.setMargins(dp(8), 0, 0, 0);
+        metaPill.addView(quickSyncBtn, qslp);
+
+        overviewCard.addView(metaPill, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         root.addView(overviewCard, UiStyle.cardParams(this));
 
-        // Card 1.5: ArkMind Desktop Knowledge Consumption & Offline Retrieval
-        LinearLayout kbCard = UiStyle.createCard(this);
-        LinearLayout kbHeader = new LinearLayout(this);
-        kbHeader.setOrientation(LinearLayout.HORIZONTAL);
-        kbHeader.setGravity(Gravity.CENTER_VERTICAL);
-        kbHeader.addView(UiStyle.createCardTitle(this, "ArkMind 知识简报与检索"),
+        // Card 2: Unified Search & Knowledge Base (replaces separate KB card + Today-only search bar)
+        LinearLayout searchCard = UiStyle.createCard(this);
+        LinearLayout searchHeader = new LinearLayout(this);
+        searchHeader.setOrientation(LinearLayout.HORIZONTAL);
+        searchHeader.setGravity(Gravity.CENTER_VERTICAL);
+        searchHeader.addView(UiStyle.createCardTitle(this, "检索与知识库"),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView kbTag = new TextView(this);
-        kbTag.setText("双端联动");
-        kbTag.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
-        kbTag.setTextColor(UiStyle.PRIMARY_TEXT);
-        kbTag.setBackground(UiStyle.rounded(this, UiStyle.PRIMARY_SOFT, UiStyle.PRIMARY_BORDER, 1, 10));
-        kbTag.setPadding(dp(8), dp(3), dp(8), dp(3));
-        kbHeader.addView(kbTag);
-        kbCard.addView(kbHeader);
-
-        TextView kbDesc = UiStyle.createSubtleText(this, "随时消费电脑端动态治理简报，并离线极速检索已同步的个人 Wiki 词条。");
-        LinearLayout.LayoutParams kdlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        kdlp.setMargins(0, dp(6), 0, dp(10));
-        kbCard.addView(kbDesc, kdlp);
-
-        Button openKbBtn = UiStyle.createTonalButton(this, "打开知识库问答与离线检索");
-        openKbBtn.setOnClickListener(new View.OnClickListener() {
+        TextView openKbPill = UiStyle.createPillBadge(this, "电脑全库 / AI 问答 ↗", UiStyle.PRIMARY_SOFT, UiStyle.PRIMARY_TEXT);
+        openKbPill.setClickable(true);
+        openKbPill.setFocusable(true);
+        openKbPill.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                showArkMindKnowledgeFeedDialog();
+                showArkMindKnowledgeFeedDialog(homeSearchQuery, false);
             }
         });
-        kbCard.addView(openKbBtn, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        root.addView(kbCard, UiStyle.cardParams(this));
+        searchHeader.addView(openKbPill);
+        LinearLayout.LayoutParams shlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        shlp.setMargins(0, 0, 0, dp(10));
+        searchCard.addView(searchHeader, shlp);
 
-        // Card 2: Today Search Bar (queries summary + messages + voice)
-        LinearLayout searchCard = UiStyle.createCard(this);
-        homeSearchInput = UiStyle.createStyledInput(this, "查今日：搜总结、消息、语音原话或关键词...");
+        homeSearchInput = UiStyle.createStyledInput(this, "搜今日、近7天日记、待办、语音或 Wiki 词条…");
+        homeSearchInput.setSingleLine(true);
+        homeSearchInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        homeSearchInput.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+            @Override
+            public boolean onEditorAction(TextView v, int actionId, android.view.KeyEvent event) {
+                if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) {
+                    homeSearchQuery = v.getText() == null ? "" : v.getText().toString().trim();
+                    refreshHomeDigestAndFeed();
+                    android.view.inputmethod.InputMethodManager imm =
+                            (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+                    if (imm != null) imm.hideSoftInputFromWindow(v.getWindowToken(), 0);
+                    return true;
+                }
+                return false;
+            }
+        });
         homeSearchInput.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void beforeTextChanged(CharSequence cs, int st, int c, int a) {}
             @Override public void onTextChanged(CharSequence cs, int st, int b, int c) {}
@@ -1108,9 +1116,17 @@ public final class SetupActivity extends Activity {
         });
         searchCard.addView(UiStyle.wrapClearableSearchInput(this, homeSearchInput), new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        homeCrossSearchBox = new LinearLayout(this);
+        homeCrossSearchBox.setOrientation(LinearLayout.VERTICAL);
+        homeCrossSearchBox.setVisibility(View.GONE);
+        LinearLayout.LayoutParams cslp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cslp.setMargins(0, dp(10), 0, 0);
+        searchCard.addView(homeCrossSearchBox, cslp);
         root.addView(searchCard, UiStyle.cardParams(this));
 
-        // Card 2.5: Collapsible Today Summary & Log
+        // Card 2.5: Collapsible Today Summary & Log (Rich Markdown Rendering)
         LinearLayout digestCard = UiStyle.createCard(this);
         LinearLayout digestHead = new LinearLayout(this);
         digestHead.setOrientation(LinearLayout.HORIZONTAL);
@@ -1127,14 +1143,14 @@ public final class SetupActivity extends Activity {
         });
         digestCard.addView(digestHead);
 
-        homeDigestText = UiStyle.createSubtleText(this, "暂无今日总结，点击上方「同步今日日报」即可自动提炼。");
+        homeDigestText = UiStyle.createSubtleText(this, "暂无今日总结，将按自动同步计划自动提炼，也可点击概览右侧「同步」立即生成。");
         homeDigestText.setTextColor(UiStyle.TEXT_PRIMARY);
-        homeDigestText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-        homeDigestText.setLineSpacing(dp(3), 1f);
+        homeDigestText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        homeDigestText.setLineSpacing(dp(4), 1f);
         homeDigestText.setTextIsSelectable(true);
         LinearLayout.LayoutParams dtlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        dtlp.setMargins(0, dp(8), 0, 0);
+        dtlp.setMargins(0, dp(10), 0, 0);
         digestCard.addView(homeDigestText, dtlp);
         root.addView(digestCard, UiStyle.cardParams(this));
 
@@ -7153,76 +7169,231 @@ public final class SetupActivity extends Activity {
         }
     }
 
+    private void showSearchHitDetailDialog(final String title, final String subtitle, final String fullText, final String queryStr) {
+        LinearLayout card = UiStyle.createDialogCard(this, title, subtitle);
+        ScrollView sv = new ScrollView(this);
+        TextView bodyTv = new TextView(this);
+        bodyTv.setText(MarkdownFormatter.renderMarkdown(fullText, false, 0, queryStr));
+        bodyTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        bodyTv.setTextColor(UiStyle.TEXT_PRIMARY);
+        bodyTv.setLineSpacing(dp(4), 1f);
+        bodyTv.setTextIsSelectable(true);
+        bodyTv.setPadding(dp(2), dp(2), dp(2), dp(4));
+        sv.addView(bodyTv);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(340));
+        slp.setMargins(0, 0, 0, dp(12));
+        card.addView(sv, slp);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        Button copyBtn = UiStyle.createSecondaryButton(this, "复制内容");
+        Button closeBtn = UiStyle.createPrimaryButton(this, "关闭");
+        LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        bl.setMargins(0, 0, dp(6), 0);
+        LinearLayout.LayoutParams br = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        br.setMargins(dp(6), 0, 0, 0);
+        row.addView(copyBtn, bl);
+        row.addView(closeBtn, br);
+        card.addView(row);
+
+        final AlertDialog dlg = UiStyle.showCardDialog(this, card);
+        copyBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                if (cm != null) {
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText(title, fullText));
+                    Toast.makeText(SetupActivity.this, "已复制到剪贴板", Toast.LENGTH_SHORT).show();
+                }
+            }
+        });
+        closeBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { dlg.dismiss(); }
+        });
+    }
+
+    private void renderCrossDaySearchHits(EventQueue queue, String today, final SearchScorer.Query parsedQuery) {
+        if (homeCrossSearchBox == null) return;
+        homeCrossSearchBox.removeAllViews();
+        if (parsedQuery == null || parsedQuery.isEmpty()) {
+            homeCrossSearchBox.setVisibility(View.GONE);
+            return;
+        }
+        homeCrossSearchBox.setVisibility(View.VISIBLE);
+
+        List<Object[]> hits = new ArrayList<Object[]>();
+        List<ArkMindSyncBridge.WikiFeedHit> wikiHits = ArkMindSyncBridge.searchCachedWikiFeed(this, parsedQuery.raw);
+        for (int i = 0; i < wikiHits.size() && i < 6; i++) {
+            ArkMindSyncBridge.WikiFeedHit w = wikiHits.get(i);
+            int s = SearchScorer.score(parsedQuery, w.title, w.relPath, w.excerpt);
+            hits.add(new Object[]{Integer.valueOf(s + 10), "Wiki", Integer.valueOf(UiStyle.PRIMARY), w.title, w.relPath, w.excerpt, w.excerpt});
+        }
+        try {
+            List<String> days = SyncScheduler.recentPastDays(today, 7);
+            if (!days.isEmpty()) {
+                List<EventQueue.ExportRecord> exports = queue.exportsInRange(days.get(0), today);
+                for (int i = exports.size() - 1; i >= 0; i--) {
+                    EventQueue.ExportRecord rec = exports.get(i);
+                    if (rec.markdown == null || rec.markdown.trim().isEmpty()) continue;
+                    if (today.equals(rec.day)) continue;
+                    int s = SearchScorer.score(parsedQuery, rec.day + " 日志", rec.day, rec.markdown);
+                    if (s > 0) {
+                        String shortDay = rec.day.length() >= 10 ? rec.day.substring(5) : rec.day;
+                        String snip = SearchScorer.buildSnippet(parsedQuery, rec.markdown, 110);
+                        hits.add(new Object[]{Integer.valueOf(s), shortDay + " 日志", Integer.valueOf(UiStyle.ACCENT_PHOTO), rec.day + " 每日日志", "本地日报归档", snip, rec.markdown});
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            long cutoff = System.currentTimeMillis() - 60L * 24L * 3600L * 1000L;
+            List<EventQueue.TodoItem> todos = queue.listAllTodosForSync(cutoff);
+            for (EventQueue.TodoItem td : todos) {
+                int s = SearchScorer.score(parsedQuery, td.title, td.targetKey, td.note);
+                if (s > 0) {
+                    String snip = td.note != null && !td.note.trim().isEmpty()
+                            ? SearchScorer.buildSnippet(parsedQuery, td.note, 90)
+                            : ("日期：" + td.targetKey);
+                    hits.add(new Object[]{Integer.valueOf(s), "待办", Integer.valueOf(UiStyle.ACCENT_TODO), td.title, td.targetKey, snip, td.title + (td.note.isEmpty() ? "" : ("\n\n" + td.note))});
+                }
+            }
+        } catch (Exception ignored) {
+        }
+
+        java.util.Collections.sort(hits, new java.util.Comparator<Object[]>() {
+            @Override
+            public int compare(Object[] a, Object[] b) {
+                return Integer.compare(((Integer) b[0]).intValue(), ((Integer) a[0]).intValue());
+            }
+        });
+
+        if (!hits.isEmpty()) {
+            TextView hdr = UiStyle.createSubtleText(this, "跨天日志、待办与 Wiki 命中 " + hits.size() + " 条");
+            hdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            hdr.setPadding(dp(2), 0, 0, dp(6));
+            homeCrossSearchBox.addView(hdr);
+
+            int showMax = Math.min(hits.size(), 5);
+            for (int i = 0; i < showMax; i++) {
+                final Object[] h = hits.get(i);
+                final String badge = (String) h[1];
+                final int color = ((Integer) h[2]).intValue();
+                final String title = (String) h[3];
+                final String sub = (String) h[4];
+                final String snip = (String) h[5];
+                final String full = (String) h[6];
+
+                LinearLayout rowCard = new LinearLayout(this);
+                rowCard.setOrientation(LinearLayout.VERTICAL);
+                rowCard.setBackground(UiStyle.rippleRounded(this, UiStyle.BG_PAGE, UiStyle.BORDER, 1, 10, UiStyle.PRIMARY_RIPPLE));
+                rowCard.setPadding(dp(10), dp(8), dp(10), dp(8));
+                rowCard.setClickable(true);
+                rowCard.setFocusable(true);
+                rowCard.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        showSearchHitDetailDialog(title, badge + (sub.isEmpty() ? "" : (" · " + sub)), full, parsedQuery.raw);
+                    }
+                });
+
+                LinearLayout top = new LinearLayout(this);
+                top.setOrientation(LinearLayout.HORIZONTAL);
+                top.setGravity(Gravity.CENTER_VERTICAL);
+                TextView badgeTv = UiStyle.createPillBadge(this, badge, 0xFFFFFFFF, color);
+                badgeTv.setPadding(dp(6), dp(2), dp(6), dp(2));
+                LinearLayout.LayoutParams btlp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                btlp.setMargins(0, 0, dp(6), 0);
+                top.addView(badgeTv, btlp);
+
+                TextView tTv = new TextView(this);
+                tTv.setText(MarkdownFormatter.highlightText(title, parsedQuery.raw));
+                tTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+                tTv.setTypeface(Typeface.DEFAULT_BOLD);
+                tTv.setTextColor(UiStyle.TEXT_PRIMARY);
+                tTv.setMaxLines(1);
+                tTv.setEllipsize(TextUtils.TruncateAt.END);
+                top.addView(tTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                rowCard.addView(top);
+
+                if (snip != null && !snip.isEmpty()) {
+                    TextView sTv = new TextView(this);
+                    sTv.setText(MarkdownFormatter.highlightText(snip, parsedQuery.raw));
+                    sTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+                    sTv.setTextColor(UiStyle.TEXT_SECONDARY);
+                    sTv.setMaxLines(2);
+                    sTv.setEllipsize(TextUtils.TruncateAt.END);
+                    sTv.setPadding(0, dp(3), 0, 0);
+                    rowCard.addView(sTv);
+                }
+                LinearLayout.LayoutParams rclp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                rclp.setMargins(0, 0, 0, dp(6));
+                homeCrossSearchBox.addView(rowCard, rclp);
+            }
+        }
+
+        Button liveBtn = UiStyle.createTonalButton(this, "实时查电脑全库「" + parsedQuery.raw + "」/ AI 回答 →");
+        liveBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showArkMindKnowledgeFeedDialog(parsedQuery.raw, true);
+            }
+        });
+        LinearLayout.LayoutParams lblp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lblp.setMargins(0, dp(2), 0, 0);
+        homeCrossSearchBox.addView(liveBtn, lblp);
+    }
+
     private void refreshHomeDigestAndFeed() {
         EventQueue queue = EventQueue.get(this);
         String today = SyncScheduler.todayDay(System.currentTimeMillis());
-        String q = (homeSearchQuery == null) ? "" : homeSearchQuery.trim().toLowerCase(Locale.ROOT);
-        boolean searching = !q.isEmpty();
+        SearchScorer.Query parsedQuery = SearchScorer.parse(homeSearchQuery);
+        boolean searching = !parsedQuery.isEmpty();
 
-        // 1. Render Today Summary & Log (collapsible + searchable)
+        renderCrossDaySearchHits(queue, today, parsedQuery);
+
+        // 1. Render Today Summary & Log (clean native Markdown rendering + collapsible + searchable)
         if (homeDigestText != null) {
             EventQueue.ExportRecord rec = queue.latestExport();
             String md = (rec != null && rec.markdown != null) ? rec.markdown.trim() : "";
             if (md.isEmpty()) {
-                homeDigestText.setText("暂无已生成的今日总结，点击上方「同步今日日报」即可自动提炼今日全部消息与语音。");
+                homeDigestText.setText("暂无已生成的今日总结，将按自动同步计划自动提炼，也可点击概览右侧「同步」立即生成。");
                 homeDigestText.setTextColor(UiStyle.TEXT_SECONDARY);
                 if (homeDigestTogglePill != null) homeDigestTogglePill.setVisibility(View.GONE);
             } else {
                 homeDigestText.setTextColor(UiStyle.TEXT_PRIMARY);
                 if (searching) {
-                    String[] lines = md.split("\\r?\\n");
-                    StringBuilder matched = new StringBuilder();
-                    int hits = 0;
-                    for (String ln : lines) {
-                        if (ln.toLowerCase(Locale.ROOT).contains(q)) {
-                            if (hits > 0) matched.append("\n");
-                            matched.append(ln.trim());
-                            hits++;
-                        }
-                    }
-                    if (hits == 0) {
+                    int[] hitCount = new int[1];
+                    CharSequence renderedMatches = MarkdownFormatter.renderSearchMatches(md, parsedQuery, 12, hitCount);
+                    if (hitCount[0] == 0) {
                         homeDigestText.setText("今日总结中未匹配到「" + homeSearchQuery + "」");
                         homeDigestText.setTextColor(UiStyle.TEXT_SECONDARY);
                     } else {
-                        homeDigestText.setText("命中 " + hits + " 行（" + rec.day + "）：\n" + matched.toString());
+                        homeDigestText.setText(renderedMatches);
                     }
                     if (homeDigestTogglePill != null) {
                         homeDigestTogglePill.setVisibility(View.VISIBLE);
-                        homeDigestTogglePill.setText("命中 " + hits + " 行");
+                        homeDigestTogglePill.setText("命中 " + hitCount[0] + " 处");
                     }
                 } else {
                     if (homeDigestTogglePill != null) {
                         homeDigestTogglePill.setVisibility(View.VISIBLE);
                         homeDigestTogglePill.setText(homeDigestExpanded ? "收起 ▴" : "展开全文 ▾");
                     }
-                    if (homeDigestExpanded) {
-                        homeDigestText.setText(md);
-                    } else {
-                        String[] lines = md.split("\\r?\\n");
-                        StringBuilder preview = new StringBuilder();
-                        int kept = 0;
-                        for (String ln : lines) {
-                            String t = ln.trim();
-                            if (t.isEmpty()) continue;
-                            if (kept > 0) preview.append("\n");
-                            preview.append(t);
-                            kept++;
-                            if (kept >= 5) break;
-                        }
-                        if (lines.length > 5) {
-                            preview.append("\n……（共 ").append(lines.length).append(" 行，点右上角展开全文）");
-                        }
-                        homeDigestText.setText(preview.toString());
-                    }
+                    homeDigestText.setText(MarkdownFormatter.renderMarkdown(md, !homeDigestExpanded, 6, null));
                 }
             }
         }
 
-        // 2. Render Today Collected Details (Messages + Voice, collapsible + searchable)
+        // 2. Render Today Collected Details (Messages + Voice, scored + highlighted)
         if (feedContainer == null) return;
         feedContainer.removeAllViews();
 
-        List<DigestFormatter.Item> allMsg = queue.recentEventsForDay(today, SourceCatalog.ALL_SOURCES, 80);
+        List<DigestFormatter.Item> allMsg = queue.recentEventsForDay(today, SourceCatalog.ALL_SOURCES, 120);
         List<VoiceStore.Segment> allVoice = VoiceStore.loadSegments(this, today);
 
         List<String[]> unified = new ArrayList<String[]>();
@@ -7233,9 +7404,8 @@ public final class SetupActivity extends Activity {
             String who = (grp ? (it.title + " · ") : "") + DigestFormatter.formatAttribution(it, grp);
             String body = it.body == null ? "" : it.body.trim();
             String srcLbl = SourceCatalog.labelOf(it.source);
-            if (searching && !who.toLowerCase(Locale.ROOT).contains(q)
-                    && !body.toLowerCase(Locale.ROOT).contains(q)
-                    && !srcLbl.toLowerCase(Locale.ROOT).contains(q)) {
+            int relScore = searching ? SearchScorer.score(parsedQuery, who, srcLbl, body) : 1;
+            if (searching && relScore <= 0) {
                 continue;
             }
             notifMatchCount++;
@@ -7247,14 +7417,15 @@ public final class SetupActivity extends Activity {
                     who,
                     body,
                     "notif",
-                    ""
+                    "",
+                    String.valueOf(relScore)
             });
         }
         for (VoiceStore.Segment seg : allVoice) {
             if (seg.text == null || seg.text.trim().isEmpty()) continue;
             String who = (seg.speaker != null && !seg.speaker.isEmpty()) ? seg.speaker : "全天收音";
-            if (searching && !who.toLowerCase(Locale.ROOT).contains(q)
-                    && !seg.text.toLowerCase(Locale.ROOT).contains(q)) {
+            int relScore = searching ? SearchScorer.score(parsedQuery, who, "语音", seg.text) : 1;
+            if (searching && relScore <= 0) {
                 continue;
             }
             voiceMatchCount++;
@@ -7266,7 +7437,8 @@ public final class SetupActivity extends Activity {
                     who,
                     seg.text.trim(),
                     "voice",
-                    seg.pinned ? "1" : ""
+                    seg.pinned ? "1" : "",
+                    String.valueOf(relScore)
             });
         }
         TextView allBtn = homeFeedFilterBtns.get("all");
@@ -7276,8 +7448,13 @@ public final class SetupActivity extends Activity {
         if (notifBtn != null) notifBtn.setText("通知 " + notifMatchCount);
         if (voiceBtn != null) voiceBtn.setText("语音 " + voiceMatchCount);
 
+        final boolean sortByScore = searching;
         java.util.Collections.sort(unified, new java.util.Comparator<String[]>() {
             @Override public int compare(String[] a, String[] b) {
+                if (sortByScore) {
+                    int cmp = Integer.compare(Integer.parseInt(b[7]), Integer.parseInt(a[7]));
+                    if (cmp != 0) return cmp;
+                }
                 return Long.compare(Long.parseLong(b[0]), Long.parseLong(a[0]));
             }
         });
@@ -7349,7 +7526,7 @@ public final class SetupActivity extends Activity {
             top.addView(iconIv, iclp);
 
             TextView whoTv = new TextView(this);
-            whoTv.setText(who);
+            whoTv.setText(searching ? MarkdownFormatter.highlightText(who, homeSearchQuery) : who);
             whoTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
             whoTv.setTypeface(Typeface.DEFAULT_BOLD);
             whoTv.setTextColor(UiStyle.TEXT_PRIMARY);
@@ -7381,7 +7558,7 @@ public final class SetupActivity extends Activity {
             contentCol.addView(top);
 
             final TextView bodyTv = new TextView(this);
-            bodyTv.setText(body);
+            bodyTv.setText(searching ? MarkdownFormatter.highlightText(body, homeSearchQuery) : body);
             bodyTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
             bodyTv.setTextColor(UiStyle.TEXT_PRIMARY);
             bodyTv.setLineSpacing(dp(3), 1f);
@@ -7783,20 +7960,38 @@ public final class SetupActivity extends Activity {
     }
 
     private void showArkMindKnowledgeFeedDialog() {
-        LinearLayout card = UiStyle.createDialogCard(this, "ArkMind 知识问答与检索", "AI 问答");
+        showArkMindKnowledgeFeedDialog("", false);
+    }
 
-        final EditText searchInput = UiStyle.createStyledInput(this, "输入关键词检索，或直接提问查知识库…");
+    private void showArkMindKnowledgeFeedDialog(final String initialQuery, final boolean autoRunLiveSearch) {
+        LinearLayout card = UiStyle.createDialogCard(this, "ArkMind 知识检索与问答", "双端联动");
+
+        final EditText searchInput = UiStyle.createStyledInput(this, "输入关键词搜原文，或直接提问让 AI 回答…");
         searchInput.setSingleLine(true);
+        searchInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        if (initialQuery != null && !initialQuery.trim().isEmpty()) {
+            searchInput.setText(initialQuery.trim());
+            searchInput.setSelection(searchInput.getText().length());
+        }
         LinearLayout.LayoutParams silp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         silp.setMargins(0, 0, 0, dp(8));
-        card.addView(searchInput, silp);
+        card.addView(UiStyle.wrapClearableSearchInput(this, searchInput), silp);
 
-        final Button askBtn = UiStyle.createPrimaryButton(this, "实时查电脑全库并 AI 回答");
+        LinearLayout actionRow = new LinearLayout(this);
+        actionRow.setOrientation(LinearLayout.HORIZONTAL);
+        final Button liveSearchBtn = UiStyle.createTonalButton(this, "实时搜电脑原文");
+        final Button askBtn = UiStyle.createPrimaryButton(this, "AI 综合回答");
+        LinearLayout.LayoutParams al = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        al.setMargins(0, 0, dp(5), 0);
+        LinearLayout.LayoutParams ar = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        ar.setMargins(dp(5), 0, 0, 0);
+        actionRow.addView(liveSearchBtn, al);
+        actionRow.addView(askBtn, ar);
         LinearLayout.LayoutParams ablp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        ablp.setMargins(0, 0, 0, dp(12));
-        card.addView(askBtn, ablp);
+        ablp.setMargins(0, 0, 0, dp(10));
+        card.addView(actionRow, ablp);
 
         final LinearLayout qaAnswerWrap = new LinearLayout(this);
         qaAnswerWrap.setOrientation(LinearLayout.VERTICAL);
@@ -7811,36 +8006,44 @@ public final class SetupActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.addView(scrollInner);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(320));
-        slp.setMargins(0, 0, 0, dp(14));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(340));
+        slp.setMargins(0, 0, 0, dp(12));
         card.addView(scroll, slp);
 
         final Runnable renderFeed = new Runnable() {
             @Override
             public void run() {
                 contentBox.removeAllViews();
-                String q = searchInput.getText().toString().trim();
+                final String q = searchInput.getText().toString().trim();
                 java.util.List<ArkMindSyncBridge.WikiFeedHit> hits =
                         ArkMindSyncBridge.searchCachedWikiFeed(SetupActivity.this, q);
                 if (!q.isEmpty()) {
-                    TextView headerTv = UiStyle.createSubtleText(SetupActivity.this, "离线检索命中 " + hits.size() + " 条");
+                    TextView headerTv = UiStyle.createSubtleText(SetupActivity.this, "离线 Wiki 缓存命中 " + hits.size() + " 条（点条目看全文）");
                     headerTv.setPadding(dp(2), 0, 0, dp(8));
                     contentBox.addView(headerTv);
                     if (hits.isEmpty()) {
                         LinearLayout empty = new LinearLayout(SetupActivity.this);
-                        empty.setBackground(UiStyle.rounded(SetupActivity.this, UiStyle.BG_PAGE, UiStyle.BORDER, 1, 14));
-                        empty.setPadding(dp(14), dp(16), dp(14), dp(16));
+                        empty.setBackground(UiStyle.rounded(SetupActivity.this, UiStyle.BG_PAGE, UiStyle.BORDER, 1, 12));
+                        empty.setPadding(dp(12), dp(14), dp(12), dp(14));
                         empty.addView(UiStyle.createSubtleText(SetupActivity.this,
-                                "未命中本地缓存词条，可点击下方「刷新云端简报」拉取最新桌面知识库索引。"));
+                                "离线缓存未命中，可点上方「实时搜电脑原文」直连检索全量知识库，或点下方「刷新缓存」。"));
                         contentBox.addView(empty);
                     } else {
-                        for (ArkMindSyncBridge.WikiFeedHit h : hits) {
+                        for (final ArkMindSyncBridge.WikiFeedHit h : hits) {
                             LinearLayout itemCard = new LinearLayout(SetupActivity.this);
                             itemCard.setOrientation(LinearLayout.VERTICAL);
-                            itemCard.setBackground(UiStyle.rounded(SetupActivity.this, UiStyle.BG_PAGE, UiStyle.BORDER, 1, 12));
+                            itemCard.setBackground(UiStyle.rippleRounded(SetupActivity.this, UiStyle.BG_PAGE, UiStyle.BORDER, 1, 12, UiStyle.PRIMARY_RIPPLE));
                             itemCard.setPadding(dp(12), dp(10), dp(12), dp(10));
+                            itemCard.setClickable(true);
+                            itemCard.setFocusable(true);
+                            itemCard.setOnClickListener(new View.OnClickListener() {
+                                @Override
+                                public void onClick(View v) {
+                                    showSearchHitDetailDialog(h.title, h.relPath, h.excerpt, q);
+                                }
+                            });
                             TextView tTv = new TextView(SetupActivity.this);
-                            tTv.setText(h.title);
+                            tTv.setText(MarkdownFormatter.highlightText(h.title, q));
                             tTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
                             tTv.setTypeface(Typeface.DEFAULT_BOLD);
                             tTv.setTextColor(UiStyle.TEXT_PRIMARY);
@@ -7850,9 +8053,11 @@ public final class SetupActivity extends Activity {
                             itemCard.addView(pTv);
                             if (!h.excerpt.isEmpty()) {
                                 TextView eTv = new TextView(SetupActivity.this);
-                                eTv.setText(h.excerpt);
+                                eTv.setText(MarkdownFormatter.highlightText(h.excerpt, q));
                                 eTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
                                 eTv.setTextColor(UiStyle.TEXT_SECONDARY);
+                                eTv.setMaxLines(3);
+                                eTv.setEllipsize(TextUtils.TruncateAt.END);
                                 eTv.setPadding(0, dp(4), 0, 0);
                                 itemCard.addView(eTv);
                             }
@@ -7876,9 +8081,11 @@ public final class SetupActivity extends Activity {
                         dTitle.setTextColor(UiStyle.PRIMARY_TEXT);
                         digestCard.addView(dTitle);
                         TextView dBody = new TextView(SetupActivity.this);
-                        dBody.setText(digest);
+                        dBody.setText(MarkdownFormatter.renderMarkdown(digest, false, 0, null));
                         dBody.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+                        dBody.setLineSpacing(dp(3), 1f);
                         dBody.setTextColor(UiStyle.TEXT_PRIMARY);
+                        dBody.setTextIsSelectable(true);
                         dBody.setPadding(0, dp(8), 0, 0);
                         digestCard.addView(dBody);
                         contentBox.addView(digestCard);
@@ -7887,11 +8094,19 @@ public final class SetupActivity extends Activity {
                                 "最近同步的桌面 Wiki 词条（共 " + hits.size() + " 条）");
                         headerTv.setPadding(dp(2), 0, 0, dp(8));
                         contentBox.addView(headerTv);
-                        for (ArkMindSyncBridge.WikiFeedHit h : hits) {
+                        for (final ArkMindSyncBridge.WikiFeedHit h : hits) {
                             LinearLayout itemCard = new LinearLayout(SetupActivity.this);
                             itemCard.setOrientation(LinearLayout.VERTICAL);
-                            itemCard.setBackground(UiStyle.rounded(SetupActivity.this, UiStyle.BG_PAGE, UiStyle.BORDER, 1, 12));
+                            itemCard.setBackground(UiStyle.rippleRounded(SetupActivity.this, UiStyle.BG_PAGE, UiStyle.BORDER, 1, 12, UiStyle.PRIMARY_RIPPLE));
                             itemCard.setPadding(dp(12), dp(10), dp(12), dp(10));
+                            itemCard.setClickable(true);
+                            itemCard.setFocusable(true);
+                            itemCard.setOnClickListener(new View.OnClickListener() {
+                                @Override
+                                public void onClick(View v) {
+                                    showSearchHitDetailDialog(h.title, h.relPath, h.excerpt, null);
+                                }
+                            });
                             TextView tTv = new TextView(SetupActivity.this);
                             tTv.setText(h.title);
                             tTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
@@ -7903,6 +8118,8 @@ public final class SetupActivity extends Activity {
                                 eTv.setText(h.excerpt);
                                 eTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
                                 eTv.setTextColor(UiStyle.TEXT_SECONDARY);
+                                eTv.setMaxLines(2);
+                                eTv.setEllipsize(TextUtils.TruncateAt.END);
                                 eTv.setPadding(0, dp(4), 0, 0);
                                 itemCard.addView(eTv);
                             }
@@ -7923,7 +8140,7 @@ public final class SetupActivity extends Activity {
                         et1.setTextColor(UiStyle.TEXT_PRIMARY);
                         empty.addView(et1);
                         TextView et2 = UiStyle.createSubtleText(SetupActivity.this,
-                                "在电脑端 ArkMind 执行一次云同步后，点击下方「刷新云端简报」即可把动态治理简报与 Wiki 索引拉取到手机离线浏览。");
+                                "可直接输入关键词点「实时搜电脑原文」，或点下方「刷新缓存」拉取桌面 Wiki 索引与简报。");
                         et2.setPadding(0, dp(6), 0, 0);
                         empty.addView(et2);
                         contentBox.addView(empty);
@@ -7932,6 +8149,120 @@ public final class SetupActivity extends Activity {
             }
         };
         renderFeed.run();
+
+        final Runnable runLiveSearch = new Runnable() {
+            @Override
+            public void run() {
+                final String q = searchInput.getText().toString().trim();
+                if (q.isEmpty()) {
+                    Toast.makeText(SetupActivity.this, "请先输入检索关键词", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                liveSearchBtn.setEnabled(false);
+                liveSearchBtn.setText("正在检索…");
+                qaAnswerWrap.setVisibility(View.VISIBLE);
+                qaAnswerWrap.removeAllViews();
+                LinearLayout loadingCard = new LinearLayout(SetupActivity.this);
+                loadingCard.setBackground(UiStyle.rounded(SetupActivity.this, UiStyle.PRIMARY_SOFT, UiStyle.PRIMARY_BORDER, 1, 12));
+                loadingCard.setPadding(dp(12), dp(10), dp(12), dp(10));
+                loadingCard.addView(UiStyle.createSubtleText(SetupActivity.this, "正在直连电脑端检索全量知识库原文…"));
+                LinearLayout.LayoutParams lclp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                lclp.setMargins(0, 0, 0, dp(10));
+                qaAnswerWrap.addView(loadingCard, lclp);
+
+                new Thread(new Runnable() {
+                    @Override
+                    public void run() {
+                        final ArkMindSyncBridge.LiveSearchResult res =
+                                ArkMindSyncBridge.searchDesktopLive(SetupActivity.this, q, 12);
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                liveSearchBtn.setEnabled(true);
+                                liveSearchBtn.setText("实时搜电脑原文");
+                                qaAnswerWrap.removeAllViews();
+                                TextView srcHdr = UiStyle.createSubtleText(SetupActivity.this,
+                                        res.channelLabel + " · 命中 " + res.hits.size() + " 处原文（点条目看全文）");
+                                srcHdr.setTextColor(UiStyle.PRIMARY_TEXT);
+                                srcHdr.setPadding(dp(2), 0, 0, dp(6));
+                                qaAnswerWrap.addView(srcHdr);
+                                if (res.hits.isEmpty()) {
+                                    LinearLayout empty = new LinearLayout(SetupActivity.this);
+                                    empty.setBackground(UiStyle.rounded(SetupActivity.this, UiStyle.BG_PAGE, UiStyle.BORDER, 1, 12));
+                                    empty.setPadding(dp(12), dp(12), dp(12), dp(12));
+                                    empty.addView(UiStyle.createSubtleText(SetupActivity.this,
+                                            "未在电脑知识库中搜到「" + q + "」，可尝试换个更短的关键词或点「AI 综合回答」。"));
+                                    LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(
+                                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                                    elp.setMargins(0, 0, 0, dp(10));
+                                    qaAnswerWrap.addView(empty, elp);
+                                    return;
+                                }
+                                SearchScorer.Query pq = SearchScorer.parse(q);
+                                for (final ArkMindSyncBridge.LiveSearchHit h : res.hits) {
+                                    final String fullTxt = !h.content.isEmpty() ? h.content : h.snippet;
+                                    final String previewTxt = SearchScorer.buildSnippet(pq, fullTxt, 180);
+                                    LinearLayout hc = new LinearLayout(SetupActivity.this);
+                                    hc.setOrientation(LinearLayout.VERTICAL);
+                                    hc.setBackground(UiStyle.rippleRounded(SetupActivity.this, UiStyle.PRIMARY_SOFT, UiStyle.PRIMARY_BORDER, 1, 12, UiStyle.PRIMARY_RIPPLE));
+                                    hc.setPadding(dp(12), dp(10), dp(12), dp(10));
+                                    hc.setClickable(true);
+                                    hc.setFocusable(true);
+                                    hc.setOnClickListener(new View.OnClickListener() {
+                                        @Override
+                                        public void onClick(View v) {
+                                            showSearchHitDetailDialog(h.title, h.locationLabel(), fullTxt, q);
+                                        }
+                                    });
+                                    TextView ht = new TextView(SetupActivity.this);
+                                    ht.setText(MarkdownFormatter.highlightText(h.title, q));
+                                    ht.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+                                    ht.setTypeface(Typeface.DEFAULT_BOLD);
+                                    ht.setTextColor(UiStyle.TEXT_PRIMARY);
+                                    hc.addView(ht);
+                                    TextView hl = UiStyle.createSubtleText(SetupActivity.this, h.locationLabel());
+                                    hl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+                                    hc.addView(hl);
+                                    if (!previewTxt.isEmpty()) {
+                                        TextView hb = new TextView(SetupActivity.this);
+                                        hb.setText(MarkdownFormatter.highlightText(previewTxt, q));
+                                        hb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+                                        hb.setTextColor(UiStyle.TEXT_SECONDARY);
+                                        hb.setMaxLines(4);
+                                        hb.setEllipsize(TextUtils.TruncateAt.END);
+                                        hb.setPadding(0, dp(4), 0, 0);
+                                        hc.addView(hb);
+                                    }
+                                    LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
+                                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                                    hlp.setMargins(0, 0, 0, dp(8));
+                                    qaAnswerWrap.addView(hc, hlp);
+                                }
+                            }
+                        });
+                    }
+                }).start();
+            }
+        };
+
+        liveSearchBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                runLiveSearch.run();
+            }
+        });
+
+        searchInput.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+            @Override
+            public boolean onEditorAction(TextView v, int actionId, android.view.KeyEvent event) {
+                if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) {
+                    runLiveSearch.run();
+                    return true;
+                }
+                return false;
+            }
+        });
 
         askBtn.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -7942,7 +8273,7 @@ public final class SetupActivity extends Activity {
                     return;
                 }
                 askBtn.setEnabled(false);
-                askBtn.setText("正在检索知识库并思考回答…");
+                askBtn.setText("正在思考…");
                 qaAnswerWrap.setVisibility(View.VISIBLE);
                 qaAnswerWrap.removeAllViews();
                 LinearLayout loadingCard = new LinearLayout(SetupActivity.this);
@@ -7970,7 +8301,7 @@ public final class SetupActivity extends Activity {
                             @Override
                             public void run() {
                                 askBtn.setEnabled(true);
-                                askBtn.setText("实时查电脑全库并 AI 回答");
+                                askBtn.setText("AI 综合回答");
                                 qaAnswerWrap.removeAllViews();
                                 LinearLayout ansCard = new LinearLayout(SetupActivity.this);
                                 ansCard.setOrientation(LinearLayout.VERTICAL);
@@ -7992,8 +8323,11 @@ public final class SetupActivity extends Activity {
                                 ansCard.addView(hdr);
 
                                 TextView bodyTv = new TextView(SetupActivity.this);
-                                bodyTv.setText(finalError != null ? finalError : finalQa.answer);
+                                bodyTv.setText(finalError != null
+                                        ? finalError
+                                        : MarkdownFormatter.renderMarkdown(finalQa.answer, false, 0, null));
                                 bodyTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+                                bodyTv.setLineSpacing(dp(3), 1f);
                                 bodyTv.setTextColor(UiStyle.TEXT_PRIMARY);
                                 bodyTv.setTextIsSelectable(true);
                                 bodyTv.setPadding(0, dp(6), 0, 0);
@@ -8005,14 +8339,23 @@ public final class SetupActivity extends Activity {
                                 qaAnswerWrap.addView(ansCard, aclp);
 
                                 if (finalQa != null && finalQa.search != null && !finalQa.search.hits.isEmpty()) {
-                                    TextView srcHdr = UiStyle.createSubtleText(SetupActivity.this, "命中的电脑知识库原文出处：");
+                                    TextView srcHdr = UiStyle.createSubtleText(SetupActivity.this, "命中的电脑知识库原文出处（点条目看全文）：");
                                     srcHdr.setPadding(dp(2), 0, 0, dp(6));
                                     qaAnswerWrap.addView(srcHdr);
-                                    for (ArkMindSyncBridge.LiveSearchHit h : finalQa.search.hits) {
+                                    for (final ArkMindSyncBridge.LiveSearchHit h : finalQa.search.hits) {
+                                        final String fullTxt = !h.content.isEmpty() ? h.content : h.snippet;
                                         LinearLayout hc = new LinearLayout(SetupActivity.this);
                                         hc.setOrientation(LinearLayout.VERTICAL);
-                                        hc.setBackground(UiStyle.rounded(SetupActivity.this, UiStyle.BG_PAGE, UiStyle.BORDER, 1, 12));
+                                        hc.setBackground(UiStyle.rippleRounded(SetupActivity.this, UiStyle.BG_PAGE, UiStyle.BORDER, 1, 12, UiStyle.PRIMARY_RIPPLE));
                                         hc.setPadding(dp(12), dp(10), dp(12), dp(10));
+                                        hc.setClickable(true);
+                                        hc.setFocusable(true);
+                                        hc.setOnClickListener(new View.OnClickListener() {
+                                            @Override
+                                            public void onClick(View v) {
+                                                showSearchHitDetailDialog(h.title, h.locationLabel(), fullTxt, q);
+                                            }
+                                        });
                                         TextView ht = new TextView(SetupActivity.this);
                                         ht.setText(h.title);
                                         ht.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
@@ -8022,14 +8365,12 @@ public final class SetupActivity extends Activity {
                                         TextView hl = UiStyle.createSubtleText(SetupActivity.this, h.locationLabel());
                                         hl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
                                         hc.addView(hl);
-                                        String txt = !h.content.isEmpty() ? h.content : h.snippet;
-                                        if (txt.length() > 280) txt = txt.substring(0, 280) + "…";
+                                        String txt = fullTxt.length() > 240 ? (fullTxt.substring(0, 240) + "…") : fullTxt;
                                         if (!txt.isEmpty()) {
                                             TextView hb = new TextView(SetupActivity.this);
                                             hb.setText(txt);
                                             hb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
                                             hb.setTextColor(UiStyle.TEXT_SECONDARY);
-                                            hb.setTextIsSelectable(true);
                                             hb.setPadding(0, dp(4), 0, 0);
                                             hc.addView(hb);
                                         }
@@ -8055,10 +8396,10 @@ public final class SetupActivity extends Activity {
         LinearLayout btnRow = new LinearLayout(this);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
         Button closeBtn = UiStyle.createSecondaryButton(this, "关闭");
-        final Button refreshBtn = UiStyle.createPrimaryButton(this, "刷新云端简报");
+        final Button refreshBtn = UiStyle.createTonalButton(this, "刷新缓存");
         LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         bl.setMargins(0, 0, dp(6), 0);
-        LinearLayout.LayoutParams br = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f);
+        LinearLayout.LayoutParams br = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f);
         br.setMargins(dp(6), 0, 0, 0);
         btnRow.addView(closeBtn, bl);
         btnRow.addView(refreshBtn, br);
@@ -8082,7 +8423,7 @@ public final class SetupActivity extends Activity {
                             @Override
                             public void run() {
                                 refreshBtn.setEnabled(true);
-                                refreshBtn.setText("刷新云端简报");
+                                refreshBtn.setText("刷新缓存");
                                 Toast.makeText(SetupActivity.this, res.message, Toast.LENGTH_LONG).show();
                                 if (res.ok) {
                                     renderFeed.run();
@@ -8093,6 +8434,28 @@ public final class SetupActivity extends Activity {
                 }).start();
             }
         });
+
+        // Auto-fetch offline cache in background if empty so retrieval works without manual clicks
+        if (!ArkMindSyncBridge.hasCachedWikiFeed(this)) {
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    final ArkMindSyncBridge.FeedSyncResult res =
+                            ArkMindSyncBridge.fetchDesktopKnowledgeFeed(SetupActivity.this);
+                    if (res != null && res.ok) {
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                renderFeed.run();
+                            }
+                        });
+                    }
+                }
+            }).start();
+        }
+        if (autoRunLiveSearch && initialQuery != null && !initialQuery.trim().isEmpty()) {
+            runLiveSearch.run();
+        }
     }
 
     private void renderMonitoredAppsOnHome() {

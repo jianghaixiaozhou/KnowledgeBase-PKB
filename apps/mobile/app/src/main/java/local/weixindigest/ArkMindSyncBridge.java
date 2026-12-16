@@ -734,29 +734,52 @@ final class ArkMindSyncBridge {
         return readUtf8(f);
     }
 
+    static boolean hasCachedWikiFeed(Context ctx) {
+        File f = new File(new File(ctx.getFilesDir(), "arkmind_feed"), "wiki-feed.json");
+        return f.isFile() && f.length() > 16L;
+    }
+
     static List<WikiFeedHit> searchCachedWikiFeed(Context ctx, String query) {
         List<WikiFeedHit> hits = new ArrayList<WikiFeedHit>();
         File f = new File(new File(ctx.getFilesDir(), "arkmind_feed"), "wiki-feed.json");
         if (!f.isFile()) return hits;
         String raw = readUtf8(f);
         if (raw.trim().isEmpty()) return hits;
-        String q = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+        final SearchScorer.Query parsed = SearchScorer.parse(query);
         try {
             JSONObject obj = new JSONObject(raw);
             JSONArray items = obj.optJSONArray("items");
             if (items == null) return hits;
+            List<Object[]> scored = new ArrayList<Object[]>();
             for (int i = 0; i < items.length(); i++) {
                 JSONObject it = items.optJSONObject(i);
                 if (it == null) continue;
                 String title = it.optString("title", "");
                 String relPath = it.optString("relPath", "");
                 String excerpt = it.optString("excerpt", "");
-                if (q.isEmpty()
-                        || title.toLowerCase(Locale.ROOT).contains(q)
-                        || relPath.toLowerCase(Locale.ROOT).contains(q)
-                        || excerpt.toLowerCase(Locale.ROOT).contains(q)) {
+                String tags = it.optString("tags", "");
+                if (parsed.isEmpty()) {
                     hits.add(new WikiFeedHit(title, relPath, excerpt));
                     if (hits.size() >= 30) break;
+                    continue;
+                }
+                String meta = tags.isEmpty() ? relPath : (relPath + " " + tags);
+                int s = SearchScorer.score(parsed, title, meta, excerpt);
+                if (s > 0) {
+                    String snippet = SearchScorer.buildSnippet(parsed, excerpt, 160);
+                    scored.add(new Object[]{Integer.valueOf(s), new WikiFeedHit(title, relPath, snippet)});
+                }
+            }
+            if (!parsed.isEmpty()) {
+                java.util.Collections.sort(scored, new java.util.Comparator<Object[]>() {
+                    @Override
+                    public int compare(Object[] a, Object[] b) {
+                        return Integer.compare(((Integer) b[0]).intValue(), ((Integer) a[0]).intValue());
+                    }
+                });
+                int limit = Math.min(scored.size(), 30);
+                for (int i = 0; i < limit; i++) {
+                    hits.add((WikiFeedHit) scored.get(i)[1]);
                 }
             }
         } catch (Exception ignored) {

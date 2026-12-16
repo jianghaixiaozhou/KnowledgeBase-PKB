@@ -2160,7 +2160,7 @@ public final class SetupActivity extends Activity {
                 this, lanCard, "局域网鉴权 Token（可选）", "留空表示无 Token 或保持已保存值",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         lanTargetDirInput = UiStyle.addLabeledInput(
-                this, lanCard, "同步总根目录（自动分 日报 / 语音日记 / 随身相机 / 随手拍）", "留空默认 raw/sources，其下自动按类型与年月分目录",
+                this, lanCard, "同步总根目录（自动分 通知日记 / 语音日记 / 随身相机 / 随手拍）", "留空默认 raw/sources，其下自动按类型与年月分目录",
                 InputType.TYPE_CLASS_TEXT);
 
         LinearLayout lanBtnRow1 = new LinearLayout(this);

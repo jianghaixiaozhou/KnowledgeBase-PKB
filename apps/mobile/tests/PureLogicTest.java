@@ -1350,7 +1350,7 @@ public final class PureLogicTest {
         assertEquals("default lan root", "raw/sources", SyncPathResolver.normalizeLanRoot(""));
         assertEquals("strip legacy leaf", "raw/sources", SyncPathResolver.normalizeLanRoot("raw/sources/日迹日报"));
         assertEquals("custom mounted root", "MyMount/ArkMind", SyncPathResolver.normalizeLanRoot("/MyMount/ArkMind/"));
-        assertEquals("daily lan dir", "raw/sources/日报", SyncPathResolver.resolveLanCategoryDir("", SyncPathResolver.CAT_DAILY));
+        assertEquals("daily lan dir", "raw/sources/通知日记", SyncPathResolver.resolveLanCategoryDir("", SyncPathResolver.CAT_DAILY));
         assertEquals("voice lan custom", "MyMount/语音日记", SyncPathResolver.resolveLanCategoryDir("MyMount", SyncPathResolver.CAT_VOICE));
         assertEquals("camera subdir default", "随身相机/2026-12/2026-12-16",
                 SyncPathResolver.resolveLanSourcesSubdir("raw/sources/日迹日报", SyncPathResolver.CAT_CAMERA, "2026-12-16"));

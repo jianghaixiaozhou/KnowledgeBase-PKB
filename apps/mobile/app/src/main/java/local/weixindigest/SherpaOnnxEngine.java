@@ -205,11 +205,7 @@ public final class SherpaOnnxEngine {
             return sSpeakerExtractor;
         }
         releaseSpeakerExtractorLocked();
-        SpeakerEmbeddingExtractorConfig cfg = new SpeakerEmbeddingExtractorConfig();
-        cfg.setModel(path);
-        cfg.setNumThreads(2);
-        cfg.setProvider("cpu");
-        cfg.setDebug(false);
+        SpeakerEmbeddingExtractorConfig cfg = new SpeakerEmbeddingExtractorConfig(path, 2, false, "cpu");
         sSpeakerExtractor = new SpeakerEmbeddingExtractor(null, cfg);
         sLoadedSpeakerPath = path;
         return sSpeakerExtractor;

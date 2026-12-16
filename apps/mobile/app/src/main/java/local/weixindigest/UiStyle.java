@@ -341,6 +341,35 @@ final class UiStyle {
 
     static LinearLayout createSettingsCategoryRow(
             Context ctx,
+            String iconOrEmoji,
+            int iconBg,
+            String title,
+            String subtitle,
+            String badgeText,
+            boolean badgeOk,
+            View.OnClickListener onClick) {
+        String iconName = "sparkles";
+        int iconTint = PRIMARY;
+        if (iconOrEmoji != null) {
+            if ("mic".equals(iconOrEmoji) || "camera".equals(iconOrEmoji) || "cloud".equals(iconOrEmoji)
+                    || "send".equals(iconOrEmoji) || "sparkles".equals(iconOrEmoji) || "shield".equals(iconOrEmoji)
+                    || "users".equals(iconOrEmoji) || "layers".equals(iconOrEmoji) || "bell".equals(iconOrEmoji)) {
+                iconName = iconOrEmoji;
+            } else if (iconOrEmoji.contains("👤") || iconOrEmoji.contains("👥") || iconOrEmoji.contains("🗣")) {
+                iconName = "users";
+            } else if (iconOrEmoji.contains("🎙") || iconOrEmoji.contains("🔊") || iconOrEmoji.contains("💤") || iconOrEmoji.contains("🌙")) {
+                iconName = "mic";
+            } else if (iconOrEmoji.contains("📝") || iconOrEmoji.contains("📋") || iconOrEmoji.contains("🃏")) {
+                iconName = "layers";
+                iconTint = ACCENT_TODO;
+            }
+        }
+        return createSettingsCategoryRow(
+                ctx, iconName, iconBg, iconTint, title, subtitle, badgeText, badgeOk, onClick);
+    }
+
+    static LinearLayout createSettingsCategoryRow(
+            Context ctx,
             String iconName,
             int iconBg,
             int iconTint,

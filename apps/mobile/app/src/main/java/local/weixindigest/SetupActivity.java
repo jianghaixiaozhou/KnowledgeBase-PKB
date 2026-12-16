@@ -8705,9 +8705,7 @@ public final class SetupActivity extends Activity {
     private void showVoiceHotwordsDialog() {
         LinearLayout card = UiStyle.createDialogCard(this, "热词与同音纠错", "转写后自动替换");
         final android.app.AlertDialog[] holder = new android.app.AlertDialog[1];
-        final EditText et = UiStyle.createStyledInput(this, "每行一条，例如：
-套声=涛声
-阿克迈=ArkMind");
+        final EditText et = UiStyle.createStyledInput(this, "每行一条，例如：\n套声=涛声\n阿克迈=ArkMind");
         et.setMinLines(5);
         et.setGravity(Gravity.TOP | Gravity.START);
         et.setText(AppConfig.get(this).getVoiceHotwords());

@@ -157,6 +157,13 @@ public final class SetupActivity extends Activity {
     private TextView todoHeroSubText;
     private LinearLayout todoAdvancedBody;
     private TextView todoAdvancedToggleText;
+    private EditText homeSearchInput;
+    private String homeSearchQuery = "";
+    private TextView homeDigestText;
+    private TextView homeDigestTogglePill;
+    private boolean homeDigestExpanded = false;
+    private TextView homeFeedTogglePill;
+    private boolean homeFeedExpanded = false;
     private TextView voiceModelBannerSub;
     private TextView voiceModelBannerBadge;
     private Switch voiceSleepSwitch;
@@ -1079,167 +1086,65 @@ public final class SetupActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(kbCard, UiStyle.cardParams(this));
 
-        // Card 2: Source switches
-        LinearLayout sourceCard = UiStyle.createCard(this);
-        LinearLayout srcHeader = new LinearLayout(this);
-        srcHeader.setOrientation(LinearLayout.HORIZONTAL);
-        srcHeader.setGravity(Gravity.CENTER_VERTICAL);
-        srcHeader.addView(UiStyle.createCardTitle(this, "通知来源"),
+        // Card 2: Today Search Bar (queries summary + messages + voice)
+        LinearLayout searchCard = UiStyle.createCard(this);
+        homeSearchInput = UiStyle.createStyledInput(this, "🔍 查今日：搜总结、消息、语音原话或关键词...");
+        homeSearchInput.setSingleLine(true);
+        homeSearchInput.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence cs, int st, int c, int a) {}
+            @Override public void onTextChanged(CharSequence cs, int st, int b, int c) {}
+            @Override public void afterTextChanged(android.text.Editable ed) {
+                homeSearchQuery = ed == null ? "" : ed.toString().trim();
+                refreshHomeDigestAndFeed();
+            }
+        });
+        searchCard.addView(homeSearchInput, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(searchCard, UiStyle.cardParams(this));
+
+        // Card 2.5: Collapsible Today Summary & Log
+        LinearLayout digestCard = UiStyle.createCard(this);
+        LinearLayout digestHead = new LinearLayout(this);
+        digestHead.setOrientation(LinearLayout.HORIZONTAL);
+        digestHead.setGravity(Gravity.CENTER_VERTICAL);
+        digestHead.addView(UiStyle.createCardTitle(this, "今日总结与日志"),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        srcHeader.addView(UiStyle.createSubtleText(this, "实时生效"));
-        sourceCard.addView(srcHeader);
-
-        AppConfig cfg = AppConfig.get(this);
-        for (int i = 0; i < SourceCatalog.ALL_SOURCES.size(); i++) {
-            final String src = SourceCatalog.ALL_SOURCES.get(i);
-            sourceCard.addView(UiStyle.createHairline(this, i == 0 ? 10 : 6, 6));
-
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(0, dp(4), 0, dp(4));
-
-            View dot = new View(this);
-            dot.setBackground(UiStyle.rounded(this, SourceCatalog.colorOf(src), 0, 0, 5));
-            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(10), dp(10));
-            dlp.setMargins(0, 0, dp(10), 0);
-            row.addView(dot, dlp);
-
-            LinearLayout textCol = new LinearLayout(this);
-            textCol.setOrientation(LinearLayout.VERTICAL);
-            TextView nameTv = new TextView(this);
-            nameTv.setText(SourceCatalog.labelOf(src));
-            nameTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
-            nameTv.setTypeface(Typeface.DEFAULT_BOLD);
-            nameTv.setTextColor(UiStyle.TEXT_PRIMARY);
-            textCol.addView(nameTv);
-
-            TextView cntTv = UiStyle.createSubtleText(this, "今日 0 条 · 昨日 0 条");
-            textCol.addView(cntTv);
-            sourceCounts.put(src, cntTv);
-
-            row.addView(textCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-            Switch sw = new Switch(this);
-            sw.setChecked(cfg.isSourceEnabled(src));
-            sw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-                @Override
-                public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
-                    AppConfig.get(SetupActivity.this).setSourceEnabled(src, isChecked);
-                    refreshStatus();
-                }
-            });
-            sourceSwitches.put(src, sw);
-            row.addView(sw);
-            sourceCard.addView(row);
-        }
-
-        sourceCard.addView(UiStyle.createHairline(this, 6, 6));
-        LinearLayout healthSrcRow = new LinearLayout(this);
-        healthSrcRow.setOrientation(LinearLayout.HORIZONTAL);
-        healthSrcRow.setGravity(Gravity.CENTER_VERTICAL);
-        healthSrcRow.setPadding(0, dp(4), 0, dp(4));
-
-        View healthDot = new View(this);
-        healthDot.setBackground(UiStyle.rounded(this, UiStyle.ACCENT_HEALTH, 0, 0, 5));
-        LinearLayout.LayoutParams hdlp = new LinearLayout.LayoutParams(dp(10), dp(10));
-        hdlp.setMargins(0, 0, dp(10), 0);
-        healthSrcRow.addView(healthDot, hdlp);
-
-        LinearLayout healthTextCol = new LinearLayout(this);
-        healthTextCol.setOrientation(LinearLayout.VERTICAL);
-        TextView healthNameTv = new TextView(this);
-        healthNameTv.setText("荣耀运动健康");
-        healthNameTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
-        healthNameTv.setTypeface(Typeface.DEFAULT_BOLD);
-        healthNameTv.setTextColor(UiStyle.TEXT_PRIMARY);
-        healthTextCol.addView(healthNameTv);
-
-        healthSourceCountTv = UiStyle.createSubtleText(this, "今日 0 条 · 昨日 0 条");
-        healthTextCol.addView(healthSourceCountTv);
-        healthSrcRow.addView(healthTextCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        healthSourceSwitch = new Switch(this);
-        healthSourceSwitch.setChecked(cfg.isHealthNotifEnabled());
-        healthSourceSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-            @Override
-            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
-                AppConfig c = AppConfig.get(SetupActivity.this);
-                if (c.isHealthNotifEnabled() == isChecked) return;
-                c.setHealthNotifEnabled(isChecked);
-                refreshStatus();
+        homeDigestTogglePill = UiStyle.createPillBadge(this, "展开全文 ▾", UiStyle.PRIMARY_SOFT, UiStyle.PRIMARY_TEXT);
+        digestHead.addView(homeDigestTogglePill);
+        digestHead.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                homeDigestExpanded = !homeDigestExpanded;
+                refreshHomeDigestAndFeed();
             }
         });
-        healthSrcRow.addView(healthSourceSwitch);
-        sourceCard.addView(healthSrcRow);
+        digestCard.addView(digestHead);
 
-        sourceCard.addView(UiStyle.createHairline(this, 6, 8));
-        monitoredAppsContainer = new LinearLayout(this);
-        monitoredAppsContainer.setOrientation(LinearLayout.VERTICAL);
-        sourceCard.addView(monitoredAppsContainer, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        renderMonitoredAppsOnHome();
+        homeDigestText = UiStyle.createSubtleText(this, "暂无今日总结，点击上方「生成今日总结」即可自动提炼。");
+        homeDigestText.setTextColor(UiStyle.TEXT_PRIMARY);
+        homeDigestText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        homeDigestText.setLineSpacing(dp(3), 1f);
+        homeDigestText.setTextIsSelectable(true);
+        LinearLayout.LayoutParams dtlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dtlp.setMargins(0, dp(8), 0, 0);
+        digestCard.addView(homeDigestText, dtlp);
+        root.addView(digestCard, UiStyle.cardParams(this));
 
-                Button manageAllAppsBtn = UiStyle.createTonalButton(this, "管理全部手机应用通知监控（自动扫描本机应用）");
-        manageAllAppsBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                showInstalledAppsMonitorDialog();
-            }
-        });
-        sourceCard.addView(manageAllAppsBtn, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        sourceCard.addView(UiStyle.createHairline(this, 8, 8));
-        TextView ccworkLink = new TextView(this);
-        ccworkLink.setText("核对 / 自定义「云上协同」包名 ›");
-        ccworkLink.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-        ccworkLink.setTypeface(Typeface.DEFAULT_BOLD);
-        ccworkLink.setTextColor(UiStyle.PRIMARY);
-        ccworkLink.setPadding(0, dp(4), 0, dp(2));
-        ccworkLink.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                showCcworkPackagesDialog();
-            }
-        });
-        sourceCard.addView(ccworkLink);
-
-        TextView healthPkgLink = new TextView(this);
-        healthPkgLink.setText("核对 / 自定义「荣耀运动健康」包名 ›");
-        healthPkgLink.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-        healthPkgLink.setTypeface(Typeface.DEFAULT_BOLD);
-        healthPkgLink.setTextColor(UiStyle.PRIMARY);
-        healthPkgLink.setPadding(0, dp(6), 0, dp(2));
-        healthPkgLink.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                showHealthPackagesDialog();
-            }
-        });
-        sourceCard.addView(healthPkgLink);
-
-        root.addView(sourceCard, UiStyle.cardParams(this));
-
-        // Card 3: Live feed of recent captured messages today
+        // Card 3: Collapsible Live Feed of Today's Collected Details (Messages + Voice)
         LinearLayout feedCard = UiStyle.createCard(this);
         LinearLayout feedHeader = new LinearLayout(this);
         feedHeader.setOrientation(LinearLayout.HORIZONTAL);
         feedHeader.setGravity(Gravity.CENTER_VERTICAL);
-        feedHeader.addView(UiStyle.createCardTitle(this, "今日最新捕捉"),
+        feedHeader.addView(UiStyle.createCardTitle(this, "今日收集详情"),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView viewAllTv = new TextView(this);
-        viewAllTv.setText("查看全部 ›");
-        viewAllTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-        viewAllTv.setTypeface(Typeface.DEFAULT_BOLD);
-        viewAllTv.setTextColor(UiStyle.PRIMARY);
-        viewAllTv.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                showAllTodayEventsDialog();
+        homeFeedTogglePill = UiStyle.createPillBadge(this, "展开全部 ▾", UiStyle.BG_SUBTLE, UiStyle.TEXT_SECONDARY);
+        feedHeader.addView(homeFeedTogglePill);
+        feedHeader.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                homeFeedExpanded = !homeFeedExpanded;
+                refreshHomeDigestAndFeed();
             }
         });
-        feedHeader.addView(viewAllTv);
         feedCard.addView(feedHeader);
 
         feedContainer = new LinearLayout(this);
@@ -2867,9 +2772,147 @@ public final class SetupActivity extends Activity {
         return root;
     }
 
+    private LinearLayout buildNotificationSourcesCard() {
+        LinearLayout sourceCard = UiStyle.createCard(this);
+        LinearLayout srcHeader = new LinearLayout(this);
+        srcHeader.setOrientation(LinearLayout.HORIZONTAL);
+        srcHeader.setGravity(Gravity.CENTER_VERTICAL);
+        srcHeader.addView(UiStyle.createCardTitle(this, "监听软件与通知来源"),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        srcHeader.addView(UiStyle.createSubtleText(this, "实时生效"));
+        sourceCard.addView(srcHeader);
+
+        AppConfig cfg = AppConfig.get(this);
+        for (int i = 0; i < SourceCatalog.ALL_SOURCES.size(); i++) {
+            final String src = SourceCatalog.ALL_SOURCES.get(i);
+            sourceCard.addView(UiStyle.createHairline(this, i == 0 ? 10 : 6, 6));
+
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, dp(4), 0, dp(4));
+
+            View dot = new View(this);
+            dot.setBackground(UiStyle.rounded(this, SourceCatalog.colorOf(src), 0, 0, 5));
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(10), dp(10));
+            dlp.setMargins(0, 0, dp(10), 0);
+            row.addView(dot, dlp);
+
+            LinearLayout textCol = new LinearLayout(this);
+            textCol.setOrientation(LinearLayout.VERTICAL);
+            TextView nameTv = new TextView(this);
+            nameTv.setText(SourceCatalog.labelOf(src));
+            nameTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+            nameTv.setTypeface(Typeface.DEFAULT_BOLD);
+            nameTv.setTextColor(UiStyle.TEXT_PRIMARY);
+            textCol.addView(nameTv);
+
+            TextView cntTv = UiStyle.createSubtleText(this, "今日 0 条 · 昨日 0 条");
+            textCol.addView(cntTv);
+            sourceCounts.put(src, cntTv);
+
+            row.addView(textCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            Switch sw = new Switch(this);
+            UiStyle.styleSwitch(this, sw);
+            sw.setChecked(cfg.isSourceEnabled(src));
+            sw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+                @Override
+                public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                    AppConfig.get(SetupActivity.this).setSourceEnabled(src, isChecked);
+                    refreshStatus();
+                }
+            });
+            sourceSwitches.put(src, sw);
+            row.addView(sw);
+            sourceCard.addView(row);
+        }
+
+        sourceCard.addView(UiStyle.createHairline(this, 6, 6));
+        LinearLayout healthSrcRow = new LinearLayout(this);
+        healthSrcRow.setOrientation(LinearLayout.HORIZONTAL);
+        healthSrcRow.setGravity(Gravity.CENTER_VERTICAL);
+        healthSrcRow.setPadding(0, dp(4), 0, dp(4));
+
+        View healthDot = new View(this);
+        healthDot.setBackground(UiStyle.rounded(this, UiStyle.ACCENT_HEALTH, 0, 0, 5));
+        LinearLayout.LayoutParams hdlp = new LinearLayout.LayoutParams(dp(10), dp(10));
+        hdlp.setMargins(0, 0, dp(10), 0);
+        healthSrcRow.addView(healthDot, hdlp);
+
+        LinearLayout healthTextCol = new LinearLayout(this);
+        healthTextCol.setOrientation(LinearLayout.VERTICAL);
+        TextView healthNameTv = new TextView(this);
+        healthNameTv.setText("荣耀运动健康");
+        healthNameTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        healthNameTv.setTypeface(Typeface.DEFAULT_BOLD);
+        healthNameTv.setTextColor(UiStyle.TEXT_PRIMARY);
+        healthTextCol.addView(healthNameTv);
+
+        healthSourceCountTv = UiStyle.createSubtleText(this, "今日 0 条 · 昨日 0 条");
+        healthTextCol.addView(healthSourceCountTv);
+        healthSrcRow.addView(healthTextCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        healthSourceSwitch = new Switch(this);
+        UiStyle.styleSwitch(this, healthSourceSwitch);
+        healthSourceSwitch.setChecked(cfg.isHealthNotifEnabled());
+        healthSourceSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                AppConfig c = AppConfig.get(SetupActivity.this);
+                if (c.isHealthNotifEnabled() == isChecked) return;
+                c.setHealthNotifEnabled(isChecked);
+                refreshStatus();
+            }
+        });
+        healthSrcRow.addView(healthSourceSwitch);
+        sourceCard.addView(healthSrcRow);
+
+        sourceCard.addView(UiStyle.createHairline(this, 6, 8));
+        monitoredAppsContainer = new LinearLayout(this);
+        monitoredAppsContainer.setOrientation(LinearLayout.VERTICAL);
+        sourceCard.addView(monitoredAppsContainer, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        renderMonitoredAppsOnHome();
+
+        Button manageAllAppsBtn = UiStyle.createTonalButton(this, "管理全部手机应用通知监控（自动扫描本机应用）");
+        manageAllAppsBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { showInstalledAppsMonitorDialog(); }
+        });
+        sourceCard.addView(manageAllAppsBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        sourceCard.addView(UiStyle.createHairline(this, 8, 8));
+        TextView ccworkLink = new TextView(this);
+        ccworkLink.setText("核对 / 自定义「云上协同」包名 ›");
+        ccworkLink.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        ccworkLink.setTypeface(Typeface.DEFAULT_BOLD);
+        ccworkLink.setTextColor(UiStyle.PRIMARY);
+        ccworkLink.setPadding(0, dp(4), 0, dp(2));
+        ccworkLink.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { showCcworkPackagesDialog(); }
+        });
+        sourceCard.addView(ccworkLink);
+
+        TextView healthPkgLink = new TextView(this);
+        healthPkgLink.setText("核对 / 自定义「荣耀运动健康」包名 ›");
+        healthPkgLink.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        healthPkgLink.setTypeface(Typeface.DEFAULT_BOLD);
+        healthPkgLink.setTextColor(UiStyle.PRIMARY);
+        healthPkgLink.setPadding(0, dp(6), 0, dp(2));
+        healthPkgLink.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { showHealthPackagesDialog(); }
+        });
+        sourceCard.addView(healthPkgLink);
+        return sourceCard;
+    }
+
     private LinearLayout buildSettingsSystemSubPage() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
+
+        // Card -1: Notification Sources & Monitored Apps (moved from Home to Settings)
+        root.addView(buildNotificationSourcesCard(), UiStyle.cardParams(this));
 
         // Card 0: Weather & phone step sensor
         LinearLayout wsCard = UiStyle.createCard(this);
@@ -6845,6 +6888,191 @@ public final class SetupActivity extends Activity {
         }
     }
 
+    private void refreshHomeDigestAndFeed() {
+        EventQueue queue = EventQueue.get(this);
+        String today = SyncScheduler.todayDay(System.currentTimeMillis());
+        String q = (homeSearchQuery == null) ? "" : homeSearchQuery.trim().toLowerCase(Locale.ROOT);
+        boolean searching = !q.isEmpty();
+
+        // 1. Render Today Summary & Log (collapsible + searchable)
+        if (homeDigestText != null) {
+            EventQueue.ExportRecord rec = queue.latestExport();
+            String md = (rec != null && rec.markdown != null) ? rec.markdown.trim() : "";
+            if (md.isEmpty()) {
+                homeDigestText.setText("暂无已生成的今日总结，点击上方「生成今日总结」即可自动提炼今日全部消息与语音。");
+                homeDigestText.setTextColor(UiStyle.TEXT_SECONDARY);
+                if (homeDigestTogglePill != null) homeDigestTogglePill.setVisibility(View.GONE);
+            } else {
+                homeDigestText.setTextColor(UiStyle.TEXT_PRIMARY);
+                if (searching) {
+                    String[] lines = md.split("\\r?\\n");
+                    StringBuilder matched = new StringBuilder();
+                    int hits = 0;
+                    for (String ln : lines) {
+                        if (ln.toLowerCase(Locale.ROOT).contains(q)) {
+                            if (hits > 0) matched.append("\n");
+                            matched.append(ln.trim());
+                            hits++;
+                        }
+                    }
+                    if (hits == 0) {
+                        homeDigestText.setText("今日总结中未匹配到「" + homeSearchQuery + "」");
+                        homeDigestText.setTextColor(UiStyle.TEXT_SECONDARY);
+                    } else {
+                        homeDigestText.setText("命中 " + hits + " 行（" + rec.day + "）：\n" + matched.toString());
+                    }
+                    if (homeDigestTogglePill != null) {
+                        homeDigestTogglePill.setVisibility(View.VISIBLE);
+                        homeDigestTogglePill.setText("命中 " + hits + " 行");
+                    }
+                } else {
+                    if (homeDigestTogglePill != null) {
+                        homeDigestTogglePill.setVisibility(View.VISIBLE);
+                        homeDigestTogglePill.setText(homeDigestExpanded ? "收起 ▴" : "展开全文 ▾");
+                    }
+                    if (homeDigestExpanded) {
+                        homeDigestText.setText(md);
+                    } else {
+                        String[] lines = md.split("\\r?\\n");
+                        StringBuilder preview = new StringBuilder();
+                        int kept = 0;
+                        for (String ln : lines) {
+                            String t = ln.trim();
+                            if (t.isEmpty()) continue;
+                            if (kept > 0) preview.append("\n");
+                            preview.append(t);
+                            kept++;
+                            if (kept >= 5) break;
+                        }
+                        if (lines.length > 5) {
+                            preview.append("\n……（共 ").append(lines.length).append(" 行，点右上角展开全文）");
+                        }
+                        homeDigestText.setText(preview.toString());
+                    }
+                }
+            }
+        }
+
+        // 2. Render Today Collected Details (Messages + Voice, collapsible + searchable)
+        if (feedContainer == null) return;
+        feedContainer.removeAllViews();
+
+        List<DigestFormatter.Item> allMsg = queue.recentEventsForDay(today, SourceCatalog.ALL_SOURCES, 80);
+        List<VoiceStore.Segment> allVoice = VoiceStore.loadSegments(this, today);
+
+        List<String[]> unified = new ArrayList<String[]>();
+        for (DigestFormatter.Item it : allMsg) {
+            boolean grp = !"out".equals(it.direction) && !it.sender.isEmpty() && !it.sender.equals(it.title);
+            String who = (grp ? (it.title + " · ") : "") + DigestFormatter.formatAttribution(it, grp);
+            String body = it.text == null ? "" : it.text;
+            String srcLbl = SourceCatalog.labelOf(it.source);
+            if (searching && !who.toLowerCase(Locale.ROOT).contains(q)
+                    && !body.toLowerCase(Locale.ROOT).contains(q)
+                    && !srcLbl.toLowerCase(Locale.ROOT).contains(q)) {
+                continue;
+            }
+            unified.add(new String[]{
+                    String.valueOf(it.tsMs),
+                    srcLbl,
+                    String.valueOf(SourceCatalog.colorOf(it.source)),
+                    who,
+                    body
+            });
+        }
+        for (VoiceStore.Segment seg : allVoice) {
+            if (seg.text == null || seg.text.trim().isEmpty()) continue;
+            String who = (seg.speaker != null && !seg.speaker.isEmpty()) ? ("👤 " + seg.speaker) : "全天收音";
+            if (searching && !who.toLowerCase(Locale.ROOT).contains(q)
+                    && !seg.text.toLowerCase(Locale.ROOT).contains(q)) {
+                continue;
+            }
+            unified.add(new String[]{
+                    String.valueOf(seg.timestampMs),
+                    "语音",
+                    String.valueOf(UiStyle.PRIMARY),
+                    who,
+                    seg.text.trim()
+            });
+        }
+        java.util.Collections.sort(unified, new java.util.Comparator<String[]>() {
+            @Override public int compare(String[] a, String[] b) {
+                return Long.compare(Long.parseLong(b[0]), Long.parseLong(a[0]));
+            }
+        });
+
+        int total = unified.size();
+        if (homeFeedTogglePill != null) {
+            if (searching) {
+                homeFeedTogglePill.setText("匹配 " + total + " 条");
+            } else if (total <= 3) {
+                homeFeedTogglePill.setText("共 " + total + " 条");
+            } else {
+                homeFeedTogglePill.setText(homeFeedExpanded ? "收起 ▴" : ("展开全部 (" + total + ") ▾"));
+            }
+        }
+
+        if (total == 0) {
+            feedContainer.addView(UiStyle.createEmptyState(
+                    this,
+                    searching ? "未找到匹配的今日记录" : "今日暂未收集到详情",
+                    searching ? "换个关键词试试，或清空搜索框查看今日全部内容"
+                              : "开启全天收音或通知监听后，今日的消息与语音转写将实时汇总在此"));
+            return;
+        }
+
+        int limit = (searching || homeFeedExpanded) ? Math.min(total, 50) : Math.min(total, 3);
+        SimpleDateFormat hhmm = new SimpleDateFormat("HH:mm", Locale.CHINA);
+        for (int i = 0; i < limit; i++) {
+            if (i > 0) feedContainer.addView(UiStyle.createHairline(this, 6, 6));
+            String[] item = unified.get(i);
+            long ts = Long.parseLong(item[0]);
+            String badgeLbl = item[1];
+            int badgeColor = Integer.parseInt(item[2]);
+            String who = item[3];
+            String body = item[4];
+
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.VERTICAL);
+
+            LinearLayout top = new LinearLayout(this);
+            top.setOrientation(LinearLayout.HORIZONTAL);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+
+            TextView tag = UiStyle.createPillBadge(this, badgeLbl, UiStyle.BG_SUBTLE, badgeColor);
+            tag.setPadding(dp(7), dp(2), dp(7), dp(2));
+            top.addView(tag);
+
+            TextView whoTv = new TextView(this);
+            whoTv.setText(who);
+            whoTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+            whoTv.setTypeface(Typeface.DEFAULT_BOLD);
+            whoTv.setTextColor(UiStyle.TEXT_PRIMARY);
+            whoTv.setMaxLines(1);
+            whoTv.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            wlp.setMargins(dp(8), 0, dp(8), 0);
+            top.addView(whoTv, wlp);
+
+            TextView timeTv = UiStyle.createSubtleText(this, hhmm.format(new Date(ts)));
+            timeTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            top.addView(timeTv);
+            row.addView(top);
+
+            TextView bodyTv = new TextView(this);
+            bodyTv.setText(body);
+            bodyTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+            bodyTv.setTextColor(UiStyle.TEXT_SECONDARY);
+            bodyTv.setMaxLines(homeFeedExpanded || searching ? 6 : 2);
+            bodyTv.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            blp.setMargins(0, dp(4), 0, 0);
+            row.addView(bodyTv, blp);
+
+            feedContainer.addView(row);
+        }
+    }
+
     private void refreshStatus() {
         AppConfig cfg = AppConfig.get(this);
         EventQueue queue = EventQueue.get(this);
@@ -6987,62 +7215,7 @@ public final class SetupActivity extends Activity {
                 + " 条 · 身体 " + queue.totalHealthRecordCount()
                 + " 条 · 待办 " + queue.totalTodoCount() + " 条");
 
-        // Home feed (latest 5 captured items today)
-        feedContainer.removeAllViews();
-        List<DigestFormatter.Item> recent = queue.recentEventsForDay(today, SourceCatalog.ALL_SOURCES, 5);
-        if (recent.isEmpty()) {
-            feedContainer.addView(UiStyle.createEmptyState(
-                    this,
-                    "今日暂未捕捉到消息",
-                    "开启“通知使用权”并保持后台运行，收到微信 / QQ / 云上协同通知后将实时展示"));
-        } else {
-            for (int i = 0; i < recent.size(); i++) {
-                if (i > 0) feedContainer.addView(UiStyle.createHairline(this, 6, 6));
-                DigestFormatter.Item it = recent.get(i);
-                LinearLayout row = new LinearLayout(this);
-                row.setOrientation(LinearLayout.VERTICAL);
-
-                LinearLayout top = new LinearLayout(this);
-                top.setOrientation(LinearLayout.HORIZONTAL);
-                top.setGravity(Gravity.CENTER_VERTICAL);
-
-                TextView tag = UiStyle.createPillBadge(
-                        this, SourceCatalog.labelOf(it.source),
-                        UiStyle.BG_SUBTLE, SourceCatalog.colorOf(it.source));
-                tag.setPadding(dp(7), dp(2), dp(7), dp(2));
-                top.addView(tag);
-
-                boolean grp = !"out".equals(it.direction)
-                        && !it.sender.isEmpty() && !it.sender.equals(it.title);
-                String headerWho = (grp ? (it.title + " · ") : "")
-                        + DigestFormatter.formatAttribution(it, grp);
-                TextView whoTv = new TextView(this);
-                whoTv.setText(headerWho);
-                whoTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-                whoTv.setTypeface(Typeface.DEFAULT_BOLD);
-                whoTv.setTextColor(UiStyle.TEXT_PRIMARY);
-                whoTv.setMaxLines(1);
-                whoTv.setEllipsize(TextUtils.TruncateAt.END);
-                LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(
-                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-                wlp.setMargins(dp(8), 0, dp(8), 0);
-                top.addView(whoTv, wlp);
-
-                TextView timeTv = UiStyle.createSubtleText(this, DigestFormatter.formatClock(it.ts));
-                top.addView(timeTv);
-                row.addView(top);
-
-                TextView bodyTv = UiStyle.createSubtleText(this, DigestFormatter.plain(it.body));
-                bodyTv.setMaxLines(2);
-                bodyTv.setEllipsize(TextUtils.TruncateAt.END);
-                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                blp.setMargins(0, dp(4), 0, 0);
-                row.addView(bodyTv, blp);
-
-                feedContainer.addView(row);
-            }
-        }
+        refreshHomeDigestAndFeed();
 
         refreshPhotoNoteList();
         refreshMealList();
@@ -7917,24 +8090,6 @@ public final class SetupActivity extends Activity {
         heroCard.addView(utilScroll, uslp);
 
         root.addView(heroCard, UiStyle.cardParams(this));
-
-        // Card 2: Compact 1-tap Settings / Model / Voiceprint drill-down banner
-        LinearLayout modelRow = UiStyle.createSettingsCategoryRow(
-                this, "🧠", UiStyle.PRIMARY_SOFT,
-                "本地模型、声纹库与收音设置",
-                VoiceModelManager.statusSummary(this),
-                VoiceModelManager.areAllModelsReady(this) ? "已就绪" : "去下载",
-                VoiceModelManager.areAllModelsReady(this),
-                new View.OnClickListener() {
-                    @Override public void onClick(View v) {
-                        openSettingsSection(SUBSET_VOICE);
-                    }
-                });
-        // Capture subtitle & badge views inside row for live updates
-        LinearLayout.LayoutParams mrlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        mrlp.setMargins(0, 0, 0, dp(12));
-        root.addView(modelRow, mrlp);
 
         // Card 2.5: 24-Hour Voice Activity Canvas Chart + KPI Strip
         LinearLayout chartCard = UiStyle.createCard(this);

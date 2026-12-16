@@ -84,6 +84,7 @@ public final class SetupActivity extends Activity {
     private static final String SUBSET_MENU = "menu";
     private static final String SUBSET_VOICE = "voice";
     private static final String SUBSET_SYNC = "sync";
+    private static final String SUBSET_PUSH = "push";
     private static final String SUBSET_AI = "ai";
     private static final String SUBSET_SYSTEM = "system";
 
@@ -225,6 +226,7 @@ public final class SetupActivity extends Activity {
     private final Map<String, TextView> settingsSubTabBtns = new LinkedHashMap<String, TextView>();
     private String selectedSettingsSubTab = SUBSET_MENU;
     private LinearLayout settingsSyncSubPage;
+    private LinearLayout settingsPushSubPage;
     private LinearLayout settingsAiSubPage;
     private LinearLayout settingsSystemSubPage;
 
@@ -266,6 +268,15 @@ public final class SetupActivity extends Activity {
     private Switch pushMealsSwitch;
     private Switch pushRawSwitch;
     private Switch pushStatsSwitch;
+    private Switch pushVoiceMergeSwitch;
+    private Switch pushVoiceSummarySwitch;
+    private Switch pushVoiceTranscriptSwitch;
+    private Switch pushVoiceSleepSwitch;
+    private Switch pushVoiceSkillsSwitch;
+    private final Map<String, TextView> voicePushModeBtns = new LinkedHashMap<String, TextView>();
+    private Switch webhookEnableSwitch;
+    private EditText webhookUrlInput;
+    private EditText webhookSecretInput;
     private boolean updatingPushSwitches = false;
 
     // Settings page views (Text LLM)
@@ -654,6 +665,7 @@ public final class SetupActivity extends Activity {
         else if (SUBSET_AI.equals(subTab)) selectedSettingsSubTab = SUBSET_AI;
         else if (SUBSET_SYSTEM.equals(subTab)) selectedSettingsSubTab = SUBSET_SYSTEM;
         else if (SUBSET_SYNC.equals(subTab)) selectedSettingsSubTab = SUBSET_SYNC;
+        else if (SUBSET_PUSH.equals(subTab)) selectedSettingsSubTab = SUBSET_PUSH;
         else selectedSettingsSubTab = SUBSET_MENU;
 
         boolean isMenu = SUBSET_MENU.equals(selectedSettingsSubTab);
@@ -669,6 +681,7 @@ public final class SetupActivity extends Activity {
             if (!isMenu) {
                 String title = SUBSET_VOICE.equals(selectedSettingsSubTab) ? "全天语音、模型与声纹"
                         : SUBSET_SYNC.equals(selectedSettingsSubTab) ? "同步、云盘与随身相机"
+                        : SUBSET_PUSH.equals(selectedSettingsSubTab) ? "推送内容与外部通道"
                         : SUBSET_AI.equals(selectedSettingsSubTab) ? "AI 大模型与视觉识图"
                         : "后台保活、系统与更新";
                 LinearLayout topBar = UiStyle.createSubPageTopBar(this, title, new View.OnClickListener() {
@@ -690,6 +703,10 @@ public final class SetupActivity extends Activity {
         if (settingsSyncSubPage != null) {
             settingsSyncSubPage.setVisibility(
                     SUBSET_SYNC.equals(selectedSettingsSubTab) ? View.VISIBLE : View.GONE);
+        }
+        if (settingsPushSubPage != null) {
+            settingsPushSubPage.setVisibility(
+                    SUBSET_PUSH.equals(selectedSettingsSubTab) ? View.VISIBLE : View.GONE);
         }
         if (settingsAiSubPage != null) {
             settingsAiSubPage.setVisibility(
@@ -2099,10 +2116,12 @@ public final class SetupActivity extends Activity {
 
         settingsVoiceSubPage = buildSettingsVoiceSubPage();
         settingsSyncSubPage = buildSettingsSyncSubPage();
+        settingsPushSubPage = buildSettingsPushSubPage();
         settingsAiSubPage = buildSettingsAiSubPage();
         settingsSystemSubPage = buildSettingsSystemSubPage();
         root.addView(settingsVoiceSubPage);
         root.addView(settingsSyncSubPage);
+        root.addView(settingsPushSubPage);
         root.addView(settingsAiSubPage);
         root.addView(settingsSystemSubPage);
         switchSettingsSubTab(selectedSettingsSubTab);
@@ -2491,10 +2510,18 @@ public final class SetupActivity extends Activity {
 
         root.addView(schedCard, UiStyle.cardParams(this));
 
-        // Card 3: Push content categories
+        return root;
+    }
+
+    private LinearLayout buildSettingsPushSubPage() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+
+        // Card 1: Notification Daily Digest Content (YYYY-MM-DD.md)
         LinearLayout pushCard = UiStyle.createCard(this);
-        pushCard.addView(UiStyle.createCardTitle(this, "日报推送内容大类"));
-        TextView pushSub = UiStyle.createSubtleText(this, "自由勾选生成与推送日报时包含的内容模块，实时生效");
+        pushCard.addView(UiStyle.createCardTitle(this, "通知日报推送内容（YYYY-MM-DD.md）"));
+        TextView pushSub = UiStyle.createSubtleText(
+                this, "自由勾选生成与推送每日通知日报时包含的模块，改动实时生效");
         LinearLayout.LayoutParams pslp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         pslp.setMargins(0, dp(2), 0, dp(6));
@@ -2520,6 +2547,10 @@ public final class SetupActivity extends Activity {
         pushCard.addView(UiStyle.createHairline(this, 4, 4));
         pushStatsSwitch = addSwitchRow(
                 pushCard, "统计摘要", "消息条数、会话数量与每日记录统计");
+        pushCard.addView(UiStyle.createHairline(this, 4, 4));
+        pushVoiceMergeSwitch = addSwitchRow(
+                pushCard, "合并今日语音摘录进日报",
+                "默认语音与通知分文件同步；开启后将在日报中附带今日语音要点");
 
         Switch[] pushSwitches = new Switch[]{
                 pushSummarySwitch, pushWeatherStepsSwitch, pushTodosSwitch,
@@ -2533,8 +2564,196 @@ public final class SetupActivity extends Activity {
                 }
             });
         }
+        pushVoiceMergeSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                if (updatingPushSwitches) return;
+                AppConfig.get(SetupActivity.this).setPushVoiceMergeIntoDigest(isChecked);
+            }
+        });
         root.addView(pushCard, UiStyle.cardParams(this));
+
+        // Card 2: Voice Diary Push Content & Timing (语音日记/YYYY-MM-DD.md)
+        LinearLayout voicePushCard = UiStyle.createCard(this);
+        voicePushCard.addView(UiStyle.createCardTitle(this, "语音日记推送内容（语音日记/YYYY-MM-DD.md）"));
+        TextView voicePushSub = UiStyle.createSubtleText(
+                this, "独立控制全天语音记录同步到电脑端与云盘时包含哪些内容与触发时机");
+        LinearLayout.LayoutParams vplp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        vplp.setMargins(0, dp(2), 0, dp(6));
+        voicePushCard.addView(voicePushSub, vplp);
+
+        pushVoiceSummarySwitch = addSwitchRow(
+                voicePushCard, "语音 AI 总结", "自动提炼当日谈话主题、关键结论与行动项");
+        voicePushCard.addView(UiStyle.createHairline(this, 4, 4));
+        pushVoiceTranscriptSwitch = addSwitchRow(
+                voicePushCard, "完整语音原话（含说话人）", "保留按时间线与声纹说话人标注的逐句转写记录");
+        voicePushCard.addView(UiStyle.createHairline(this, 4, 4));
+        pushVoiceSleepSwitch = addSwitchRow(
+                voicePushCard, "夜间睡眠声音报告", "包含夜间鼾声、梦话片段与声音分贝分析");
+        voicePushCard.addView(UiStyle.createHairline(this, 4, 4));
+        pushVoiceSkillsSwitch = addSwitchRow(
+                voicePushCard, "技能卡片与专题纪要自动同步", "会议纪要、金句提炼等技能卡片自动写入电脑端");
+        voicePushCard.addView(UiStyle.createHairline(this, 8, 8));
+
+        TextView modeLabel = UiStyle.createSubtleText(this, "语音日记推送时机");
+        modeLabel.setTypeface(Typeface.DEFAULT_BOLD);
+        modeLabel.setTextColor(UiStyle.TEXT_PRIMARY);
+        voicePushCard.addView(modeLabel);
+
+        LinearLayout modeRow = createSegmentedTrack();
+        String[][] voiceModes = new String[][]{
+                {AppConfig.VOICE_PUSH_AUTO, "随日报自动"},
+                {AppConfig.VOICE_PUSH_HOURLY, "每小时增量"},
+                {AppConfig.VOICE_PUSH_MANUAL, "仅手动同步"}
+        };
+        voicePushModeBtns.clear();
+        for (final String[] m : voiceModes) {
+            TextView seg = new TextView(this);
+            seg.setText(m[1]);
+            seg.setGravity(Gravity.CENTER);
+            seg.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            seg.setPadding(dp(8), dp(8), dp(8), dp(8));
+            seg.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    AppConfig.get(SetupActivity.this).setVoicePushMode(m[0]);
+                    applyVoicePushModeSelection(m[0]);
+                }
+            });
+            voicePushModeBtns.put(m[0], seg);
+            modeRow.addView(seg, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mlp.setMargins(0, dp(6), 0, 0);
+        voicePushCard.addView(modeRow, mlp);
+
+        pushVoiceSummarySwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(CompoundButton b, boolean c) {
+                if (!updatingPushSwitches) AppConfig.get(SetupActivity.this).setPushVoiceSummary(c);
+            }
+        });
+        pushVoiceTranscriptSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(CompoundButton b, boolean c) {
+                if (!updatingPushSwitches) AppConfig.get(SetupActivity.this).setPushVoiceTranscript(c);
+            }
+        });
+        pushVoiceSleepSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(CompoundButton b, boolean c) {
+                if (!updatingPushSwitches) AppConfig.get(SetupActivity.this).setPushVoiceSleep(c);
+            }
+        });
+        pushVoiceSkillsSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(CompoundButton b, boolean c) {
+                if (!updatingPushSwitches) AppConfig.get(SetupActivity.this).setPushVoiceSkills(c);
+            }
+        });
+        root.addView(voicePushCard, UiStyle.cardParams(this));
+
+        // Card 3: External Webhook Push Channel (Feishu / DingTalk / WeCom / Generic)
+        LinearLayout whCard = UiStyle.createCard(this);
+        whCard.addView(UiStyle.createCardTitle(this, "外部 Webhook 推送通道"));
+        TextView whSub = UiStyle.createSubtleText(
+                this, "日报与语音总结生成后，可同步推送到飞书、钉钉、企业微信群机器人或自定义 Webhook（自动识别格式）");
+        LinearLayout.LayoutParams whslp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        whslp.setMargins(0, dp(2), 0, dp(6));
+        whCard.addView(whSub, whslp);
+
+        webhookEnableSwitch = addSwitchRow(
+                whCard, "启用 Webhook 自动推送", "每日同步或生成语音总结时自动发送到下方地址");
+        whCard.addView(UiStyle.createHairline(this, 6, 8));
+
+        webhookUrlInput = UiStyle.createStyledInput(
+                this, "Webhook URL（支持飞书 / 钉钉 / 企业微信 / 通用 JSON）");
+        webhookUrlInput.setSingleLine(true);
+        whCard.addView(webhookUrlInput, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        webhookSecretInput = UiStyle.createStyledInput(
+                this, "可选鉴权 Token / Secret（作为 Authorization: Bearer 发送）");
+        webhookSecretInput.setSingleLine(true);
+        LinearLayout.LayoutParams wsecLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        wsecLp.setMargins(0, dp(8), 0, 0);
+        whCard.addView(webhookSecretInput, wsecLp);
+
+        LinearLayout whBtnRow = new LinearLayout(this);
+        whBtnRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button saveWhBtn = UiStyle.createPrimaryButton(this, "保存推送配置");
+        saveWhBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                boolean en = webhookEnableSwitch.isChecked();
+                String url = webhookUrlInput.getText().toString().trim();
+                String sec = webhookSecretInput.getText().toString().trim();
+                if (en && url.isEmpty()) {
+                    Toast.makeText(SetupActivity.this, "启用 Webhook 前请先填写推送地址", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                AppConfig.get(SetupActivity.this).saveWebhookConfig(en, url, sec);
+                Toast.makeText(SetupActivity.this, "Webhook 推送配置已保存", Toast.LENGTH_SHORT).show();
+            }
+        });
+        LinearLayout.LayoutParams b1lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        b1lp.setMargins(0, 0, dp(8), 0);
+        whBtnRow.addView(saveWhBtn, b1lp);
+
+        Button testWhBtn = UiStyle.createTonalButton(this, "🧪 发送测试推送");
+        testWhBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                final String url = webhookUrlInput.getText().toString().trim();
+                final String sec = webhookSecretInput.getText().toString().trim();
+                if (url.isEmpty()) {
+                    Toast.makeText(SetupActivity.this, "请先填写 Webhook URL", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                Toast.makeText(SetupActivity.this, "正在发送测试推送…", Toast.LENGTH_SHORT).show();
+                new Thread(new Runnable() {
+                    @Override
+                    public void run() {
+                        final WebhookPushClient.PushResult res = WebhookPushClient.pushMarkdownDirect(
+                                url, sec,
+                                "ArkMind 测试推送",
+                                "### ArkMind 推送通道连通测试\n\n- 状态：连接正常\n- 说明：后续日报与语音日记总结将按你的开关配置推送到此通道。");
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                Toast.makeText(
+                                        SetupActivity.this,
+                                        res.ok ? ("✅ " + res.message) : ("❌ " + res.message),
+                                        Toast.LENGTH_LONG).show();
+                            }
+                        });
+                    }
+                }).start();
+            }
+        });
+        whBtnRow.addView(testWhBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rowLp.setMargins(0, dp(10), 0, 0);
+        whCard.addView(whBtnRow, rowLp);
+
+        webhookEnableSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                if (updatingPushSwitches) return;
+                AppConfig.get(SetupActivity.this).setWebhookEnabled(isChecked);
+            }
+        });
+
+        root.addView(whCard, UiStyle.cardParams(this));
         return root;
+    }
+
+    private void applyVoicePushModeSelection(String mode) {
+        String target = (mode == null || mode.isEmpty()) ? AppConfig.VOICE_PUSH_AUTO : mode;
+        styleSegmentButtons(voicePushModeBtns, target);
     }
 
     private Switch addSwitchRow(LinearLayout parent, String title, String subtitle) {
@@ -3337,6 +3556,15 @@ public final class SetupActivity extends Activity {
         pushMealsSwitch.setChecked(sec.meals);
         pushRawSwitch.setChecked(sec.rawDetails);
         pushStatsSwitch.setChecked(sec.stats);
+        if (pushVoiceMergeSwitch != null) pushVoiceMergeSwitch.setChecked(cfg.isPushVoiceMergeIntoDigest());
+        if (pushVoiceSummarySwitch != null) pushVoiceSummarySwitch.setChecked(cfg.isPushVoiceSummary());
+        if (pushVoiceTranscriptSwitch != null) pushVoiceTranscriptSwitch.setChecked(cfg.isPushVoiceTranscript());
+        if (pushVoiceSleepSwitch != null) pushVoiceSleepSwitch.setChecked(cfg.isPushVoiceSleep());
+        if (pushVoiceSkillsSwitch != null) pushVoiceSkillsSwitch.setChecked(cfg.isPushVoiceSkills());
+        applyVoicePushModeSelection(cfg.getVoicePushMode());
+        if (webhookEnableSwitch != null) webhookEnableSwitch.setChecked(cfg.isWebhookEnabled());
+        if (webhookUrlInput != null) webhookUrlInput.setText(cfg.getWebhookUrl());
+        if (webhookSecretInput != null) webhookSecretInput.setText(cfg.getWebhookSecret());
         updatingPushSwitches = false;
 
         if (healthNotifSwitch != null) {
@@ -9044,7 +9272,7 @@ public final class SetupActivity extends Activity {
     private void applySettingsSearchFilter(String rawQuery) {
         String q = rawQuery == null ? "" : rawQuery.trim().toLowerCase(Locale.ROOT);
         LinearLayout[] pages = new LinearLayout[]{
-                settingsVoiceSubPage, settingsSyncSubPage, settingsAiSubPage, settingsSystemSubPage
+                settingsVoiceSubPage, settingsSyncSubPage, settingsPushSubPage, settingsAiSubPage, settingsSystemSubPage
         };
         if (q.isEmpty()) {
             if (settingsSearchEmptyText != null) settingsSearchEmptyText.setVisibility(View.GONE);
@@ -9146,6 +9374,17 @@ public final class SetupActivity extends Activity {
                 syncOk ? "已连通" : "待配置", syncOk,
                 new View.OnClickListener() {
                     @Override public void onClick(View v) { switchSettingsSubTab(SUBSET_SYNC); }
+                });
+
+        boolean whOn = cfg.isWebhookEnabled() && !cfg.getWebhookUrl().isEmpty();
+        String pushSubDesc = (cfg.isPushVoiceMergeIntoDigest() ? "语音合并进日报" : "通知与语音分文件")
+                + " · " + (whOn ? "Webhook 已启用" : "可配飞书/钉钉/企微");
+        addSettingsMenuRow(
+                "📤", UiStyle.ACCENT_MEAL_BG,
+                "推送内容与通道", pushSubDesc,
+                whOn ? "已启通道" : "自定义", true,
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) { switchSettingsSubTab(SUBSET_PUSH); }
                 });
 
         // Group 3: AI & Models

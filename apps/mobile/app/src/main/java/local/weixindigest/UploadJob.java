@@ -301,7 +301,7 @@ public final class UploadJob extends JobService {
                     weeklyOpenTodos);
             String modeUsed = summaryEngine.startsWith("AI") ? "llm" : "local";
             if (cfg.isPushVoiceMergeIntoDigest()) {
-                List<VoiceStore.Segment> voiceSegs = VoiceStore.loadSegments(ctx, day);
+                List<VoiceStore.Segment> voiceSegs = VoiceStore.loadSegments(appCtx, day);
                 if (voiceSegs != null && !voiceSegs.isEmpty()) {
                     StringBuilder vSec = new StringBuilder();
                     vSec.append("\n\n## 🎙 今日语音摘录（共 ").append(voiceSegs.size()).append(" 段）\n\n");
@@ -367,15 +367,15 @@ public final class UploadJob extends JobService {
                         + "，" + modeDesc + "）";
                 if (cfg.isWebhookEnabled() && !cfg.getWebhookUrl().isEmpty()) {
                     WebhookPushClient.PushResult wr = WebhookPushClient.pushMarkdown(
-                            ctx, day + " 每日日报",
+                            appCtx, day + " 每日日报",
                             (dailySummaryMd != null && !dailySummaryMd.trim().isEmpty()) ? dailySummaryMd : markdown);
                     if (wr.ok) summary = summary + " · 已推送 Webhook";
                 }
                 if (!AppConfig.VOICE_PUSH_MANUAL.equals(cfg.getVoicePushMode())) {
                     try {
-                        List<VoiceStore.Segment> vs = VoiceStore.loadSegments(ctx, day);
+                        List<VoiceStore.Segment> vs = VoiceStore.loadSegments(appCtx, day);
                         if (vs != null && !vs.isEmpty()) {
-                            VoiceTranscriber.generateAndSyncDailyVoiceSummary(ctx, day, true);
+                            VoiceTranscriber.generateAndSyncDailyVoiceSummary(appCtx, day, true);
                         }
                     } catch (Exception ignored) {
                     }

@@ -1318,6 +1318,7 @@ public final class PureLogicTest {
         testAudioDecoderAndSleepMonitor();
         testVoiceprintImporterPureLogic();
         testWebhookPushPayloadBuilder();
+        testSyncPathResolver();
         testLiveLoopbackTlsWebDavAndRedirectAuthStrip(keytoolExe);
         System.out.println("ALL JAVA PURE LOGIC TESTS PASSED (" + passed + " assertions).");
     }
@@ -1343,6 +1344,20 @@ public final class PureLogicTest {
         java.util.Map<String, java.util.List<float[]>> parsed = VoiceprintImporter.parseRowsJsonlText(jsonl);
         assertTrue("parsed owner and named person", parsed.containsKey("我") && parsed.containsKey("测试同事"));
         assertTrue("parsed 192 dims from jsonl", parsed.get("测试同事").get(0).length == 192);
+    }
+
+    private static void testSyncPathResolver() {
+        assertEquals("default lan root", "raw/sources", SyncPathResolver.normalizeLanRoot(""));
+        assertEquals("strip legacy leaf", "raw/sources", SyncPathResolver.normalizeLanRoot("raw/sources/日迹日报"));
+        assertEquals("custom mounted root", "MyMount/ArkMind", SyncPathResolver.normalizeLanRoot("/MyMount/ArkMind/"));
+        assertEquals("daily lan dir", "raw/sources/日报", SyncPathResolver.resolveLanCategoryDir("", SyncPathResolver.CAT_DAILY));
+        assertEquals("voice lan custom", "MyMount/语音日记", SyncPathResolver.resolveLanCategoryDir("MyMount", SyncPathResolver.CAT_VOICE));
+        assertEquals("camera subdir default", "随身相机/2026-12/2026-12-16",
+                SyncPathResolver.resolveLanSourcesSubdir("raw/sources/日迹日报", SyncPathResolver.CAT_CAMERA, "2026-12-16"));
+        assertEquals("snapshot subdir custom", "MyMount/随手拍/2026-12/2026-12-16",
+                SyncPathResolver.resolveLanSourcesSubdir("MyMount", SyncPathResolver.CAT_SNAPSHOT, "2026-12-16"));
+        String davVoice = SyncPathResolver.resolveWebDavCategoryUrl("https://dav.jianguoyun.com/dav/ArkMind/日迹日报/", SyncPathResolver.CAT_VOICE);
+        assertTrue("dav voice avoids double nesting", davVoice.startsWith("https://dav.jianguoyun.com/dav/ArkMind/") && !davVoice.contains("日迹日报"));
     }
 
     private static void testWebhookPushPayloadBuilder() {

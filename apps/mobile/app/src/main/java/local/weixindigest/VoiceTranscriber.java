@@ -218,8 +218,10 @@ public final class VoiceTranscriber {
 
         if (cfg.hasDesktopApi()) {
             try {
+                String lanVoiceDir = SyncPathResolver.resolveLanCategoryDir(
+                        cfg.getDesktopLanTargetDir(), SyncPathResolver.CAT_VOICE);
                 String path = ArkMindSyncBridge.uploadDailyViaLan(
-                        cfg, day, cfg.isOrganizeByYearMonth(), finalMd, DESKTOP_VOICE_SUBDIR);
+                        cfg, day, cfg.isOrganizeByYearMonth(), finalMd, lanVoiceDir);
                 lanOk = true;
                 notes.append("局域网已同步至 ").append(path);
             } catch (Exception e) {
@@ -229,14 +231,14 @@ public final class VoiceTranscriber {
 
         if (cfg.hasWebdav()) {
             try {
-                String baseUrl = cfg.getWebdavUrl().trim();
-                if (!baseUrl.endsWith("/")) baseUrl = baseUrl + "/";
-                String voiceDirUrl = baseUrl + WebDavClient.encodePathSegment("语音日记") + "/";
-                WebDavClient.uploadMarkdown(
-                        voiceDirUrl, cfg.getWebdavUser(), cfg.getWebdavPass(), day + ".md", finalMd);
+                String voiceDirUrl = SyncPathResolver.resolveWebDavCategoryUrl(
+                        cfg.getWebdavUrl(), SyncPathResolver.CAT_VOICE);
+                String relPath = WebDavClient.uploadMarkdown(
+                        voiceDirUrl, cfg.getWebdavUser(), cfg.getWebdavPass(),
+                        day, cfg.isOrganizeByYearMonth(), finalMd);
                 davOk = true;
                 if (notes.length() > 0) notes.append("；");
-                notes.append("坚果云已同步语音日记/").append(day).append(".md");
+                notes.append("坚果云已同步 语音日记/").append(relPath);
             } catch (Exception e) {
                 if (notes.length() > 0) notes.append("；");
                 notes.append("WebDAV失败(").append(e.getMessage()).append(")");
@@ -406,9 +408,8 @@ public final class VoiceTranscriber {
         UploadJob.SyncResult dailyRes = generateAndSyncDailyVoiceSummary(ctx, day, true);
         if (cfg.hasWebdav()) {
             try {
-                String baseUrl = cfg.getWebdavUrl().trim();
-                if (!baseUrl.endsWith("/")) baseUrl = baseUrl + "/";
-                String topicDirUrl = baseUrl + WebDavClient.encodePathSegment("语音日记") + "/";
+                String topicDirUrl = SyncPathResolver.resolveWebDavCategoryUrl(
+                        cfg.getWebdavUrl(), SyncPathResolver.CAT_VOICE);
                 String safeName = cleanTopic.replaceAll("[^a-zA-Z0-9\u4e00-\u9fa5_-]+", "_");
                 WebDavClient.uploadMarkdown(
                         topicDirUrl, cfg.getWebdavUser(), cfg.getWebdavPass(),
@@ -527,9 +528,8 @@ public final class VoiceTranscriber {
                             + trimForLlm(corpus.toString(), 14000), 1800)).trim();
             if (syncToDesktop && cfg.hasWebdav()) {
                 try {
-                    String baseUrl = cfg.getWebdavUrl().trim();
-                    if (!baseUrl.endsWith("/")) baseUrl = baseUrl + "/";
-                    String dirUrl = baseUrl + WebDavClient.encodePathSegment("语音日记") + "/";
+                    String dirUrl = SyncPathResolver.resolveWebDavCategoryUrl(
+                            cfg.getWebdavUrl(), SyncPathResolver.CAT_VOICE);
                     String safe = skillTitle.replaceAll("[^a-zA-Z0-9\u4e00-\u9fa5_-]+", "_");
                     WebDavClient.uploadMarkdown(
                             dirUrl, cfg.getWebdavUser(), cfg.getWebdavPass(),

@@ -201,6 +201,49 @@ final class ArkMindSyncBridge {
         return sb.toString();
     }
 
+    static String uploadMediaViaLan(
+            AppConfig cfg, String category, String day, String filename, byte[] bytes, String contentType)
+            throws Exception {
+        String baseUrl = cfg.getDesktopApiUrl();
+        if (baseUrl.isEmpty()) throw new IllegalStateException("未配置桌面端局域网直连地址");
+        String cleanBase = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
+        String endpoint = cleanBase + "/api/v1/projects/current/sources/upload";
+        String subdir = SyncPathResolver.resolveLanSourcesSubdir(cfg.getDesktopLanTargetDir(), category, day);
+        String boundary = "----ArkMindSnap" + java.util.UUID.randomUUID().toString().replace("-", "");
+        ByteArrayOutputStream body = new ByteArrayOutputStream(bytes.length + 512);
+        String[] fields = new String[]{"subdir", subdir, "overwrite", "true", "trigger_ingest", "false"};
+        for (int i = 0; i < fields.length; i += 2) {
+            body.write(("--" + boundary + "\r\n").getBytes(StandardCharsets.UTF_8));
+            body.write(("Content-Disposition: form-data; name=\"" + fields[i] + "\"\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+            body.write((fields[i + 1] + "\r\n").getBytes(StandardCharsets.UTF_8));
+        }
+        body.write(("--" + boundary + "\r\n").getBytes(StandardCharsets.UTF_8));
+        body.write(("Content-Disposition: form-data; name=\"file\"; filename=\"" + filename + "\"\r\n").getBytes(StandardCharsets.UTF_8));
+        body.write(("Content-Type: " + contentType + "\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+        body.write(bytes);
+        body.write(("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
+        byte[] payload = body.toByteArray();
+        java.net.HttpURLConnection conn = (java.net.HttpURLConnection) new URL(endpoint).openConnection();
+        try {
+            conn.setConnectTimeout(4000);
+            conn.setReadTimeout(15000);
+            conn.setRequestMethod("POST");
+            conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
+            conn.setRequestProperty("Content-Length", String.valueOf(payload.length));
+            String tok = cfg.getDesktopApiToken();
+            if (!tok.isEmpty()) conn.setRequestProperty("Authorization", "Bearer " + tok);
+            conn.setDoOutput(true);
+            java.io.OutputStream os = conn.getOutputStream();
+            os.write(payload);
+            os.close();
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) throw new IllegalStateException("HTTP " + code);
+            return subdir + "/" + filename;
+        } finally {
+            conn.disconnect();
+        }
+    }
+
     static String uploadDailyViaLan(
             AppConfig cfg, String day, boolean organizeByYearMonth, String markdown) throws Exception {
         return uploadDailyViaLan(cfg, day, organizeByYearMonth, markdown, null);
@@ -232,7 +275,8 @@ final class ArkMindSyncBridge {
             body.put("markdown", markdown);
             String targetDir = (customTargetSubdir != null && !customTargetSubdir.trim().isEmpty())
                     ? customTargetSubdir.trim()
-                    : cfg.getDesktopLanTargetDir();
+                    : SyncPathResolver.resolveLanCategoryDir(
+                            cfg.getDesktopLanTargetDir(), SyncPathResolver.CAT_DAILY);
             if (targetDir != null && !targetDir.isEmpty()) {
                 body.put("targetSubdir", targetDir);
             }
@@ -309,7 +353,7 @@ final class ArkMindSyncBridge {
             }
             JSONObject obj = new JSONObject(respText);
             String proj = obj.optString("projectName", "当前知识库");
-            String dailyDir = obj.optString("lanDailySubdir", "raw/sources/日迹日报");
+            String dailyDir = obj.optString("lanDailySubdir", "raw/sources");
             boolean ym = obj.optBoolean("lanOrganizeByYm", true);
             List<String> names = new ArrayList<String>();
             List<String> labels = new ArrayList<String>();

@@ -44,6 +44,7 @@ final class AppConfig {
     private static final String KEY_PUSH_VOICE_SLEEP = "push_voice_sleep";
     private static final String KEY_PUSH_VOICE_SKILLS = "push_voice_skills";
     private static final String KEY_PUSH_VOICE_MERGE_INTO_DIGEST = "push_voice_merge_into_digest";
+    private static final String KEY_PUSH_RAW_PHOTOS = "push_raw_photos";
     private static final String KEY_VOICE_PUSH_MODE = "voice_push_mode";
     private static final String KEY_WEBHOOK_ENABLED = "webhook_enabled";
     private static final String KEY_WEBHOOK_URL = "webhook_url";
@@ -1313,6 +1314,9 @@ final class AppConfig {
 
     boolean isPushVoiceMergeIntoDigest() { return prefs.getBoolean(KEY_PUSH_VOICE_MERGE_INTO_DIGEST, false); }
     void setPushVoiceMergeIntoDigest(boolean v) { prefs.edit().putBoolean(KEY_PUSH_VOICE_MERGE_INTO_DIGEST, v).apply(); }
+
+    boolean isPushRawPhotos() { return prefs.getBoolean(KEY_PUSH_RAW_PHOTOS, false); }
+    void setPushRawPhotos(boolean v) { prefs.edit().putBoolean(KEY_PUSH_RAW_PHOTOS, v).apply(); }
 
     String getVoicePushMode() {
         String v = prefs.getString(KEY_VOICE_PUSH_MODE, VOICE_PUSH_AUTO);

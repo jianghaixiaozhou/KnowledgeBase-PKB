@@ -407,7 +407,51 @@ final class WebDavClient {
         URL base = normalizeDirUrl(dirUrl);
         URL target = base.toURI().resolve(encodePathSegment(filename)).toURL();
         byte[] bytes = markdown.getBytes(StandardCharsets.UTF_8);
-        request("PUT", target, username, password, bytes, "text/markdown; charset=utf-8");
+        try {
+            request("PUT", target, username, password, bytes, "text/markdown; charset=utf-8");
+        } catch (WebDavHttpException ex) {
+            if (ex.status != 404 && ex.status != 409) throw ex;
+            ensureBaseDirectoryPath(base, username, password);
+            request("PUT", target, username, password, bytes, "text/markdown; charset=utf-8");
+        }
+    }
+
+    static String uploadBinary(
+            String rootDirUrl,
+            String[] subdirs,
+            String filename,
+            String username,
+            String password,
+            byte[] bytes,
+            String contentType)
+            throws Exception {
+        URL base = normalizeDirUrl(rootDirUrl);
+        StringBuilder rel = new StringBuilder();
+        if (subdirs != null) {
+            for (String s : subdirs) {
+                if (s == null || s.trim().isEmpty()) continue;
+                rel.append(encodePathSegment(s.trim())).append('/');
+            }
+        }
+        rel.append(encodePathSegment(filename));
+        URL target = base.toURI().resolve(rel.toString()).toURL();
+        try {
+            request("PUT", target, username, password, bytes, contentType);
+        } catch (WebDavHttpException ex) {
+            if (ex.status != 404 && ex.status != 409) throw ex;
+            ensureBaseDirectoryPath(base, username, password);
+            if (subdirs != null && subdirs.length > 0) {
+                ensureSubdirectories(base, subdirs, username, password);
+            }
+            request("PUT", target, username, password, bytes, contentType);
+        }
+        StringBuilder display = new StringBuilder();
+        if (subdirs != null) {
+            for (String s : subdirs) {
+                if (s != null && !s.trim().isEmpty()) display.append(s.trim()).append('/');
+            }
+        }
+        return display.append(filename).toString();
     }
 
     static String uploadMarkdown(

@@ -270,6 +270,7 @@ public final class SetupActivity extends Activity {
     private Switch pushRawSwitch;
     private Switch pushStatsSwitch;
     private Switch pushVoiceMergeSwitch;
+    private Switch pushRawPhotosSwitch;
     private Switch pushVoiceSummarySwitch;
     private Switch pushVoiceTranscriptSwitch;
     private Switch pushVoiceSleepSwitch;
@@ -2159,7 +2160,7 @@ public final class SetupActivity extends Activity {
                 this, lanCard, "局域网鉴权 Token（可选）", "留空表示无 Token 或保持已保存值",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         lanTargetDirInput = UiStyle.addLabeledInput(
-                this, lanCard, "目标同步文件夹（可填映射目录名或相对路径）", "留空跟随电脑端默认（如 raw/sources/日迹日报）",
+                this, lanCard, "同步总根目录（自动分 日报 / 语音日记 / 随身相机 / 随手拍）", "留空默认 raw/sources，其下自动按类型与年月分目录",
                 InputType.TYPE_CLASS_TEXT);
 
         LinearLayout lanBtnRow1 = new LinearLayout(this);
@@ -2495,6 +2496,10 @@ public final class SetupActivity extends Activity {
         pushVoiceMergeSwitch = addSwitchRow(
                 pushCard, "合并今日语音摘录进日报",
                 "默认语音与通知分文件同步；开启后将在日报中附带今日语音要点");
+        pushCard.addView(UiStyle.createHairline(this, 4, 4));
+        pushRawPhotosSwitch = addSwitchRow(
+                pushCard, "同步随手拍原图（小计 / 饮食）",
+                "默认仅提炼文字写入日报；开启后自动归档原图至「<根目录>/随手拍/YYYY-MM/YYYY-MM-DD/」");
 
         Switch[] pushSwitches = new Switch[]{
                 pushSummarySwitch, pushWeatherStepsSwitch, pushTodosSwitch,
@@ -2513,6 +2518,13 @@ public final class SetupActivity extends Activity {
             public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
                 if (updatingPushSwitches) return;
                 AppConfig.get(SetupActivity.this).setPushVoiceMergeIntoDigest(isChecked);
+            }
+        });
+        pushRawPhotosSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                if (updatingPushSwitches) return;
+                AppConfig.get(SetupActivity.this).setPushRawPhotos(isChecked);
             }
         });
         root.addView(pushCard, UiStyle.cardParams(this));
@@ -3477,6 +3489,7 @@ public final class SetupActivity extends Activity {
         pushRawSwitch.setChecked(sec.rawDetails);
         pushStatsSwitch.setChecked(sec.stats);
         if (pushVoiceMergeSwitch != null) pushVoiceMergeSwitch.setChecked(cfg.isPushVoiceMergeIntoDigest());
+        if (pushRawPhotosSwitch != null) pushRawPhotosSwitch.setChecked(cfg.isPushRawPhotos());
         if (pushVoiceSummarySwitch != null) pushVoiceSummarySwitch.setChecked(cfg.isPushVoiceSummary());
         if (pushVoiceTranscriptSwitch != null) pushVoiceTranscriptSwitch.setChecked(cfg.isPushVoiceTranscript());
         if (pushVoiceSleepSwitch != null) pushVoiceSleepSwitch.setChecked(cfg.isPushVoiceSleep());
@@ -4075,6 +4088,50 @@ public final class SetupActivity extends Activity {
         launchImageDocumentPicker(REQ_PICK_PHOTO_NOTE_IMAGES);
     }
 
+    private void archiveSnapshotPhotosIfEnabled(List<Uri> uris, String tag) {
+        AppConfig cfg = AppConfig.get(this);
+        if (!cfg.isPushRawPhotos() || uris == null || uris.isEmpty()) return;
+        String day = SyncScheduler.todayDay(System.currentTimeMillis());
+        String clock = new java.text.SimpleDateFormat("HHmmss", Locale.US).format(new java.util.Date());
+        int idx = 0;
+        for (Uri u : uris) {
+            if (u == null) continue;
+            idx++;
+            try {
+                java.io.InputStream is = getContentResolver().openInputStream(u);
+                if (is == null) continue;
+                java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = is.read(buf)) >= 0) baos.write(buf, 0, n);
+                is.close();
+                byte[] bytes = baos.toByteArray();
+                if (bytes.length == 0) continue;
+                String filename = tag + "_" + clock + "_" + idx + ".jpg";
+                boolean lanDone = false;
+                if (cfg.allowLanSync() && cfg.hasDesktopApi()) {
+                    try {
+                        ArkMindSyncBridge.uploadMediaViaLan(
+                                cfg, SyncPathResolver.CAT_SNAPSHOT, day, filename, bytes, "image/jpeg");
+                        lanDone = true;
+                    } catch (Exception ignored) {}
+                }
+                String mode = cfg.getSyncChannelMode();
+                boolean shouldCloud = cfg.allowCloudSync() && cfg.hasWebdav()
+                        && (AppConfig.SYNC_CHANNEL_BOTH.equals(mode) || !lanDone);
+                if (shouldCloud) {
+                    try {
+                        String[] subdirs = SyncPathResolver.buildWebDavMediaSubdirs(
+                                SyncPathResolver.CAT_SNAPSHOT, day);
+                        WebDavClient.uploadBinary(
+                                cfg.getWebdavUrl(), subdirs, filename,
+                                cfg.getWebdavUser(), cfg.getWebdavPass(), bytes, "image/jpeg");
+                    } catch (Exception ignored) {}
+                }
+            } catch (Exception ignored) {}
+        }
+    }
+
     private void processPhotoNoteImageUris(final List<Uri> uris) {
         final String catHint = selectedPhotoCategory;
         final String note = photoNoteInput.getText().toString().trim();
@@ -4091,6 +4148,7 @@ public final class SetupActivity extends Activity {
                 String err = null;
                 try {
                     result = PhotoNoteProcessor.analyzeImages(SetupActivity.this, catHint, uris, note);
+                    archiveSnapshotPhotosIfEnabled(uris, "note");
                 } catch (Exception ex) {
                     err = LlmClient.explain(ex);
                 } finally {
@@ -4338,6 +4396,7 @@ public final class SetupActivity extends Activity {
                 String err = null;
                 try {
                     extracted = MealImageProcessor.analyzeImages(SetupActivity.this, mealType, uris, note);
+                    archiveSnapshotPhotosIfEnabled(uris, "meal");
                 } catch (Exception ex) {
                     err = LlmClient.explain(ex);
                 } finally {

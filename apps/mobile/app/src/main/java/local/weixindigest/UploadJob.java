@@ -339,8 +339,10 @@ public final class UploadJob extends JobService {
                     && (AppConfig.SYNC_CHANNEL_BOTH.equals(channelMode) || lanPath == null);
             if (shouldCloud) {
                 try {
-                    webdavPath = WebDavClient.uploadMarkdown(
-                            cfg.getWebdavUrl(),
+                    String dailyDavUrl = SyncPathResolver.resolveWebDavCategoryUrl(
+                            cfg.getWebdavUrl(), SyncPathResolver.CAT_DAILY);
+                    webdavPath = SyncPathResolver.CAT_DAILY + "/" + WebDavClient.uploadMarkdown(
+                            dailyDavUrl,
                             cfg.getWebdavUser(),
                             cfg.getWebdavPass(),
                             day,

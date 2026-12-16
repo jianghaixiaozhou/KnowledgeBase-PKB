@@ -284,7 +284,7 @@ final class VisionRelayManager {
                 }
                 try {
                     byte[] jpgBytes = readAllBytes(jpg);
-                    int code = postPhotoMultipart(endpoint, desktopApiToken, meta, jpgBytes);
+                    int code = postPhotoMultipart(endpoint, desktopApiToken, AppConfig.get(ctx).getDesktopLanTargetDir(), meta, jpgBytes);
                     if (code == 200 || code == 201 || code == 409) {
                         //noinspection ResultOfMethodCallIgnored
                         jpg.delete();
@@ -314,9 +314,10 @@ final class VisionRelayManager {
     }
 
     private static int postPhotoMultipart(
-            String endpoint, String token, QueuedPhotoMeta meta, byte[] jpgBytes) throws Exception {
+            String endpoint, String token, String lanTargetDir, QueuedPhotoMeta meta, byte[] jpgBytes) throws Exception {
         String boundary = "----ArkMindMobileRelay" + UUID.randomUUID().toString().replace("-", "");
-        String subdir = "vision/" + (meta.day == null || meta.day.isEmpty() ? "unsynced" : meta.day);
+        String subdir = SyncPathResolver.resolveLanSourcesSubdir(
+                lanTargetDir, SyncPathResolver.CAT_CAMERA, meta.day);
 
         ByteArrayOutputStream body = new ByteArrayOutputStream(jpgBytes.length + 512);
         writeFormField(body, boundary, "subdir", subdir);

@@ -392,7 +392,7 @@ public final class VoiceTranscriber {
                 String baseUrl = cfg.getWebdavUrl().trim();
                 if (!baseUrl.endsWith("/")) baseUrl = baseUrl + "/";
                 String topicDirUrl = baseUrl + WebDavClient.encodePathSegment("语音日记") + "/";
-                String safeName = cleanTopic.replaceAll("[\\/:*?"<>|\s]+", "_");
+                String safeName = cleanTopic.replaceAll("[^a-zA-Z0-9\u4e00-\u9fa5_-]+", "_");
                 WebDavClient.uploadMarkdown(
                         topicDirUrl, cfg.getWebdavUser(), cfg.getWebdavPass(),
                         day + "_专题_" + safeName + ".md", md);

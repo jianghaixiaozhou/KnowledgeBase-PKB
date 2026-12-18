@@ -566,9 +566,9 @@ public final class UploadJob extends JobService {
             if (uploadedCount == 0) {
                 cfg.recordSuccess(lastDetail);
             }
-            // Best-effort flush of any queued wearable camera photos when Desktop (LAN/Tailscale) is reachable
-            if (VisionRelayService.pendingCount(appCtx) > 0 && !cfg.getDesktopApiUrl().isEmpty()) {
-                VisionRelayService.flushPending(appCtx);
+            // Best-effort on-device distillation & daily Markdown sync for wearable camera frames
+            if (VisionRelayService.pendingCount(appCtx) > 0 || VisionDiaryProcessor.hasUnsyncedDays(appCtx)) {
+                VisionRelayService.flushPending(appCtx, true);
             }
             try {
                 if (AppConfig.get(context).isVoiceAutoSyncDesktop()) {

@@ -2112,9 +2112,9 @@ public final class SetupActivity extends Activity {
 
         // Card 0.5: Wearable Camera Hotspot Relay (Timer Camera X -> Phone -> Desktop)
         LinearLayout visionCard = UiStyle.createCard(this);
-        visionCard.addView(UiStyle.createCardTitle(this, "随身相机热点中转（Timer Camera X）"));
+        visionCard.addView(UiStyle.createCardTitle(this, "随身相机视觉日记（Timer Camera X）"));
         TextView visionTip = UiStyle.createSubtleText(this,
-                "外出时开启手机 2.4GHz 热点并打开下方接收服务，相机连上热点会自动把照片传到手机，再由手机经 Tailscale / 局域网转发到电脑端 raw/sources/vision/。");
+                "开启手机热点并启动接收服务后，照片将在手机端自动过滤废片与重复帧、结合同期声纹录音提炼高价值记录，并合并为每天唯一的 随身相机/YYYY-MM-DD.md 同步到电脑端，提炼后自动清理原图。");
         LinearLayout.LayoutParams vtlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         vtlp.setMargins(0, dp(4), 0, dp(6));
@@ -2142,7 +2142,7 @@ public final class SetupActivity extends Activity {
                 toggleVisionRelayService();
             }
         });
-        Button visionFlushBtn = UiStyle.createTonalButton(this, "立即转发到电脑端");
+        Button visionFlushBtn = UiStyle.createTonalButton(this, "立即提炼并同步视觉日记");
         visionFlushBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -3682,9 +3682,13 @@ public final class SetupActivity extends Activity {
         StringBuilder sb = new StringBuilder();
         sb.append(running ? "● 接收服务运行中" : "○ 接收服务已停止")
                 .append(" · 端口 ").append(port)
-                .append(" · 待转发 ").append(pending).append(" 张");
+                .append(" · 待提炼 ").append(pending).append(" 张");
         if (sessionRec > 0) {
             sb.append("（本次已收 ").append(sessionRec).append(" 张）");
+        }
+        String todayStats = VisionDiaryProcessor.getTodayStatsSummary(this);
+        if (!todayStats.isEmpty()) {
+            sb.append("\n").append(todayStats);
         }
         if (running) {
             List<String> ips = VisionRelayManager.listLocalIpv4Hints();
@@ -3726,7 +3730,7 @@ public final class SetupActivity extends Activity {
     private void runFlushVisionRelayNow() {
         saveLanFromUiSilent();
         setBusy(true);
-        Toast.makeText(this, "正在转发随身相机照片到电脑端...", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, "正在端侧提炼随身相机视觉日记并同步...", Toast.LENGTH_SHORT).show();
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -9993,7 +9997,7 @@ public final class SetupActivity extends Activity {
         addSettingsMenuRow(
                 "camera", UiStyle.ACCENT_PHOTO_BG, UiStyle.ACCENT_PHOTO,
                 "随身相机",
-                relayOn ? ("热点接收中 · 端口 " + VisionRelayService.getBoundPort()) : "配置热点密钥与照片转发",
+                relayOn ? ("视觉日记接收中 · 端口 " + VisionRelayService.getBoundPort()) : "端侧提炼每日唯一视觉日记 .md",
                 relayOn ? "运行中" : "", relayOn,
                 new View.OnClickListener() {
                     @Override public void onClick(View v) { switchSettingsSubTab(SUBSET_SYNC); }

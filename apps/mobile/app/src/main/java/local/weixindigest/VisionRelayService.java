@@ -62,10 +62,13 @@ public final class VisionRelayService extends Service {
     }
 
     static VisionRelayManager.FlushResult flushPending(Context ctx) {
+        return flushPending(ctx, true);
+    }
+
+    static VisionRelayManager.FlushResult flushPending(Context ctx, boolean forceAll) {
         AppConfig cfg = AppConfig.get(ctx);
-        VisionRelayManager.FlushResult res = VisionRelayManager.flushQueueToDesktop(
-                getQueueDir(ctx), cfg.getDesktopApiUrl(), cfg.getDesktopApiToken(), cfg.getDesktopLanTargetDir());
-        if (res.uploaded > 0 || !res.ok) {
+        VisionRelayManager.FlushResult res = VisionDiaryProcessor.processQueueAndSync(ctx, forceAll);
+        if (res != null && res.message != null && !res.message.isEmpty()) {
             cfg.setVisionRelayLastStatus(res.message);
         }
         return res;
@@ -127,18 +130,18 @@ public final class VisionRelayService extends Service {
                             @Override
                             public void onPhotoReceived(VisionRelayManager.QueuedPhotoMeta meta, int totalQueued) {
                                 int rec = sSessionReceived.incrementAndGet();
-                                updateNotification("本次已收 " + rec + " 张 · 待转发 " + totalQueued + " 张");
+                                updateNotification("本次已收 " + rec + " 张 · 待提炼 " + totalQueued + " 张");
                                 notifyUiChanged();
-                                // Kick off best-effort background forward to Desktop (Tailscale / LAN)
+                                // Screen immediately (zero-token) and batch-distill into daily .md when ready
                                 Thread t = new Thread(new Runnable() {
                                     @Override
                                     public void run() {
-                                        VisionRelayManager.FlushResult fr = flushPending(appCtx);
+                                        VisionRelayManager.FlushResult fr = flushPending(appCtx, false);
                                         updateNotification("本次已收 " + sSessionReceived.get()
-                                                + " 张 · 待转发 " + fr.remaining + " 张");
+                                                + " 张 · 待提炼 " + fr.remaining + " 张");
                                         notifyUiChanged();
                                     }
-                                }, "vision-relay-flush");
+                                }, "vision-relay-distill");
                                 t.setDaemon(true);
                                 t.start();
                             }
@@ -147,7 +150,7 @@ public final class VisionRelayService extends Service {
                 sRunning = true;
                 cfg.setVisionRelayLastStatus("接收服务运行中（端口 " + sBoundPort + "）");
                 int pending = pendingCount(appCtx);
-                updateNotification("端口 " + sBoundPort + " 就绪 · 待转发 " + pending + " 张");
+                updateNotification("端口 " + sBoundPort + " 就绪 · 待提炼 " + pending + " 张");
                 notifyUiChanged();
             } catch (Exception ex) {
                 sRunning = false;
@@ -181,7 +184,7 @@ public final class VisionRelayService extends Service {
         if (nm == null) return;
         NotificationChannel ch = new NotificationChannel(
                 CHANNEL_ID, "随身相机热点中转", NotificationManager.IMPORTANCE_LOW);
-        ch.setDescription("保持手机热点接收 Timer Camera X 照片并转发到电脑端");
+        ch.setDescription("保持手机热点接收 Timer Camera X 照片并在端侧提炼为每日视觉日记");
         nm.createNotificationChannel(ch);
     }
 

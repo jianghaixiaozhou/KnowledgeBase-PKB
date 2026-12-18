@@ -83,6 +83,7 @@ public final class SetupActivity extends Activity {
 
     private static final String SUBSET_MENU = "menu";
     private static final String SUBSET_VOICE = "voice";
+    private static final String SUBSET_CAMERA = "camera";
     private static final String SUBSET_SYNC = "sync";
     private static final String SUBSET_PUSH = "push";
     private static final String SUBSET_AI = "ai";
@@ -147,6 +148,7 @@ public final class SetupActivity extends Activity {
     private LinearLayout settingsMenuContainer;
     private LinearLayout settingsDetailBarHolder;
     private LinearLayout settingsVoiceSubPage;
+    private LinearLayout settingsCameraSubPage;
     private LinearLayout settingsTopToolsCard;
     private TextView voiceLivePill;
     private TextView voiceTopicTileLabel;
@@ -678,6 +680,7 @@ public final class SetupActivity extends Activity {
 
     private void switchSettingsSubTab(String subTab) {
         if (SUBSET_VOICE.equals(subTab)) selectedSettingsSubTab = SUBSET_VOICE;
+        else if (SUBSET_CAMERA.equals(subTab)) selectedSettingsSubTab = SUBSET_CAMERA;
         else if (SUBSET_AI.equals(subTab)) selectedSettingsSubTab = SUBSET_AI;
         else if (SUBSET_SYSTEM.equals(subTab)) selectedSettingsSubTab = SUBSET_SYSTEM;
         else if (SUBSET_SYNC.equals(subTab)) selectedSettingsSubTab = SUBSET_SYNC;
@@ -696,6 +699,7 @@ public final class SetupActivity extends Activity {
             settingsDetailBarHolder.removeAllViews();
             if (!isMenu) {
                 String title = SUBSET_VOICE.equals(selectedSettingsSubTab) ? "语音与声纹"
+                        : SUBSET_CAMERA.equals(selectedSettingsSubTab) ? "随身相机"
                         : SUBSET_SYNC.equals(selectedSettingsSubTab) ? "同步与云盘"
                         : SUBSET_PUSH.equals(selectedSettingsSubTab) ? "推送设置"
                         : SUBSET_AI.equals(selectedSettingsSubTab) ? "AI 模型"
@@ -715,6 +719,10 @@ public final class SetupActivity extends Activity {
         if (settingsVoiceSubPage != null) {
             settingsVoiceSubPage.setVisibility(
                     SUBSET_VOICE.equals(selectedSettingsSubTab) ? View.VISIBLE : View.GONE);
+        }
+        if (settingsCameraSubPage != null) {
+            settingsCameraSubPage.setVisibility(
+                    SUBSET_CAMERA.equals(selectedSettingsSubTab) ? View.VISIBLE : View.GONE);
         }
         if (settingsSyncSubPage != null) {
             settingsSyncSubPage.setVisibility(
@@ -1998,11 +2006,13 @@ public final class SetupActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         settingsVoiceSubPage = buildSettingsVoiceSubPage();
+        settingsCameraSubPage = buildSettingsCameraSubPage();
         settingsSyncSubPage = buildSettingsSyncSubPage();
         settingsPushSubPage = buildSettingsPushSubPage();
         settingsAiSubPage = buildSettingsAiSubPage();
         settingsSystemSubPage = buildSettingsSystemSubPage();
         root.addView(settingsVoiceSubPage);
+        root.addView(settingsCameraSubPage);
         root.addView(settingsSyncSubPage);
         root.addView(settingsPushSubPage);
         root.addView(settingsAiSubPage);
@@ -2011,6 +2021,61 @@ public final class SetupActivity extends Activity {
         refreshSettingsHealthBar();
 
         return wrapScroll(root);
+    }
+
+    private LinearLayout buildSettingsCameraSubPage() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout visionCard = UiStyle.createCard(this);
+        visionCard.addView(UiStyle.createCardTitle(this, "随身相机视觉日记（Timer Camera X）"));
+        TextView visionTip = UiStyle.createSubtleText(this,
+                "开启手机热点并启动接收服务后，照片将在手机端自动过滤废片与重复帧、结合同期声纹录音提炼高价值记录，并合并为每天唯一的 随身相机/YYYY-MM-DD.md 同步到电脑端，提炼后自动清理原图。");
+        LinearLayout.LayoutParams vtlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        vtlp.setMargins(0, dp(4), 0, dp(6));
+        visionCard.addView(visionTip, vtlp);
+
+        visionRelayStatusText = UiStyle.createSubtleText(this, "");
+        LinearLayout.LayoutParams vslp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        vslp.setMargins(0, 0, 0, dp(4));
+        visionCard.addView(visionRelayStatusText, vslp);
+
+        visionRelayTokenInput = UiStyle.addLabeledInput(
+                this, visionCard, "相机中转密钥（可选，与相机配网一致）", "留空表示热点内免密接收",
+                InputType.TYPE_CLASS_TEXT);
+
+        LinearLayout visionBtnRow = new LinearLayout(this);
+        visionBtnRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams vbp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        vbp.setMargins(0, dp(10), 0, dp(2));
+        LinearLayout.LayoutParams lh1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lh1.setMargins(0, 0, dp(6), 0);
+        LinearLayout.LayoutParams lh2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lh2.setMargins(dp(6), 0, 0, 0);
+        visionRelayToggleBtn = UiStyle.createPrimaryButton(this, "开启相机接收服务");
+        visionRelayToggleBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                toggleVisionRelayService();
+            }
+        });
+        Button visionFlushBtn = UiStyle.createTonalButton(this, "立即提炼并同步视觉日记");
+        visionFlushBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                runFlushVisionRelayNow();
+            }
+        });
+        busyLockButtons.add(visionFlushBtn);
+        visionBtnRow.addView(visionRelayToggleBtn, lh1);
+        visionBtnRow.addView(visionFlushBtn, lh2);
+        visionCard.addView(visionBtnRow, vbp);
+
+        root.addView(visionCard, UiStyle.cardParams(this));
+        return root;
     }
 
     private LinearLayout buildSettingsSyncSubPage() {
@@ -2109,52 +2174,6 @@ public final class SetupActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         root.addView(lanCard, UiStyle.cardParams(this));
-
-        // Card 0.5: Wearable Camera Hotspot Relay (Timer Camera X -> Phone -> Desktop)
-        LinearLayout visionCard = UiStyle.createCard(this);
-        visionCard.addView(UiStyle.createCardTitle(this, "随身相机视觉日记（Timer Camera X）"));
-        TextView visionTip = UiStyle.createSubtleText(this,
-                "开启手机热点并启动接收服务后，照片将在手机端自动过滤废片与重复帧、结合同期声纹录音提炼高价值记录，并合并为每天唯一的 随身相机/YYYY-MM-DD.md 同步到电脑端，提炼后自动清理原图。");
-        LinearLayout.LayoutParams vtlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        vtlp.setMargins(0, dp(4), 0, dp(6));
-        visionCard.addView(visionTip, vtlp);
-
-        visionRelayStatusText = UiStyle.createSubtleText(this, "");
-        LinearLayout.LayoutParams vslp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        vslp.setMargins(0, 0, 0, dp(4));
-        visionCard.addView(visionRelayStatusText, vslp);
-
-        visionRelayTokenInput = UiStyle.addLabeledInput(
-                this, visionCard, "相机中转密钥（可选，与相机配网一致）", "留空表示热点内免密接收",
-                InputType.TYPE_CLASS_TEXT);
-
-        LinearLayout visionBtnRow = new LinearLayout(this);
-        visionBtnRow.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams vbp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        vbp.setMargins(0, dp(10), 0, dp(2));
-        visionRelayToggleBtn = UiStyle.createPrimaryButton(this, "开启相机接收服务");
-        visionRelayToggleBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                toggleVisionRelayService();
-            }
-        });
-        Button visionFlushBtn = UiStyle.createTonalButton(this, "立即提炼并同步视觉日记");
-        visionFlushBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                runFlushVisionRelayNow();
-            }
-        });
-        busyLockButtons.add(visionFlushBtn);
-        visionBtnRow.addView(visionRelayToggleBtn, lh1);
-        visionBtnRow.addView(visionFlushBtn, lh2);
-        visionCard.addView(visionBtnRow, vbp);
-
-        root.addView(visionCard, UiStyle.cardParams(this));
 
         // Card 1: WebDAV settings
         LinearLayout davCard = UiStyle.createCard(this);
@@ -9912,7 +9931,7 @@ public final class SetupActivity extends Activity {
     private void applySettingsSearchFilter(String rawQuery) {
         String q = rawQuery == null ? "" : rawQuery.trim().toLowerCase(Locale.ROOT);
         LinearLayout[] pages = new LinearLayout[]{
-                settingsVoiceSubPage, settingsSyncSubPage, settingsPushSubPage, settingsAiSubPage, settingsSystemSubPage
+                settingsVoiceSubPage, settingsCameraSubPage, settingsSyncSubPage, settingsPushSubPage, settingsAiSubPage, settingsSystemSubPage
         };
         if (q.isEmpty()) {
             if (settingsSearchEmptyText != null) settingsSearchEmptyText.setVisibility(View.GONE);
@@ -10000,7 +10019,7 @@ public final class SetupActivity extends Activity {
                 relayOn ? ("视觉日记接收中 · 端口 " + VisionRelayService.getBoundPort()) : "端侧提炼每日唯一视觉日记 .md",
                 relayOn ? "运行中" : "", relayOn,
                 new View.OnClickListener() {
-                    @Override public void onClick(View v) { switchSettingsSubTab(SUBSET_SYNC); }
+                    @Override public void onClick(View v) { switchSettingsSubTab(SUBSET_CAMERA); }
                 });
 
         // Group 2: Sync & Push

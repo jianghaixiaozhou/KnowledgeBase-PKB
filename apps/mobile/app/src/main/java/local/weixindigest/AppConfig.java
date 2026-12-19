@@ -54,6 +54,10 @@ final class AppConfig {
     static final String CAMERA_PUSH_AUTO = "auto";
     static final String CAMERA_PUSH_SYNC = "sync";
     static final String CAMERA_PUSH_MANUAL = "manual";
+    static final String MOD_DAILY = "daily";
+    static final String MOD_VOICE = "voice";
+    static final String MOD_CAMERA = "camera";
+    static final String MOD_SNAPSHOT = "snapshot";
     private static final String KEY_WEBHOOK_ENABLED = "webhook_enabled";
     private static final String KEY_WEBHOOK_URL = "webhook_url";
     private static final String KEY_WEBHOOK_SECRET = "webhook_secret";
@@ -1370,5 +1374,120 @@ final class AppConfig {
                 .putString(KEY_WEBHOOK_URL, url == null ? "" : url.trim())
                 .putString(KEY_WEBHOOK_SECRET, secret == null ? "" : secret.trim())
                 .apply();
+    }
+
+    // -------------------------------------------------------------------------
+    // Per-module push override model (default = follow global push settings)
+    // -------------------------------------------------------------------------
+
+    boolean isModuleFollowGlobal(String mod) {
+        return prefs.getBoolean("push_mod_" + mod + "_follow_global", true);
+    }
+
+    void setModuleFollowGlobal(String mod, boolean follow) {
+        prefs.edit().putBoolean("push_mod_" + mod + "_follow_global", follow).apply();
+    }
+
+    boolean isModuleUseLan(String mod) {
+        return prefs.getBoolean("push_mod_" + mod + "_lan", allowLanSync());
+    }
+
+    void setModuleUseLan(String mod, boolean enabled) {
+        prefs.edit().putBoolean("push_mod_" + mod + "_lan", enabled).apply();
+    }
+
+    boolean isModuleUseCloud(String mod) {
+        return prefs.getBoolean("push_mod_" + mod + "_cloud", allowCloudSync());
+    }
+
+    void setModuleUseCloud(String mod, boolean enabled) {
+        prefs.edit().putBoolean("push_mod_" + mod + "_cloud", enabled).apply();
+    }
+
+    boolean isModuleUseWebhook(String mod) {
+        boolean def = (MOD_DAILY.equals(mod) || MOD_VOICE.equals(mod)) ? isWebhookEnabled() : false;
+        return prefs.getBoolean("push_mod_" + mod + "_webhook", def);
+    }
+
+    void setModuleUseWebhook(String mod, boolean enabled) {
+        prefs.edit().putBoolean("push_mod_" + mod + "_webhook", enabled).apply();
+    }
+
+    String getModuleTiming(String mod) {
+        if (MOD_VOICE.equals(mod)) return getVoicePushMode();
+        if (MOD_CAMERA.equals(mod)) return getCameraPushMode();
+        String v = prefs.getString("push_mod_" + mod + "_timing", "sync");
+        return (v == null || v.isEmpty()) ? "sync" : v;
+    }
+
+    void setModuleTiming(String mod, String timing) {
+        if (MOD_VOICE.equals(mod)) {
+            setVoicePushMode(timing);
+            return;
+        }
+        if (MOD_CAMERA.equals(mod)) {
+            setCameraPushMode(timing);
+            return;
+        }
+        prefs.edit().putString("push_mod_" + mod + "_timing", timing == null ? "sync" : timing).apply();
+    }
+
+    boolean effectiveAllowLan(String mod) {
+        if (!hasDesktopApi()) return false;
+        return isModuleFollowGlobal(mod) ? allowLanSync() : isModuleUseLan(mod);
+    }
+
+    boolean effectiveAllowCloud(String mod) {
+        if (!hasWebdav()) return false;
+        return isModuleFollowGlobal(mod) ? allowCloudSync() : isModuleUseCloud(mod);
+    }
+
+    boolean effectiveAllowWebhook(String mod) {
+        if (MOD_SNAPSHOT.equals(mod) || getWebhookUrl().isEmpty()) return false;
+        if (isModuleFollowGlobal(mod)) {
+            if (MOD_CAMERA.equals(mod)) {
+                return isWebhookEnabled() && isPushCameraWebhook();
+            }
+            return isWebhookEnabled();
+        }
+        return isModuleUseWebhook(mod);
+    }
+
+    String effectiveModuleTiming(String mod) {
+        if (isModuleFollowGlobal(mod)) {
+            String globalMode = getSyncMode();
+            if (SyncScheduler.MODE_OFF.equals(globalMode)) {
+                return "manual";
+            }
+            if (MOD_CAMERA.equals(mod)) return CAMERA_PUSH_AUTO;
+            if (MOD_VOICE.equals(mod)) return VOICE_PUSH_AUTO;
+            return "sync";
+        }
+        return getModuleTiming(mod);
+    }
+
+    String describeGlobalPushSummary() {
+        StringBuilder ch = new StringBuilder();
+        if (allowLanSync() && hasDesktopApi()) ch.append("局域网");
+        if (allowCloudSync() && hasWebdav()) {
+            if (ch.length() > 0) ch.append(" + ");
+            ch.append("坚果云");
+        }
+        if (isWebhookEnabled() && !getWebhookUrl().isEmpty()) {
+            if (ch.length() > 0) ch.append(" + ");
+            ch.append("Webhook");
+        }
+        String chStr = ch.length() == 0 ? "未连通通道" : ch.toString();
+
+        String mode = getSyncMode();
+        String schedStr;
+        if (SyncScheduler.MODE_DAILY.equals(mode)) {
+            schedStr = String.format(java.util.Locale.US, "每日 %02d:%02d", getDailyHour(), getDailyMinute());
+        } else if (SyncScheduler.MODE_INTERVAL.equals(mode)) {
+            schedStr = "每 " + getIntervalMinutes() + " 分钟";
+        } else {
+            schedStr = "仅手动";
+        }
+        return chStr + " · " + schedStr;
     }
 }

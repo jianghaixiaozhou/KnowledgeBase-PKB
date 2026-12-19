@@ -286,11 +286,21 @@ public final class SetupActivity extends Activity {
     private Switch pushCameraActionsSwitch;
     private Switch pushCameraWebhookSwitch;
     private final Map<String, TextView> cameraPushModeBtns = new LinkedHashMap<String, TextView>();
-    private TextView pushGlobalChannelText;
+    private TextView syncMethodSummaryText;
+    private final Map<String, TextView> syncMethodBtns = new LinkedHashMap<String, TextView>();
+    private final Map<String, LinearLayout> syncMethodCards = new LinkedHashMap<String, LinearLayout>();
+    private String selectedSyncMethod = "lan";
+
     private TextView pushLogStatsText;
-    private LinearLayout webhookConfigPanel;
     private final Map<String, TextView> pushModuleBtns = new LinkedHashMap<String, TextView>();
     private final Map<String, LinearLayout> pushModuleCards = new LinkedHashMap<String, LinearLayout>();
+    private final Map<String, Switch> modFollowGlobalSwitches = new LinkedHashMap<String, Switch>();
+    private final Map<String, TextView> modInheritHints = new LinkedHashMap<String, TextView>();
+    private final Map<String, LinearLayout> modOverridePanels = new LinkedHashMap<String, LinearLayout>();
+    private final Map<String, Switch> modLanSwitches = new LinkedHashMap<String, Switch>();
+    private final Map<String, Switch> modCloudSwitches = new LinkedHashMap<String, Switch>();
+    private final Map<String, Switch> modWebhookSwitches = new LinkedHashMap<String, Switch>();
+    private final Map<String, Map<String, TextView>> modTimingBtns = new LinkedHashMap<String, Map<String, TextView>>();
     private String selectedPushModule = "daily";
     private Switch webhookEnableSwitch;
     private EditText webhookUrlInput;
@@ -711,7 +721,7 @@ public final class SetupActivity extends Activity {
             if (!isMenu) {
                 String title = SUBSET_VOICE.equals(selectedSettingsSubTab) ? "语音与声纹"
                         : SUBSET_CAMERA.equals(selectedSettingsSubTab) ? "随身相机"
-                        : SUBSET_SYNC.equals(selectedSettingsSubTab) ? "同步与云盘"
+                        : SUBSET_SYNC.equals(selectedSettingsSubTab) ? "同步方式"
                         : SUBSET_PUSH.equals(selectedSettingsSubTab) ? "推送设置"
                         : SUBSET_AI.equals(selectedSettingsSubTab) ? "AI 模型"
                         : "系统与更新";
@@ -736,8 +746,9 @@ public final class SetupActivity extends Activity {
                     SUBSET_CAMERA.equals(selectedSettingsSubTab) ? View.VISIBLE : View.GONE);
         }
         if (settingsSyncSubPage != null) {
-            settingsSyncSubPage.setVisibility(
-                    SUBSET_SYNC.equals(selectedSettingsSubTab) ? View.VISIBLE : View.GONE);
+            boolean showSync = SUBSET_SYNC.equals(selectedSettingsSubTab);
+            settingsSyncSubPage.setVisibility(showSync ? View.VISIBLE : View.GONE);
+            if (showSync) refreshSyncMethodOverview();
         }
         if (settingsPushSubPage != null) {
             boolean showPush = SUBSET_PUSH.equals(selectedSettingsSubTab);
@@ -2094,47 +2105,46 @@ public final class SetupActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
 
-        // Card -1: Sync Channel Manual Switches (LAN / Cloud independent on/off)
-        LinearLayout channelCard = UiStyle.createCard(this);
-        channelCard.addView(UiStyle.createCardTitle(this, "同步通道开关"));
-        syncChannelDescText = UiStyle.createSubtleText(this, "");
-        LinearLayout.LayoutParams cdlp = new LinearLayout.LayoutParams(
+        // Top compact status bar for all 3 sync/push methods
+        LinearLayout overviewCard = UiStyle.createCard(this);
+        overviewCard.addView(UiStyle.createCardTitle(this, "同步方式连接状态"));
+        syncMethodSummaryText = UiStyle.createSubtleText(this, "");
+        LinearLayout.LayoutParams oslp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        cdlp.setMargins(0, dp(4), 0, dp(6));
-        channelCard.addView(syncChannelDescText, cdlp);
+        oslp.setMargins(0, dp(4), 0, dp(8));
+        overviewCard.addView(syncMethodSummaryText, oslp);
 
-        lanSyncEnableSwitch = addSwitchRow(
-                channelCard,
-                "开启局域网直连同步",
-                "同一 Wi-Fi 或 Tailscale 下直接传输到电脑端");
-        channelCard.addView(UiStyle.createHairline(this, 6, 4));
-        cloudSyncEnableSwitch = addSwitchRow(
-                channelCard,
-                "开启坚果云 / WebDAV 同步",
-                "通过坚果云或 WebDAV 云盘同步日报与待办");
-        channelCard.addView(UiStyle.createHairline(this, 6, 4));
-        lanFirstNoDupSwitch = addSwitchRow(
-                channelCard,
-                "局域网成功时跳过云盘（双开时生效）",
-                "开启后局域网直传成功不再重复上传云盘；关闭则两者同时备份");
-
-        CompoundButton.OnCheckedChangeListener syncSwitchListener = new CompoundButton.OnCheckedChangeListener() {
-            @Override
-            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
-                if (updatingSyncSwitches) return;
-                applySyncChannelFromSwitches();
-            }
+        LinearLayout methodTrack = createSegmentedTrack();
+        String[][] methods = new String[][]{
+                {"lan", "局域网 / Tailscale"},
+                {"cloud", "坚果云 / WebDAV"},
+                {"webhook", "外部 Webhook"}
         };
-        lanSyncEnableSwitch.setOnCheckedChangeListener(syncSwitchListener);
-        cloudSyncEnableSwitch.setOnCheckedChangeListener(syncSwitchListener);
-        lanFirstNoDupSwitch.setOnCheckedChangeListener(syncSwitchListener);
-        root.addView(channelCard, UiStyle.cardParams(this));
+        syncMethodBtns.clear();
+        syncMethodCards.clear();
+        for (final String[] m : methods) {
+            TextView seg = new TextView(this);
+            seg.setText(m[1]);
+            seg.setGravity(Gravity.CENTER);
+            seg.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+            seg.setPadding(dp(4), dp(8), dp(4), dp(8));
+            seg.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    applySyncMethodSelection(m[0]);
+                }
+            });
+            syncMethodBtns.put(m[0], seg);
+            methodTrack.addView(seg, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        overviewCard.addView(methodTrack);
+        root.addView(overviewCard, UiStyle.cardParams(this));
 
-        // Card 0: LAN Direct Sync (Wi-Fi -> Desktop Folder)
+        // Method 1: LAN / Tailscale Direct Sync
         LinearLayout lanCard = UiStyle.createCard(this);
-        lanCard.addView(UiStyle.createCardTitle(this, "局域网直连桌面端（免云直传）"));
+        lanCard.addView(UiStyle.createCardTitle(this, "局域网 / Tailscale 直连桌面端"));
         TextView lanTip = UiStyle.createSubtleText(this,
-                "同一 Wi-Fi 下直接把手机日报传到电脑端知识库指定文件夹，无需经过坚果云；也可与云盘并存互不冲突。");
+                "同一 Wi-Fi 或 Tailscale 下直接把日报、语音与视觉日记传到电脑端知识库目录，无需经过云盘。");
         LinearLayout.LayoutParams ltlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         ltlp.setMargins(0, dp(4), 0, dp(6));
@@ -2147,10 +2157,10 @@ public final class SetupActivity extends Activity {
         lanCard.addView(lanStatusText, lslp);
 
         lanUrlInput = UiStyle.addLabeledInput(
-                this, lanCard, "桌面端局域网地址", "http://192.168.0.100:19828",
+                this, lanCard, "桌面端地址（局域网或 Tailscale IP）", "http://192.168.0.100:19828",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         lanTokenInput = UiStyle.addLabeledInput(
-                this, lanCard, "局域网鉴权 Token（可选）", "留空表示无 Token 或保持已保存值",
+                this, lanCard, "鉴权 Token（可选）", "留空表示无 Token 或保持已保存值",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         lanTargetDirInput = UiStyle.addLabeledInput(
                 this, lanCard, "同步总根目录（自动分 通知日记 / 语音日记 / 随身相机 / 随手拍）", "留空默认 raw/sources，其下自动按类型与年月分目录",
@@ -2168,7 +2178,10 @@ public final class SetupActivity extends Activity {
         busyLockButtons.add(testLanBtn);
         Button saveLanBtn = UiStyle.createPrimaryButton(this, "保存局域网配置");
         saveLanBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { saveLanFromUi(); }
+            @Override public void onClick(View v) {
+                saveLanFromUi();
+                refreshSyncMethodOverview();
+            }
         });
         LinearLayout.LayoutParams lh1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         lh1.setMargins(0, 0, dp(5), 0);
@@ -2184,21 +2197,21 @@ public final class SetupActivity extends Activity {
         });
         lanCard.addView(lanPairBtn, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
+        syncMethodCards.put("lan", lanCard);
         root.addView(lanCard, UiStyle.cardParams(this));
 
-        // Card 1: WebDAV settings
+        // Method 2: WebDAV / Jianguoyun Cloud
         LinearLayout davCard = UiStyle.createCard(this);
-        davCard.addView(UiStyle.createCardTitle(this, "坚果云 / WebDAV 输出目录"));
+        davCard.addView(UiStyle.createCardTitle(this, "坚果云 / WebDAV 云盘"));
         TextView davTip = UiStyle.createSubtleText(this,
-                "建议新建专门目录（如 https://dav.jianguoyun.com/dav/通知日报/），电脑端坚果云绑定到知识库 raw/sources/社交信息/通知日报");
+                "建议新建专门目录（如 https://dav.jianguoyun.com/dav/ArkMind/），电脑端绑定同步到知识库。");
         LinearLayout.LayoutParams dtlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         dtlp.setMargins(0, dp(4), 0, dp(2));
         davCard.addView(davTip, dtlp);
 
         webdavUrlInput = UiStyle.addLabeledInput(
-                this, davCard, "WebDAV 目录地址", "https://dav.jianguoyun.com/dav/通知日报/",
+                this, davCard, "WebDAV 目录地址", "https://dav.jianguoyun.com/dav/ArkMind/",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         webdavUserInput = UiStyle.addLabeledInput(
                 this, davCard, "WebDAV 账号 / 邮箱", "example@qq.com",
@@ -2210,8 +2223,8 @@ public final class SetupActivity extends Activity {
         davCard.addView(UiStyle.createHairline(this, 10, 4));
         organizeByYmSwitch = addSwitchRow(
                 davCard,
-                "按年/月文件夹自动同步",
-                "自动创建并上传到 YYYY/MM月/YYYY-MM-DD.md（如 2026/11月/2026-11-24.md）");
+                "按年/月文件夹自动归档",
+                "自动创建并上传到 YYYY/MM月/YYYY-MM-DD.md（如 2026/12月/2026-12-19.md）");
         organizeByYmSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
             @Override
             public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
@@ -2231,171 +2244,51 @@ public final class SetupActivity extends Activity {
         davBtns.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams dblp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        dblp.setMargins(0, dp(12), 0, dp(8));
+        dblp.setMargins(0, dp(12), 0, dp(4));
 
         Button testDavBtn = UiStyle.createTonalButton(this, "测试连接");
         testDavBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                runTestWebdav();
-            }
+            @Override public void onClick(View v) { runTestWebdav(); }
         });
         busyLockButtons.add(testDavBtn);
         LinearLayout.LayoutParams hl = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         hl.setMargins(0, 0, dp(5), 0);
         davBtns.addView(testDavBtn, hl);
 
-        Button saveDavBtn = UiStyle.createPrimaryButton(this, "保存配置");
+        Button saveDavBtn = UiStyle.createPrimaryButton(this, "保存云盘配置");
         saveDavBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
+            @Override public void onClick(View v) {
                 saveWebdavFromUi();
+                refreshSyncMethodOverview();
             }
         });
         LinearLayout.LayoutParams hr = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         hr.setMargins(dp(5), 0, 0, 0);
         davBtns.addView(saveDavBtn, hr);
         davCard.addView(davBtns, dblp);
-
-
-
+        syncMethodCards.put("cloud", davCard);
         root.addView(davCard, UiStyle.cardParams(this));
 
-
-        return root;
-    }
-
-    private LinearLayout buildSettingsPushSubPage() {
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-
-        // =====================================================================
-        // Tier 1: Global Push Control Card (Channels + Collapsible Webhook + Logs)
-        // =====================================================================
-        LinearLayout globalCard = UiStyle.createCard(this);
-        globalCard.addView(UiStyle.createCardTitle(this, "总体推送设置"));
-
-        // 1A. Active sync channels status row (click -> 同步与云盘)
-        LinearLayout chRow = new LinearLayout(this);
-        chRow.setOrientation(LinearLayout.HORIZONTAL);
-        chRow.setGravity(Gravity.CENTER_VERTICAL);
-        chRow.setPadding(dp(10), dp(10), dp(10), dp(10));
-        chRow.setBackground(UiStyle.rippleRounded(
-                this, UiStyle.BG_SUBTLE, UiStyle.HAIRLINE, 1, 10, UiStyle.PRIMARY_RIPPLE));
-        LinearLayout chTextCol = new LinearLayout(this);
-        chTextCol.setOrientation(LinearLayout.VERTICAL);
-        TextView chLabel = new TextView(this);
-        chLabel.setText("当前生效推送通道");
-        chLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-        chLabel.setTextColor(UiStyle.TEXT_MUTED);
-        chTextCol.addView(chLabel);
-        pushGlobalChannelText = new TextView(this);
-        pushGlobalChannelText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-        pushGlobalChannelText.setTypeface(Typeface.DEFAULT_BOLD);
-        pushGlobalChannelText.setTextColor(UiStyle.TEXT_PRIMARY);
-        chTextCol.addView(pushGlobalChannelText);
-        chRow.addView(chTextCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView chArrow = new TextView(this);
-        chArrow.setText("配置 ›");
-        chArrow.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        chArrow.setTextColor(UiStyle.PRIMARY_TEXT);
-        chRow.addView(chArrow);
-        chRow.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                switchSettingsSubTab(SUBSET_SYNC);
-            }
-        });
-        LinearLayout.LayoutParams chLp = new LinearLayout.LayoutParams(
+        // Method 3: External Webhook (Feishu / DingTalk / WeCom / Custom JSON)
+        LinearLayout whCard = UiStyle.createCard(this);
+        whCard.addView(UiStyle.createCardTitle(this, "外部 Webhook 通道"));
+        TextView whTip = UiStyle.createSubtleText(this,
+                "配置飞书、钉钉、企业微信群机器人或自定义 Webhook 地址（自动识别格式），具体推送开关请在「推送设置」中控制。");
+        LinearLayout.LayoutParams whtlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        chLp.setMargins(0, dp(8), 0, dp(6));
-        globalCard.addView(chRow, chLp);
+        whtlp.setMargins(0, dp(4), 0, dp(6));
+        whCard.addView(whTip, whtlp);
 
-        // 1B. Compact Push Logs entry row (click -> full filterable dialog)
-        LinearLayout logRow = new LinearLayout(this);
-        logRow.setOrientation(LinearLayout.HORIZONTAL);
-        logRow.setGravity(Gravity.CENTER_VERTICAL);
-        logRow.setPadding(dp(10), dp(10), dp(10), dp(10));
-        logRow.setBackground(UiStyle.rippleRounded(
-                this, UiStyle.BG_SUBTLE, UiStyle.HAIRLINE, 1, 10, UiStyle.PRIMARY_RIPPLE));
-        LinearLayout logTextCol = new LinearLayout(this);
-        logTextCol.setOrientation(LinearLayout.VERTICAL);
-        TextView logTitle = new TextView(this);
-        logTitle.setText("推送记录与日志");
-        logTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-        logTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        logTitle.setTextColor(UiStyle.TEXT_PRIMARY);
-        logTextCol.addView(logTitle);
-        pushLogStatsText = UiStyle.createSubtleText(this, "");
-        logTextCol.addView(pushLogStatsText);
-        logRow.addView(logTextCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView logArrow = new TextView(this);
-        logArrow.setText("查看日志 ›");
-        logArrow.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        logArrow.setTypeface(Typeface.DEFAULT_BOLD);
-        logArrow.setTextColor(UiStyle.PRIMARY_TEXT);
-        logRow.addView(logArrow);
-        logRow.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                showPushLogDialog();
-            }
-        });
-        LinearLayout.LayoutParams logLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        logLp.setMargins(0, 0, 0, dp(6));
-        globalCard.addView(logRow, logLp);
-
-        globalCard.addView(UiStyle.createHairline(this, 4, 4));
-
-        // 1C. External Webhook toggle + collapsible details
-        webhookEnableSwitch = addSwitchRow(
-                globalCard, "启用外部 Webhook 推送",
-                "支持飞书 / 钉钉 / 企业微信群机器人或自定义 JSON（开启后展开配置）");
-
-        webhookConfigPanel = new LinearLayout(this);
-        webhookConfigPanel.setOrientation(LinearLayout.VERTICAL);
-        webhookConfigPanel.setVisibility(View.GONE);
-
-        webhookUrlInput = UiStyle.createStyledInput(
-                this, "Webhook URL（自动识别飞书 / 钉钉 / 企微 / 通用）");
-        webhookUrlInput.setSingleLine(true);
-        LinearLayout.LayoutParams wurlLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        wurlLp.setMargins(0, dp(8), 0, 0);
-        webhookConfigPanel.addView(webhookUrlInput, wurlLp);
-
-        webhookSecretInput = UiStyle.createStyledInput(
-                this, "可选鉴权 Token / Secret（Bearer）");
-        webhookSecretInput.setSingleLine(true);
-        LinearLayout.LayoutParams wsecLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        wsecLp.setMargins(0, dp(8), 0, 0);
-        webhookConfigPanel.addView(webhookSecretInput, wsecLp);
+        webhookUrlInput = UiStyle.addLabeledInput(
+                this, whCard, "Webhook URL", "https://open.feishu.cn/open-apis/bot/v2/hook/...",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        webhookSecretInput = UiStyle.addLabeledInput(
+                this, whCard, "可选鉴权 Token / Secret（Bearer）", "留空表示无鉴权",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
 
         LinearLayout whBtnRow = new LinearLayout(this);
         whBtnRow.setOrientation(LinearLayout.HORIZONTAL);
-        Button saveWhBtn = UiStyle.createPrimaryButton(this, "保存 Webhook");
-        saveWhBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                boolean en = webhookEnableSwitch.isChecked();
-                String url = webhookUrlInput.getText().toString().trim();
-                String sec = webhookSecretInput.getText().toString().trim();
-                if (en && url.isEmpty()) {
-                    Toast.makeText(SetupActivity.this, "启用 Webhook 前请先填写推送地址", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                AppConfig.get(SetupActivity.this).saveWebhookConfig(en, url, sec);
-                refreshPushLogPreview();
-                Toast.makeText(SetupActivity.this, "Webhook 推送配置已保存", Toast.LENGTH_SHORT).show();
-            }
-        });
-        LinearLayout.LayoutParams b1lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        b1lp.setMargins(0, 0, dp(8), 0);
-        whBtnRow.addView(saveWhBtn, b1lp);
-
-        Button testWhBtn = UiStyle.createTonalButton(this, "测试推送");
+        Button testWhBtn = UiStyle.createTonalButton(this, "发送测试推送");
         UiStyle.setLeadingIcon(this, testWhBtn, "send", 16, UiStyle.PRIMARY_TEXT);
         testWhBtn.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -2413,7 +2306,7 @@ public final class SetupActivity extends Activity {
                         final WebhookPushClient.PushResult res = WebhookPushClient.pushMarkdownDirect(
                                 url, sec,
                                 "ArkMind 测试推送",
-                                "### ArkMind 推送通道连通测试\n\n- 状态：连接正常\n- 说明：后续日报、语音与视觉日记将按配置推送到此通道。");
+                                "### ArkMind 推送通道连通测试\n\n- 状态：连接正常\n- 说明：后续日报、语音与视觉日记将按推送设置发送至此通道。");
                         PushLogStore.record(SetupActivity.this,
                                 VisionRelayManager.formatLocalDay(System.currentTimeMillis() / 1000L),
                                 PushLogStore.CAT_WEBHOOK, PushLogStore.CH_WEBHOOK,
@@ -2432,35 +2325,151 @@ public final class SetupActivity extends Activity {
                 }).start();
             }
         });
-        whBtnRow.addView(testWhBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rowLp.setMargins(0, dp(10), 0, 0);
-        webhookConfigPanel.addView(whBtnRow, rowLp);
-        globalCard.addView(webhookConfigPanel);
+        LinearLayout.LayoutParams whb1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        whb1.setMargins(0, 0, dp(5), 0);
+        whBtnRow.addView(testWhBtn, whb1);
 
+        Button saveWhBtn = UiStyle.createPrimaryButton(this, "保存 Webhook");
+        saveWhBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                String url = webhookUrlInput.getText().toString().trim();
+                String sec = webhookSecretInput.getText().toString().trim();
+                AppConfig cfg = AppConfig.get(SetupActivity.this);
+                boolean en = !url.isEmpty() && (cfg.isWebhookEnabled() || (webhookEnableSwitch != null && webhookEnableSwitch.isChecked()));
+                cfg.saveWebhookConfig(en, url, sec);
+                refreshSyncMethodOverview();
+                refreshPushLogPreview();
+                Toast.makeText(SetupActivity.this, "Webhook 地址已保存", Toast.LENGTH_SHORT).show();
+            }
+        });
+        LinearLayout.LayoutParams whb2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        whb2.setMargins(dp(5), 0, 0, 0);
+        whBtnRow.addView(saveWhBtn, whb2);
+        LinearLayout.LayoutParams whRowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        whRowLp.setMargins(0, dp(12), 0, dp(4));
+        whCard.addView(whBtnRow, whRowLp);
+        syncMethodCards.put("webhook", whCard);
+        root.addView(whCard, UiStyle.cardParams(this));
+
+        applySyncMethodSelection(selectedSyncMethod);
+        refreshSyncMethodOverview();
+        return root;
+    }
+
+    private void applySyncMethodSelection(String methodKey) {
+        selectedSyncMethod = syncMethodCards.containsKey(methodKey) ? methodKey : "lan";
+        styleSegmentButtons(syncMethodBtns, selectedSyncMethod);
+        for (Map.Entry<String, LinearLayout> e : syncMethodCards.entrySet()) {
+            e.getValue().setVisibility(e.getKey().equals(selectedSyncMethod) ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    private void refreshSyncMethodOverview() {
+        if (syncMethodSummaryText == null) return;
+        AppConfig cfg = AppConfig.get(this);
+        String lan = cfg.hasDesktopApi() ? "局域网已配" : "局域网未配";
+        String dav = cfg.hasWebdav() ? "坚果云已配" : "坚果云未配";
+        String wh = !cfg.getWebhookUrl().isEmpty() ? "Webhook已配" : "Webhook未配";
+        syncMethodSummaryText.setText(lan + " · " + dav + " · " + wh);
+    }
+
+    private LinearLayout buildSettingsPushSubPage() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+
+        // =====================================================================
+        // Tier 1: Global Push Settings (Default Channels + Schedule + Logs)
+        // =====================================================================
+        LinearLayout globalCard = UiStyle.createCard(this);
+        globalCard.addView(UiStyle.createCardTitle(this, "全局推送设置（所有模块默认遵循）"));
+
+        // 1A. Default push channels
+        syncChannelDescText = UiStyle.createSubtleText(this, "");
+        LinearLayout.LayoutParams cdlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cdlp.setMargins(0, dp(4), 0, dp(6));
+        globalCard.addView(syncChannelDescText, cdlp);
+
+        lanSyncEnableSwitch = addSwitchRow(
+                globalCard, "默认推送到局域网 / Tailscale", "直传到电脑端知识库目录");
+        globalCard.addView(UiStyle.createHairline(this, 4, 4));
+        cloudSyncEnableSwitch = addSwitchRow(
+                globalCard, "默认推送到坚果云 / WebDAV", "同步至云盘目录作为跨设备备份");
+        globalCard.addView(UiStyle.createHairline(this, 4, 4));
+        lanFirstNoDupSwitch = addSwitchRow(
+                globalCard, "局域网成功时跳过云盘（双开生效）", "关闭则同时双写备份");
+        globalCard.addView(UiStyle.createHairline(this, 4, 4));
+        webhookEnableSwitch = addSwitchRow(
+                globalCard, "默认推送到外部 Webhook", "同步发送摘要到飞书 / 钉钉 / 企微群机器人");
+
+        CompoundButton.OnCheckedChangeListener syncSwitchListener = new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                if (updatingSyncSwitches) return;
+                applySyncChannelFromSwitches();
+                refreshPushLogPreview();
+            }
+        };
+        lanSyncEnableSwitch.setOnCheckedChangeListener(syncSwitchListener);
+        cloudSyncEnableSwitch.setOnCheckedChangeListener(syncSwitchListener);
+        lanFirstNoDupSwitch.setOnCheckedChangeListener(syncSwitchListener);
         webhookEnableSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
             @Override
             public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
-                if (webhookConfigPanel != null) {
-                    webhookConfigPanel.setVisibility(isChecked ? View.VISIBLE : View.GONE);
-                }
                 if (updatingPushSwitches) return;
-                AppConfig.get(SetupActivity.this).setWebhookEnabled(isChecked);
+                AppConfig cfg = AppConfig.get(SetupActivity.this);
+                if (isChecked && cfg.getWebhookUrl().isEmpty()) {
+                    Toast.makeText(SetupActivity.this, "请先在「同步方式 → 外部 Webhook」填写地址", Toast.LENGTH_SHORT).show();
+                }
+                cfg.setWebhookEnabled(isChecked);
                 refreshPushLogPreview();
             }
         });
 
-        root.addView(globalCard, UiStyle.cardParams(this));
+        // Quick link to Sync Methods + Push Log entry
+        LinearLayout quickRow = new LinearLayout(this);
+        quickRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams qrlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        qrlp.setMargins(0, dp(8), 0, dp(8));
 
-        // Card 2: Auto-sync schedule
-        LinearLayout schedCard = UiStyle.createCard(this);
-        schedCard.addView(UiStyle.createCardTitle(this, "自动同步计划"));
-        TextView schedSub = UiStyle.createSubtleText(this, "选择每日定时、固定间隔，或仅手动生成上传；推送前自动按最新消息生成当日总结");
+        Button goSyncBtn = UiStyle.createTonalButton(this, "配置同步方式 ›");
+        goSyncBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { switchSettingsSubTab(SUBSET_SYNC); }
+        });
+        LinearLayout.LayoutParams qb1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        qb1.setMargins(0, 0, dp(6), 0);
+        quickRow.addView(goSyncBtn, qb1);
+
+        Button viewLogBtn = UiStyle.createTonalButton(this, "查看推送日志 ›");
+        viewLogBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { showPushLogDialog(); }
+        });
+        LinearLayout.LayoutParams qb2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        qb2.setMargins(dp(6), 0, 0, 0);
+        quickRow.addView(viewLogBtn, qb2);
+        globalCard.addView(quickRow, qrlp);
+
+        pushLogStatsText = UiStyle.createSubtleText(this, "");
+        globalCard.addView(pushLogStatsText);
+
+        globalCard.addView(UiStyle.createHairline(this, 10, 8));
+
+        // 1B. Default Auto-Sync Schedule
+        TextView schedTitle = new TextView(this);
+        schedTitle.setText("默认推送周期");
+        schedTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        schedTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        schedTitle.setTextColor(UiStyle.TEXT_PRIMARY);
+        globalCard.addView(schedTitle);
+
+        TextView schedSub = UiStyle.createSubtleText(this, "所有选择「跟随全局」的模块都会按以下节奏自动同步");
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        slp.setMargins(0, dp(2), 0, dp(10));
-        schedCard.addView(schedSub, slp);
+        slp.setMargins(0, dp(2), 0, dp(8));
+        globalCard.addView(schedSub, slp);
 
         LinearLayout segRow = createSegmentedTrack();
         String[][] modes = new String[][]{
@@ -2468,6 +2477,7 @@ public final class SetupActivity extends Activity {
                 {SyncScheduler.MODE_INTERVAL, "固定间隔"},
                 {SyncScheduler.MODE_OFF, "仅手动"}
         };
+        modeSegmentBtns.clear();
         for (final String[] entry : modes) {
             TextView tv = new TextView(this);
             tv.setText(entry[1]);
@@ -2483,22 +2493,20 @@ public final class SetupActivity extends Activity {
             modeSegmentBtns.put(entry[0], tv);
             segRow.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         }
-        schedCard.addView(segRow);
+        globalCard.addView(segRow);
 
-        // Daily panel
         dailyPanel = new LinearLayout(this);
         dailyPanel.setOrientation(LinearLayout.VERTICAL);
         dailyPanel.setGravity(Gravity.CENTER);
         dailyPanel.setBackground(UiStyle.rippleRounded(
                 this, UiStyle.BG_SUBTLE, UiStyle.BORDER, 1, 12, UiStyle.PRIMARY_RIPPLE));
-        dailyPanel.setPadding(dp(16), dp(14), dp(16), dp(14));
+        dailyPanel.setPadding(dp(16), dp(12), dp(16), dp(12));
         dailyClockValue = new TextView(this);
-        dailyClockValue.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28f);
+        dailyClockValue.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f);
         dailyClockValue.setTypeface(Typeface.DEFAULT_BOLD);
         dailyClockValue.setTextColor(UiStyle.PRIMARY);
         dailyPanel.addView(dailyClockValue);
-        TextView clockHint = UiStyle.createSubtleText(this, "点击修改每天自动汇总并上传的时间");
-        dailyPanel.addView(clockHint);
+        dailyPanel.addView(UiStyle.createSubtleText(this, "点击修改每天自动汇总并推送的时间"));
         dailyPanel.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -2519,10 +2527,9 @@ public final class SetupActivity extends Activity {
         });
         LinearLayout.LayoutParams dailyPlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        dailyPlp.setMargins(0, dp(12), 0, 0);
-        schedCard.addView(dailyPanel, dailyPlp);
+        dailyPlp.setMargins(0, dp(10), 0, 0);
+        globalCard.addView(dailyPanel, dailyPlp);
 
-        // Interval panel
         intervalPanel = new LinearLayout(this);
         intervalPanel.setOrientation(LinearLayout.VERTICAL);
         LinearLayout chipRow = new LinearLayout(this);
@@ -2548,29 +2555,27 @@ public final class SetupActivity extends Activity {
                 this, intervalPanel, "间隔分钟数（至少 15 分钟）", "例如 60", InputType.TYPE_CLASS_NUMBER);
         LinearLayout.LayoutParams intPlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        intPlp.setMargins(0, dp(12), 0, 0);
-        schedCard.addView(intervalPanel, intPlp);
+        intPlp.setMargins(0, dp(10), 0, 0);
+        globalCard.addView(intervalPanel, intPlp);
 
-        // Manual-only panel
         manualPanel = new LinearLayout(this);
         manualPanel.setOrientation(LinearLayout.VERTICAL);
         manualPanel.setBackground(UiStyle.rounded(this, UiStyle.BG_SUBTLE, UiStyle.HAIRLINE, 1, 10));
         manualPanel.setPadding(dp(12), dp(10), dp(12), dp(10));
-        manualPanel.addView(UiStyle.createSubtleText(this, "当前仅保留后台通知捕捉，不会自动触发大模型总结或上传，只在你点击「今日」页按钮时运行。"));
+        manualPanel.addView(UiStyle.createSubtleText(this, "当前全局为仅手动同步，只在你主动点击同步或某模块单独覆盖了周期时运行。"));
         LinearLayout.LayoutParams manPlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        manPlp.setMargins(0, dp(12), 0, 0);
-        schedCard.addView(manualPanel, manPlp);
+        manPlp.setMargins(0, dp(10), 0, 0);
+        globalCard.addView(manualPanel, manPlp);
 
         schedulePreviewText = UiStyle.createSubtleText(this, "");
         LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        spLp.setMargins(0, dp(10), 0, dp(8));
-        schedCard.addView(schedulePreviewText, spLp);
+        spLp.setMargins(0, dp(8), 0, dp(6));
+        globalCard.addView(schedulePreviewText, spLp);
 
-        schedCard.addView(UiStyle.createHairline(this, 2, 4));
         todoAutoOnSyncSwitch = addSwitchRow(
-                schedCard,
+                globalCard,
                 "每日自动同步时参考往日日报更新待办",
                 "自动补全当日/当周待办，已完结事项不重复生成");
         todoAutoOnSyncSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
@@ -2580,35 +2585,43 @@ public final class SetupActivity extends Activity {
             }
         });
 
-        Button saveSchedBtn = UiStyle.createPrimaryButton(this, "保存自动同步计划");
+        Button saveSchedBtn = UiStyle.createPrimaryButton(this, "保存全局推送周期");
         saveSchedBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 saveScheduleFromUi();
+                refreshPushLogPreview();
             }
         });
         LinearLayout.LayoutParams sslp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        sslp.setMargins(0, dp(10), 0, 0);
-        schedCard.addView(saveSchedBtn, sslp);
+        sslp.setMargins(0, dp(8), 0, 0);
+        globalCard.addView(saveSchedBtn, sslp);
 
-        root.addView(schedCard, UiStyle.cardParams(this));
+        root.addView(globalCard, UiStyle.cardParams(this));
 
         // =====================================================================
-        // Tier 2: Per-Module Segmented Switcher (1 clean card visible at a time)
+        // Tier 2: Per-Module Independent Settings (Follow Global OR Override)
         // =====================================================================
-        TextView secCaption = UiStyle.createSectionCaption(this, "各模块独立同步设置");
-        root.addView(secCaption);
+        root.addView(UiStyle.createSectionCaption(this, "各模块独立推送（默认跟随全局，可按需覆盖）"));
 
         LinearLayout moduleTrack = createSegmentedTrack();
         String[][] modules = new String[][]{
-                {"daily", "通知日报"},
-                {"voice", "语音日记"},
-                {"camera", "随身相机"},
-                {"snapshot", "随手拍"}
+                {AppConfig.MOD_DAILY, "通知日报"},
+                {AppConfig.MOD_VOICE, "语音日记"},
+                {AppConfig.MOD_CAMERA, "随身相机"},
+                {AppConfig.MOD_SNAPSHOT, "随手拍"}
         };
         pushModuleBtns.clear();
         pushModuleCards.clear();
+        modFollowGlobalSwitches.clear();
+        modInheritHints.clear();
+        modOverridePanels.clear();
+        modLanSwitches.clear();
+        modCloudSwitches.clear();
+        modWebhookSwitches.clear();
+        modTimingBtns.clear();
+
         for (final String[] mod : modules) {
             TextView seg = new TextView(this);
             seg.setText(mod[1]);
@@ -2629,16 +2642,14 @@ public final class SetupActivity extends Activity {
         mtLp.setMargins(0, dp(2), 0, dp(10));
         root.addView(moduleTrack, mtLp);
 
-        // Module 1: 通知日报 (通知日记/YYYY-MM-DD.md)
+        // Module 1: 通知日报
         LinearLayout dailyCard = UiStyle.createCard(this);
         dailyCard.addView(UiStyle.createCardTitle(this, "通知日报（通知日记/YYYY-MM-DD.md）"));
-        TextView pushSub = UiStyle.createSubtleText(
-                this, "同步时机跟随上方「自动同步计划」；勾选以下需要写入日报的模块");
-        LinearLayout.LayoutParams pslp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        pslp.setMargins(0, dp(2), 0, dp(6));
-        dailyCard.addView(pushSub, pslp);
-
+        addModuleOverrideSection(dailyCard, AppConfig.MOD_DAILY, true, new String[][]{
+                {"sync", "随全局周期"},
+                {"manual", "仅手动同步"}
+        });
+        dailyCard.addView(UiStyle.createHairline(this, 8, 6));
         pushSummarySwitch = addSwitchRow(
                 dailyCard, "每日总结", "按今日进展、未完成和明日安排汇总通知、小计与待办");
         dailyCard.addView(UiStyle.createHairline(this, 4, 4));
@@ -2683,54 +2694,18 @@ public final class SetupActivity extends Activity {
                 AppConfig.get(SetupActivity.this).setPushVoiceMergeIntoDigest(isChecked);
             }
         });
-        pushModuleCards.put("daily", dailyCard);
+        pushModuleCards.put(AppConfig.MOD_DAILY, dailyCard);
         root.addView(dailyCard, UiStyle.cardParams(this));
 
-        // Module 2: 语音日记 (语音日记/YYYY-MM-DD.md)
+        // Module 2: 语音日记
         LinearLayout voiceCard = UiStyle.createCard(this);
         voiceCard.addView(UiStyle.createCardTitle(this, "语音日记（语音日记/YYYY-MM-DD.md）"));
-        TextView voiceSub = UiStyle.createSubtleText(
-                this, "独立控制全天语音记录的触发时机与写入内容");
-        LinearLayout.LayoutParams vplp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        vplp.setMargins(0, dp(2), 0, dp(8));
-        voiceCard.addView(voiceSub, vplp);
-
-        TextView modeLabel = UiStyle.createSubtleText(this, "推送时机");
-        modeLabel.setTypeface(Typeface.DEFAULT_BOLD);
-        modeLabel.setTextColor(UiStyle.TEXT_PRIMARY);
-        voiceCard.addView(modeLabel);
-
-        LinearLayout modeRow = createSegmentedTrack();
-        String[][] voiceModes = new String[][]{
+        addModuleOverrideSection(voiceCard, AppConfig.MOD_VOICE, true, new String[][]{
                 {AppConfig.VOICE_PUSH_AUTO, "随日报自动"},
                 {AppConfig.VOICE_PUSH_HOURLY, "每小时增量"},
-                {AppConfig.VOICE_PUSH_MANUAL, "仅手动同步"}
-        };
-        voicePushModeBtns.clear();
-        for (final String[] m : voiceModes) {
-            TextView seg = new TextView(this);
-            seg.setText(m[1]);
-            seg.setGravity(Gravity.CENTER);
-            seg.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-            seg.setPadding(dp(8), dp(8), dp(8), dp(8));
-            seg.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    AppConfig.get(SetupActivity.this).setVoicePushMode(m[0]);
-                    applyVoicePushModeSelection(m[0]);
-                }
-            });
-            voicePushModeBtns.put(m[0], seg);
-            modeRow.addView(seg, new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        }
-        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        mlp.setMargins(0, dp(6), 0, dp(8));
-        voiceCard.addView(modeRow, mlp);
-        voiceCard.addView(UiStyle.createHairline(this, 4, 4));
-
+                {AppConfig.VOICE_PUSH_MANUAL, "仅手动"}
+        });
+        voiceCard.addView(UiStyle.createHairline(this, 8, 6));
         pushVoiceSummarySwitch = addSwitchRow(
                 voiceCard, "语音 AI 总结", "自动提炼当日谈话主题、关键结论与行动项");
         voiceCard.addView(UiStyle.createHairline(this, 4, 4));
@@ -2763,58 +2738,21 @@ public final class SetupActivity extends Activity {
                 if (!updatingPushSwitches) AppConfig.get(SetupActivity.this).setPushVoiceSkills(c);
             }
         });
-        pushModuleCards.put("voice", voiceCard);
+        pushModuleCards.put(AppConfig.MOD_VOICE, voiceCard);
         root.addView(voiceCard, UiStyle.cardParams(this));
 
-        // Module 3: 随身相机 (随身相机/YYYY-MM-DD.md)
+        // Module 3: 随身相机
         LinearLayout camCard = UiStyle.createCard(this);
         camCard.addView(UiStyle.createCardTitle(this, "随身相机（随身相机/YYYY-MM-DD.md）"));
-        TextView camSub = UiStyle.createSubtleText(
-                this, "端侧自动初筛去重并提炼，每天仅同步 1 个 Markdown 视觉日记，提炼后自动删除原图");
-        LinearLayout.LayoutParams cplp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        cplp.setMargins(0, dp(2), 0, dp(8));
-        camCard.addView(camSub, cplp);
-
-        pushCameraDiarySwitch = addSwitchRow(
-                camCard, "自动同步视觉日记到电脑与云盘", "关闭后仅在手机本地保存，不推送到远端");
-        camCard.addView(UiStyle.createHairline(this, 6, 6));
-
-        TextView camModeLabel = UiStyle.createSubtleText(this, "提炼与推送时机");
-        camModeLabel.setTypeface(Typeface.DEFAULT_BOLD);
-        camModeLabel.setTextColor(UiStyle.TEXT_PRIMARY);
-        camCard.addView(camModeLabel);
-
-        LinearLayout camModeRow = createSegmentedTrack();
-        String[][] camModes = new String[][]{
+        addModuleOverrideSection(camCard, AppConfig.MOD_CAMERA, true, new String[][]{
                 {AppConfig.CAMERA_PUSH_AUTO, "攒批自动"},
                 {AppConfig.CAMERA_PUSH_SYNC, "随同步一起"},
-                {AppConfig.CAMERA_PUSH_MANUAL, "仅手动提炼"}
-        };
-        cameraPushModeBtns.clear();
-        for (final String[] cm : camModes) {
-            TextView seg = new TextView(this);
-            seg.setText(cm[1]);
-            seg.setGravity(Gravity.CENTER);
-            seg.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-            seg.setPadding(dp(8), dp(8), dp(8), dp(8));
-            seg.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    AppConfig.get(SetupActivity.this).setCameraPushMode(cm[0]);
-                    applyCameraPushModeSelection(cm[0]);
-                }
-            });
-            cameraPushModeBtns.put(cm[0], seg);
-            camModeRow.addView(seg, new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        }
-        LinearLayout.LayoutParams cmlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        cmlp.setMargins(0, dp(6), 0, dp(8));
-        camCard.addView(camModeRow, cmlp);
+                {AppConfig.CAMERA_PUSH_MANUAL, "仅手动"}
+        });
+        camCard.addView(UiStyle.createHairline(this, 8, 6));
+        pushCameraDiarySwitch = addSwitchRow(
+                camCard, "启用视觉日记远端同步", "关闭后仅在手机本地提炼保存，不上传电脑或云盘");
         camCard.addView(UiStyle.createHairline(this, 4, 4));
-
         pushCameraAudioAlignSwitch = addSwitchRow(
                 camCard, "声画人物对齐（结合同期声纹）", "自动引入 ±3 分钟内的声纹人名与对话语境");
         camCard.addView(UiStyle.createHairline(this, 4, 4));
@@ -2822,7 +2760,7 @@ public final class SetupActivity extends Activity {
                 camCard, "保留「今日待跟进线索」板块", "在视觉日记顶部汇总白板/文档/对话中的待办线索");
         camCard.addView(UiStyle.createHairline(this, 4, 4));
         pushCameraWebhookSwitch = addSwitchRow(
-                camCard, "同步推送到外部 Webhook", "需先在上方总控中启用 Webhook 通道");
+                camCard, "跟随全局时同步到 Webhook", "仅在跟随全局且全局 Webhook 开启时生效");
 
         pushCameraDiarySwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
             @Override public void onCheckedChanged(CompoundButton b, boolean c) {
@@ -2844,22 +2782,20 @@ public final class SetupActivity extends Activity {
                 if (!updatingPushSwitches) AppConfig.get(SetupActivity.this).setPushCameraWebhook(c);
             }
         });
-        pushModuleCards.put("camera", camCard);
+        pushModuleCards.put(AppConfig.MOD_CAMERA, camCard);
         root.addView(camCard, UiStyle.cardParams(this));
 
-        // Module 4: 随手拍 (随手拍/YYYY-MM/YYYY-MM-DD/)
+        // Module 4: 随手拍
         LinearLayout snapCard = UiStyle.createCard(this);
         snapCard.addView(UiStyle.createCardTitle(this, "随手拍（随手拍/YYYY-MM/YYYY-MM-DD/）"));
-        TextView snapSub = UiStyle.createSubtleText(
-                this, "日常小计与饮食拍照默认仅提炼结构化文字进入通知日报，不额外上传原图");
-        LinearLayout.LayoutParams snlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        snlp.setMargins(0, dp(2), 0, dp(6));
-        snapCard.addView(snapSub, snlp);
-
+        addModuleOverrideSection(snapCard, AppConfig.MOD_SNAPSHOT, false, new String[][]{
+                {"sync", "随全局周期"},
+                {"manual", "仅手动同步"}
+        });
+        snapCard.addView(UiStyle.createHairline(this, 8, 6));
         pushRawPhotosSwitch = addSwitchRow(
-                snapCard, "同步随手拍原图到电脑与云盘",
-                "开启后自动按年月归档原图至「<根目录>/随手拍/YYYY-MM/YYYY-MM-DD/」");
+                snapCard, "同步随手拍原图（日常小计 / 饮食）",
+                "默认仅提炼文字写入日报；开启后额外归档原图至「随手拍」目录");
         pushRawPhotosSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
             @Override
             public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
@@ -2867,7 +2803,7 @@ public final class SetupActivity extends Activity {
                 AppConfig.get(SetupActivity.this).setPushRawPhotos(isChecked);
             }
         });
-        pushModuleCards.put("snapshot", snapCard);
+        pushModuleCards.put(AppConfig.MOD_SNAPSHOT, snapCard);
         root.addView(snapCard, UiStyle.cardParams(this));
 
         applyPushModuleSelection(selectedPushModule);
@@ -2875,8 +2811,123 @@ public final class SetupActivity extends Activity {
         return root;
     }
 
+    private void addModuleOverrideSection(
+            LinearLayout parent,
+            final String modKey,
+            boolean supportsWebhook,
+            String[][] timingOpts) {
+        Switch followSw = addSwitchRow(
+                parent, "跟随全局推送设置", "默认继承上方全局推送通道与周期；关闭后可单独定制");
+        modFollowGlobalSwitches.put(modKey, followSw);
+
+        TextView inheritHint = UiStyle.createSubtleText(this, "");
+        inheritHint.setBackground(UiStyle.rounded(this, UiStyle.BG_SUBTLE, UiStyle.HAIRLINE, 1, 8));
+        inheritHint.setPadding(dp(10), dp(7), dp(10), dp(7));
+        LinearLayout.LayoutParams ihlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ihlp.setMargins(0, dp(4), 0, 0);
+        parent.addView(inheritHint, ihlp);
+        modInheritHints.put(modKey, inheritHint);
+
+        final LinearLayout overrideBox = new LinearLayout(this);
+        overrideBox.setOrientation(LinearLayout.VERTICAL);
+        overrideBox.setBackground(UiStyle.rounded(this, UiStyle.BG_SUBTLE, UiStyle.HAIRLINE, 1, 10));
+        overrideBox.setPadding(dp(10), dp(8), dp(10), dp(10));
+        LinearLayout.LayoutParams oblp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        oblp.setMargins(0, dp(6), 0, 0);
+
+        TextView chHeader = UiStyle.createSubtleText(this, "独立推送通道");
+        chHeader.setTypeface(Typeface.DEFAULT_BOLD);
+        chHeader.setTextColor(UiStyle.TEXT_PRIMARY);
+        overrideBox.addView(chHeader);
+
+        Switch lanSw = addSwitchRow(overrideBox, "局域网 / Tailscale", "单独推送到此通道");
+        Switch cloudSw = addSwitchRow(overrideBox, "坚果云 / WebDAV", "单独同步到云盘");
+        modLanSwitches.put(modKey, lanSw);
+        modCloudSwitches.put(modKey, cloudSw);
+        lanSw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(CompoundButton b, boolean c) {
+                if (!updatingPushSwitches) AppConfig.get(SetupActivity.this).setModuleUseLan(modKey, c);
+            }
+        });
+        cloudSw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(CompoundButton b, boolean c) {
+                if (!updatingPushSwitches) AppConfig.get(SetupActivity.this).setModuleUseCloud(modKey, c);
+            }
+        });
+
+        if (supportsWebhook) {
+            Switch whSw = addSwitchRow(overrideBox, "外部 Webhook", "单独发送到群机器人");
+            modWebhookSwitches.put(modKey, whSw);
+            whSw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+                @Override public void onCheckedChanged(CompoundButton b, boolean c) {
+                    if (!updatingPushSwitches) AppConfig.get(SetupActivity.this).setModuleUseWebhook(modKey, c);
+                }
+            });
+        }
+
+        if (timingOpts != null && timingOpts.length > 0) {
+            TextView tHeader = UiStyle.createSubtleText(this, "独立推送周期");
+            tHeader.setTypeface(Typeface.DEFAULT_BOLD);
+            tHeader.setTextColor(UiStyle.TEXT_PRIMARY);
+            LinearLayout.LayoutParams thlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            thlp.setMargins(0, dp(6), 0, dp(4));
+            overrideBox.addView(tHeader, thlp);
+
+            LinearLayout tTrack = createSegmentedTrack();
+            final Map<String, TextView> btnMap = new LinkedHashMap<String, TextView>();
+            for (final String[] opt : timingOpts) {
+                TextView tv = new TextView(this);
+                tv.setText(opt[1]);
+                tv.setGravity(Gravity.CENTER);
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+                tv.setPadding(dp(6), dp(7), dp(6), dp(7));
+                tv.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        AppConfig.get(SetupActivity.this).setModuleTiming(modKey, opt[0]);
+                        styleSegmentButtons(btnMap, opt[0]);
+                    }
+                });
+                btnMap.put(opt[0], tv);
+                tTrack.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            }
+            modTimingBtns.put(modKey, btnMap);
+            overrideBox.addView(tTrack);
+        }
+
+        parent.addView(overrideBox, oblp);
+        modOverridePanels.put(modKey, overrideBox);
+
+        followSw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                if (!updatingPushSwitches) {
+                    AppConfig.get(SetupActivity.this).setModuleFollowGlobal(modKey, isChecked);
+                }
+                updateModuleOverrideVisibility(modKey, isChecked);
+            }
+        });
+    }
+
+    private void updateModuleOverrideVisibility(String modKey, boolean followGlobal) {
+        TextView hint = modInheritHints.get(modKey);
+        LinearLayout panel = modOverridePanels.get(modKey);
+        if (hint != null) {
+            hint.setVisibility(followGlobal ? View.VISIBLE : View.GONE);
+            if (followGlobal) {
+                hint.setText("当前跟随全局：" + AppConfig.get(this).describeGlobalPushSummary());
+            }
+        }
+        if (panel != null) {
+            panel.setVisibility(followGlobal ? View.GONE : View.VISIBLE);
+        }
+    }
+
     private void applyPushModuleSelection(String moduleKey) {
-        selectedPushModule = pushModuleCards.containsKey(moduleKey) ? moduleKey : "daily";
+        selectedPushModule = pushModuleCards.containsKey(moduleKey) ? moduleKey : AppConfig.MOD_DAILY;
         styleSegmentButtons(pushModuleBtns, selectedPushModule);
         for (Map.Entry<String, LinearLayout> e : pushModuleCards.entrySet()) {
             e.getValue().setVisibility(e.getKey().equals(selectedPushModule) ? View.VISIBLE : View.GONE);
@@ -2889,30 +2940,16 @@ public final class SetupActivity extends Activity {
     }
 
     private void refreshPushLogPreview() {
-        AppConfig cfg = AppConfig.get(this);
-        if (pushGlobalChannelText != null) {
-            List<String> active = new ArrayList<String>();
-            if (cfg.allowLanSync() && cfg.hasDesktopApi()) active.add("局域网直连");
-            if (cfg.allowCloudSync() && cfg.hasWebdav()) active.add("坚果云 WebDAV");
-            if (cfg.isWebhookEnabled() && !cfg.getWebhookUrl().isEmpty()) active.add("Webhook");
-            if (active.isEmpty()) {
-                pushGlobalChannelText.setText("尚未连通同步通道（点击前往配置）");
-                pushGlobalChannelText.setTextColor(UiStyle.WARN_TEXT);
-            } else {
-                StringBuilder sb = new StringBuilder();
-                for (int i = 0; i < active.size(); i++) {
-                    if (i > 0) sb.append(" · ");
-                    sb.append(active.get(i));
-                }
-                pushGlobalChannelText.setText(sb.toString());
-                pushGlobalChannelText.setTextColor(UiStyle.OK_TEXT);
-            }
-        }
-        if (webhookConfigPanel != null && webhookEnableSwitch != null) {
-            webhookConfigPanel.setVisibility(webhookEnableSwitch.isChecked() ? View.VISIBLE : View.GONE);
-        }
+        refreshSyncMethodOverview();
         if (pushLogStatsText != null) {
             pushLogStatsText.setText(PushLogStore.formatStatsLine(this));
+        }
+        AppConfig cfg = AppConfig.get(this);
+        String[] mods = new String[]{
+                AppConfig.MOD_DAILY, AppConfig.MOD_VOICE, AppConfig.MOD_CAMERA, AppConfig.MOD_SNAPSHOT
+        };
+        for (String mod : mods) {
+            updateModuleOverrideVisibility(mod, cfg.isModuleFollowGlobal(mod));
         }
     }
 
@@ -3983,6 +4020,25 @@ public final class SetupActivity extends Activity {
         if (pushCameraActionsSwitch != null) pushCameraActionsSwitch.setChecked(cfg.isPushCameraActions());
         if (pushCameraWebhookSwitch != null) pushCameraWebhookSwitch.setChecked(cfg.isPushCameraWebhook());
         applyCameraPushModeSelection(cfg.getCameraPushMode());
+        String[] allMods = new String[]{
+                AppConfig.MOD_DAILY, AppConfig.MOD_VOICE, AppConfig.MOD_CAMERA, AppConfig.MOD_SNAPSHOT
+        };
+        for (String mod : allMods) {
+            boolean follow = cfg.isModuleFollowGlobal(mod);
+            Switch fSw = modFollowGlobalSwitches.get(mod);
+            if (fSw != null) fSw.setChecked(follow);
+            Switch lSw = modLanSwitches.get(mod);
+            if (lSw != null) lSw.setChecked(cfg.isModuleUseLan(mod));
+            Switch cSw = modCloudSwitches.get(mod);
+            if (cSw != null) cSw.setChecked(cfg.isModuleUseCloud(mod));
+            Switch wSw = modWebhookSwitches.get(mod);
+            if (wSw != null) wSw.setChecked(cfg.isModuleUseWebhook(mod));
+            Map<String, TextView> tBtns = modTimingBtns.get(mod);
+            if (tBtns != null && !tBtns.isEmpty()) {
+                styleSegmentButtons(tBtns, cfg.getModuleTiming(mod));
+            }
+            updateModuleOverrideVisibility(mod, follow);
+        }
         refreshPushLogPreview();
         if (webhookEnableSwitch != null) webhookEnableSwitch.setChecked(cfg.isWebhookEnabled());
         if (webhookUrlInput != null) webhookUrlInput.setText(cfg.getWebhookUrl());
@@ -10473,10 +10529,11 @@ public final class SetupActivity extends Activity {
         settingsMenuContainer.addView(UiStyle.createSectionCaption(this, "同步与推送"));
         boolean syncOk = cfg.hasAnyActiveSyncTarget();
         String syncSub = (cfg.hasDesktopApi() ? "局域网已配" : "局域网未配")
-                + " · " + (cfg.hasWebdav() ? "坚果云已连" : "坚果云未配");
+                + " · " + (cfg.hasWebdav() ? "坚果云已配" : "坚果云未配")
+                + " · " + (!cfg.getWebhookUrl().isEmpty() ? "Webhook已配" : "Webhook未配");
         addSettingsMenuRow(
                 "cloud", UiStyle.ACCENT_VITAL_BG, UiStyle.ACCENT_VITAL,
-                "同步与云盘", syncSub,
+                "同步方式", syncSub,
                 syncOk ? "已连通" : "待配", syncOk,
                 new View.OnClickListener() {
                     @Override public void onClick(View v) { switchSettingsSubTab(SUBSET_SYNC); }

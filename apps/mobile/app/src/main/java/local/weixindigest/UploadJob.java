@@ -328,7 +328,7 @@ public final class UploadJob extends JobService {
             Exception lanErr = null;
             Exception davErr = null;
             String channelMode = cfg.getSyncChannelMode();
-            if (cfg.allowLanSync() && cfg.hasDesktopApi()) {
+            if (cfg.effectiveAllowLan(AppConfig.MOD_DAILY)) {
                 try {
                     lanPath = ArkMindSyncBridge.uploadDailyViaLan(
                             cfg, day, cfg.isOrganizeByYearMonth(), markdown);
@@ -340,8 +340,8 @@ public final class UploadJob extends JobService {
                             false, "通知日记/" + day + ".md", lanEx.getMessage());
                 }
             }
-            boolean shouldCloud = cfg.allowCloudSync() && cfg.hasWebdav()
-                    && (AppConfig.SYNC_CHANNEL_BOTH.equals(channelMode) || lanPath == null);
+            boolean shouldCloud = cfg.effectiveAllowCloud(AppConfig.MOD_DAILY)
+                    && (!cfg.isModuleFollowGlobal(AppConfig.MOD_DAILY) || AppConfig.SYNC_CHANNEL_BOTH.equals(channelMode) || lanPath == null);
             if (shouldCloud) {
                 try {
                     String dailyDavUrl = SyncPathResolver.resolveWebDavCategoryUrl(
@@ -376,7 +376,7 @@ public final class UploadJob extends JobService {
                         ? (" / 睡眠 " + HealthImageProcessor.formatSleepDuration(dailyCtx.sleepTotalMin)) : "")
                         + (healthRecords.isEmpty() ? "" : (" / 身体 " + healthRecords.size()))
                         + "，" + modeDesc + "）";
-                if (cfg.isWebhookEnabled() && !cfg.getWebhookUrl().isEmpty()) {
+                if (cfg.effectiveAllowWebhook(AppConfig.MOD_DAILY)) {
                     WebhookPushClient.PushResult wr = WebhookPushClient.pushMarkdown(
                             appCtx, day + " 每日日报",
                             (dailySummaryMd != null && !dailySummaryMd.trim().isEmpty()) ? dailySummaryMd : markdown);
@@ -384,7 +384,7 @@ public final class UploadJob extends JobService {
                             wr.ok, "Webhook", wr.message);
                     if (wr.ok) summary = summary + " · 已推送 Webhook";
                 }
-                if (!AppConfig.VOICE_PUSH_MANUAL.equals(cfg.getVoicePushMode())) {
+                if (!AppConfig.VOICE_PUSH_MANUAL.equals(cfg.effectiveModuleTiming(AppConfig.MOD_VOICE))) {
                     try {
                         List<VoiceStore.Segment> vs = VoiceStore.loadSegments(appCtx, day);
                         if (vs != null && !vs.isEmpty()) {
@@ -488,7 +488,7 @@ public final class UploadJob extends JobService {
                 Exception lanErr = null;
                 Exception davErr = null;
                 String channelMode = cfg.getSyncChannelMode();
-                if (cfg.allowLanSync() && cfg.hasDesktopApi()) {
+                if (cfg.effectiveAllowLan(AppConfig.MOD_DAILY)) {
                     try {
                         lanPath = ArkMindSyncBridge.uploadDailyViaLan(
                                 cfg, today, cfg.isOrganizeByYearMonth(), markdown);
@@ -500,8 +500,8 @@ public final class UploadJob extends JobService {
                                 false, "通知日记/" + today + ".md", lanEx.getMessage());
                     }
                 }
-                boolean shouldCloud = cfg.allowCloudSync() && cfg.hasWebdav()
-                        && (AppConfig.SYNC_CHANNEL_BOTH.equals(channelMode) || lanPath == null);
+                boolean shouldCloud = cfg.effectiveAllowCloud(AppConfig.MOD_DAILY)
+                        && (!cfg.isModuleFollowGlobal(AppConfig.MOD_DAILY) || AppConfig.SYNC_CHANNEL_BOTH.equals(channelMode) || lanPath == null);
                 if (shouldCloud) {
                     try {
                         String dailyDavUrl = SyncPathResolver.resolveWebDavCategoryUrl(
@@ -585,7 +585,7 @@ public final class UploadJob extends JobService {
                 cfg.recordSuccess(lastDetail);
             }
             // Best-effort on-device distillation & daily Markdown sync for wearable camera frames
-            if (!AppConfig.CAMERA_PUSH_MANUAL.equals(cfg.getCameraPushMode())
+            if (!AppConfig.CAMERA_PUSH_MANUAL.equals(cfg.effectiveModuleTiming(AppConfig.MOD_CAMERA))
                     && (VisionRelayService.pendingCount(appCtx) > 0 || VisionDiaryProcessor.hasUnsyncedDays(appCtx))) {
                 VisionRelayService.flushPending(appCtx, true);
             }

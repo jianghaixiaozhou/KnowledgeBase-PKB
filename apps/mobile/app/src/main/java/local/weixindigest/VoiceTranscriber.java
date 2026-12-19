@@ -219,7 +219,7 @@ public final class VoiceTranscriber {
         boolean davOk = false;
         StringBuilder notes = new StringBuilder();
 
-        if (cfg.allowLanSync() && cfg.hasDesktopApi()) {
+        if (cfg.effectiveAllowLan(AppConfig.MOD_VOICE)) {
             try {
                 String lanVoiceDir = SyncPathResolver.resolveLanCategoryDir(
                         cfg.getDesktopLanTargetDir(), SyncPathResolver.CAT_VOICE);
@@ -236,7 +236,7 @@ public final class VoiceTranscriber {
             }
         }
 
-        if (cfg.allowCloudSync() && cfg.hasWebdav()) {
+        if (cfg.effectiveAllowCloud(AppConfig.MOD_VOICE)) {
             try {
                 String voiceDirUrl = SyncPathResolver.resolveWebDavCategoryUrl(
                         cfg.getWebdavUrl(), SyncPathResolver.CAT_VOICE);
@@ -257,7 +257,7 @@ public final class VoiceTranscriber {
         }
 
         boolean webhookOk = false;
-        if (cfg.isWebhookEnabled() && !cfg.getWebhookUrl().isEmpty()) {
+        if (cfg.effectiveAllowWebhook(AppConfig.MOD_VOICE)) {
             WebhookPushClient.PushResult wr = WebhookPushClient.pushMarkdown(
                     ctx, day + " 语音日记", !aiSummary.isEmpty() ? aiSummary : finalMd);
             webhookOk = wr.ok;

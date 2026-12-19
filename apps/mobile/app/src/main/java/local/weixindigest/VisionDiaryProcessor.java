@@ -352,8 +352,9 @@ final class VisionDiaryProcessor {
             }
 
             // Honor camera push mode on auto-arrival (Stage 1 screening already ran above)
-            if (!forceAll && !AppConfig.CAMERA_PUSH_AUTO.equals(cfg.getCameraPushMode())) {
-                String modeLabel = AppConfig.CAMERA_PUSH_SYNC.equals(cfg.getCameraPushMode())
+            String camTiming = cfg.effectiveModuleTiming(AppConfig.MOD_CAMERA);
+            if (!forceAll && !AppConfig.CAMERA_PUSH_AUTO.equals(camTiming)) {
+                String modeLabel = AppConfig.CAMERA_PUSH_SYNC.equals(camTiming)
                         ? "将在定时同步时自动提炼" : "当前为仅手动提炼模式";
                 String msg = "端侧已留存 " + remainingReady + " 张关键帧（" + modeLabel + "）";
                 return new VisionRelayManager.FlushResult(true, 0, 0, remainingReady, msg);
@@ -490,7 +491,7 @@ final class VisionDiaryProcessor {
             boolean whOk = false;
             StringBuilder detail = new StringBuilder();
 
-            if (cfg.allowLanSync() && cfg.hasDesktopApi()) {
+            if (cfg.effectiveAllowLan(AppConfig.MOD_CAMERA)) {
                 try {
                     String lanCamDir = SyncPathResolver.resolveLanCategoryDir(
                             cfg.getDesktopLanTargetDir(), SyncPathResolver.CAT_CAMERA);
@@ -508,7 +509,7 @@ final class VisionDiaryProcessor {
                 }
             }
 
-            if (cfg.allowCloudSync() && cfg.hasWebdav()) {
+            if (cfg.effectiveAllowCloud(AppConfig.MOD_CAMERA)) {
                 try {
                     String camDirUrl = SyncPathResolver.resolveWebDavCategoryUrl(
                             cfg.getWebdavUrl(), SyncPathResolver.CAT_CAMERA);
@@ -529,7 +530,7 @@ final class VisionDiaryProcessor {
                 }
             }
 
-            if (cfg.isPushCameraWebhook() && cfg.isWebhookEnabled() && !cfg.getWebhookUrl().isEmpty()) {
+            if (cfg.effectiveAllowWebhook(AppConfig.MOD_CAMERA)) {
                 WebhookPushClient.PushResult wr = WebhookPushClient.pushMarkdown(
                         ctx, day + " 随身相机视觉日记", md);
                 whOk = wr.ok;

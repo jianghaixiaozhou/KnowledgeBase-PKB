@@ -87,6 +87,8 @@ describe("vision-daily-digest", () => {
     expect(parseVisionPhotoTimeLabel("cam_unsynced_000001.jpg")).toBe("未校时")
     expect(extractVisionDayFromSubdir("vision/2026-12-16")).toBe("2026-12-16")
     expect(extractVisionDayFromSubdir("vision/2026-12-16/")).toBe("2026-12-16")
+    expect(extractVisionDayFromSubdir("社交信息/随身相机/2026-12/2026-12-18")).toBe("2026-12-18")
+    expect(extractVisionDayFromSubdir("随身相机/2026-12/2026-12-18/")).toBe("2026-12-18")
     expect(extractVisionDayFromSubdir("日迹日报/2026")).toBeNull()
   })
 

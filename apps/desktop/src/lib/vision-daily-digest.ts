@@ -113,7 +113,7 @@ export function parseVisionPhotoTimeLabel(filename: string): string {
 
 export function extractVisionDayFromSubdir(subdir: string): string | null {
   const norm = (subdir || "").trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "")
-  const m = norm.match(/^vision\/(\d{4}-\d{2}-\d{2})$/)
+  const m = norm.match(/(?:^|\/)(?:vision|随身相机)\/(?:\d{4}-\d{2}\/)?(\d{4}-\d{2}-\d{2})$/)
   return m ? m[1] : null
 }
 
@@ -138,23 +138,83 @@ export function classifyVisionCaption(rawCaption: string): {
   return { isJunk: false, cleanCaption: trimmed }
 }
 
+async function findVisionDaySubdirs(
+  projectPath: string,
+  day: string,
+  hintSubdir?: string,
+): Promise<string[]> {
+  const root = normalizePath(projectPath)
+  const sourcesAbs = `${root}/raw/sources`
+  const ym = day.slice(0, 7) // YYYY-MM
+  const candidates = new Set<string>()
+
+  const cleanHint = (hintSubdir || "").trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "")
+  if (cleanHint && extractVisionDayFromSubdir(cleanHint) === day) {
+    candidates.add(cleanHint)
+  }
+
+  // Fast direct checks for unified root and legacy vision root
+  candidates.add(`随身相机/${ym}/${day}`)
+  candidates.add(`随身相机/${day}`)
+  candidates.add(`vision/${day}`)
+
+  // Discover `<anyRoot>/随身相机/YYYY-MM/YYYY-MM-DD` (e.g. `社交信息/随身相机/2026-12/2026-12-18`)
+  try {
+    if (await fileExists(sourcesAbs)) {
+      const tree = await listDirectory(sourcesAbs, { includeHidden: false, maxDepth: 3 })
+      const walk = (nodes: typeof tree, prefix: string) => {
+        for (const node of nodes) {
+          if (!node.is_dir) continue
+          const rel = prefix ? `${prefix}/${node.name}` : node.name
+          if (node.name === "随身相机" || node.name === "vision") {
+            candidates.add(`${rel}/${ym}/${day}`)
+            candidates.add(`${rel}/${day}`)
+          } else if (node.children && node.children.length > 0) {
+            walk(node.children, rel)
+          }
+        }
+      }
+      walk(tree, "")
+    }
+  } catch {
+    // ignore and rely on direct candidates
+  }
+
+  const existing: string[] = []
+  for (const sub of candidates) {
+    if (await fileExists(`${sourcesAbs}/${sub}`)) {
+      existing.push(sub)
+    }
+  }
+  return existing
+}
+
 export async function listVisionPhotosForDay(
   projectPath: string,
   day: string,
+  hintSubdir?: string,
 ): Promise<VisionPhotoEntry[]> {
-  const dirAbs = `${normalizePath(projectPath)}/raw/sources/vision/${day}`
-  if (!(await fileExists(dirAbs))) return []
-  const nodes = await listDirectory(dirAbs, { includeHidden: false, maxDepth: 1 })
+  const root = normalizePath(projectPath)
+  const subdirs = await findVisionDaySubdirs(root, day, hintSubdir)
   const photos: VisionPhotoEntry[] = []
-  for (const node of nodes) {
-    if (node.is_dir) continue
-    if (!isVisionImageFilename(node.name)) continue
-    photos.push({
-      filename: node.name,
-      absPath: normalizePath(node.path),
-      relPath: `raw/sources/vision/${day}/${node.name}`,
-      timeLabel: parseVisionPhotoTimeLabel(node.name),
-    })
+  const seenRel = new Set<string>()
+
+  for (const sub of subdirs) {
+    const dirAbs = `${root}/raw/sources/${sub}`
+    const nodes = await listDirectory(dirAbs, { includeHidden: false, maxDepth: 1 })
+    for (const node of nodes) {
+      if (node.is_dir) continue
+      if (!isVisionImageFilename(node.name)) continue
+      const relPath = `raw/sources/${sub}/${node.name}`
+      if (seenRel.has(relPath)) continue
+      seenRel.add(relPath)
+      photos.push({
+        filename: node.name,
+        absPath: normalizePath(node.path),
+        relPath,
+        timeLabel: parseVisionPhotoTimeLabel(node.name),
+      })
+    }
   }
   photos.sort((a, b) => a.filename.localeCompare(b.filename))
   return photos
@@ -488,6 +548,7 @@ export async function runVisionDailyDigest(
   projectPath: string,
   options?: {
     day?: string
+    subdir?: string
     llmConfig?: LlmConfig
     onProgress?: (step: string) => void
     signal?: AbortSignal
@@ -500,7 +561,7 @@ export async function runVisionDailyDigest(
 
   const task = (async (): Promise<VisionDigestRunResult> => {
     const llmConfig = options?.llmConfig ?? useWikiStore.getState().llmConfig
-    const photos = await listVisionPhotosForDay(projectPath, day)
+    const photos = await listVisionPhotosForDay(projectPath, day, options?.subdir)
     if (photos.length === 0) {
       return {
         day,
@@ -511,7 +572,7 @@ export async function runVisionDailyDigest(
         digestRelPath: null,
         suggestionsAdded: 0,
         usedFallbackSummary: false,
-        message: `${day} 暂无随身相机照片（raw/sources/vision/${day}）`,
+        message: `${day} 暂无随身相机照片（未在 raw/sources/…/随身相机/ 或 vision/ 下找到）`,
       }
     }
 
@@ -569,7 +630,8 @@ export async function runVisionDailyDigest(
       options?.signal,
     )
 
-    const digestRelPath = `raw/sources/vision/${day}/线下视觉摘要.md`
+    const firstDirRel = photos[0].relPath.slice(0, photos[0].relPath.lastIndexOf("/"))
+    const digestRelPath = `${firstDirRel}/线下视觉摘要.md`
     const digestAbsPath = `${normalizePath(projectPath)}/${digestRelPath}`
     const markdown = buildVisionDailyMarkdown({
       day,
@@ -655,7 +717,7 @@ export function scheduleAutoVisionDigestForUpload(
 
   const timer = setTimeout(() => {
     autoDigestTimers.delete(key)
-    void runVisionDailyDigest(projectPath, { day }).catch(() => {
+    void runVisionDailyDigest(projectPath, { day, subdir }).catch(() => {
       // silent background failure; user can still trigger manually from Workbench
     })
   }, debounceMs)

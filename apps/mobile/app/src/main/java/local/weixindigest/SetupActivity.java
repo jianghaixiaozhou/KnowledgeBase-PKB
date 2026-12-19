@@ -67,6 +67,8 @@ public final class SetupActivity extends Activity {
     private static final int REQ_PERM_ACTIVITY = 201;
     private static final int REQ_PERM_LOCATION = 202;
     private static final int REQ_PERM_RECORD_AUDIO = 203;
+    private static final int REQ_PERM_VISION_BT = 204;
+    private boolean pendingVisionBtScanBind = false;
 
     private static final int MAX_CONFIG_BYTES = 64 * 1024;
     private static final long AUTO_UPDATE_INTERVAL_MS = 6L * 3600L * 1000L;
@@ -2053,7 +2055,7 @@ public final class SetupActivity extends Activity {
         LinearLayout visionCard = UiStyle.createCard(this);
         visionCard.addView(UiStyle.createCardTitle(this, "随身相机视觉日记（Timer Camera X）"));
         TextView visionTip = UiStyle.createSubtleText(this,
-                "开启手机热点并启动接收服务后，照片将在手机端自动过滤废片与重复帧、结合同期声纹录音提炼高价值记录，并合并为每天唯一的 随身相机/YYYY-MM-DD.md 同步到电脑端，提炼后自动清理原图。");
+                "支持「蓝牙免热点自动传图」（外出只需开着手机蓝牙，无需开个人热点）：首次在相机开机/按键蓝灯闪时点下方「蓝牙一键绑定」即可自动配对；此后相机攒满照片醒来会静默通过蓝牙推给手机，端侧筛片 + 声纹对齐提炼为每天唯一的 随身相机/YYYY-MM-DD.md 并阅后即焚清理原图。");
         LinearLayout.LayoutParams vtlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         vtlp.setMargins(0, dp(4), 0, dp(6));
@@ -2066,26 +2068,39 @@ public final class SetupActivity extends Activity {
         visionCard.addView(visionRelayStatusText, vslp);
 
         visionRelayTokenInput = UiStyle.addLabeledInput(
-                this, visionCard, "相机中转密钥（可选，与相机配网一致）", "留空表示热点内免密接收",
+                this, visionCard, "相机通讯密钥（可选，蓝牙与热点共用）", "留空表示免密接收",
                 InputType.TYPE_CLASS_TEXT);
+
+        Button visionBtBindBtn = UiStyle.createPrimaryButton(this, "蓝牙一键绑定相机 / 立即拉取（免热点）");
+        LinearLayout.LayoutParams btBtnLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        btBtnLp.setMargins(0, dp(10), 0, dp(2));
+        visionBtBindBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                runScanAndBindVisionCameraBt();
+            }
+        });
+        busyLockButtons.add(visionBtBindBtn);
+        visionCard.addView(visionBtBindBtn, btBtnLp);
 
         LinearLayout visionBtnRow = new LinearLayout(this);
         visionBtnRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams vbp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        vbp.setMargins(0, dp(10), 0, dp(2));
+        vbp.setMargins(0, dp(8), 0, dp(2));
         LinearLayout.LayoutParams lh1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         lh1.setMargins(0, 0, dp(6), 0);
         LinearLayout.LayoutParams lh2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         lh2.setMargins(dp(6), 0, 0, 0);
-        visionRelayToggleBtn = UiStyle.createPrimaryButton(this, "开启相机接收服务");
+        visionRelayToggleBtn = UiStyle.createTonalButton(this, "开启后台接收服务");
         visionRelayToggleBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 toggleVisionRelayService();
             }
         });
-        Button visionFlushBtn = UiStyle.createTonalButton(this, "立即提炼并同步视觉日记");
+        Button visionFlushBtn = UiStyle.createTonalButton(this, "立即提炼并同步日记");
         visionFlushBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -4183,6 +4198,12 @@ public final class SetupActivity extends Activity {
         maybeCheckUpdateSilently();
         StepTracker.sampleThrottledAsync(this);
         maybeRefreshTodayWeatherSilently();
+        if (AppConfig.get(this).isVisionRelayAutoStart() && !VisionRelayService.isRunning()) {
+            try {
+                VisionRelayService.startRelay(this);
+            } catch (Exception ignored) {
+            }
+        }
     }
 
     @Override
@@ -4199,16 +4220,30 @@ public final class SetupActivity extends Activity {
         if (visionRelayStatusText == null || visionRelayToggleBtn == null) return;
         AppConfig cfg = AppConfig.get(this);
         boolean running = VisionRelayService.isRunning();
+        boolean btListening = VisionRelayService.isBtListening();
         int port = running ? VisionRelayService.getBoundPort() : cfg.getVisionRelayPort();
         int pending = VisionRelayService.pendingCount(this);
         int sessionRec = VisionRelayService.getSessionReceivedCount();
+        String boundName = cfg.getVisionBtBoundName();
+        String boundMac = cfg.getVisionBtBoundMac();
+        int lastBatMv = cfg.getVisionBtLastBatteryMv();
         String lastMsg = cfg.getVisionRelayLastStatus();
         StringBuilder sb = new StringBuilder();
-        sb.append(running ? "● 接收服务运行中" : "○ 接收服务已停止")
-                .append(" · 端口 ").append(port)
+        sb.append(running ? "● 后台接收运行中" : "○ 后台接收已停止")
+                .append(btListening ? "（蓝牙免热点监听就绪" : "（")
+                .append(btListening ? " · 端口 " : "端口 ").append(port).append("）")
                 .append(" · 待提炼 ").append(pending).append(" 张");
         if (sessionRec > 0) {
             sb.append("（本次已收 ").append(sessionRec).append(" 张）");
+        }
+        if (!boundMac.isEmpty()) {
+            sb.append("\n已绑定相机：").append(boundName.isEmpty() ? "ArkMind-Cam" : boundName)
+                    .append(" (").append(boundMac).append(")");
+            if (lastBatMv > 0) {
+                sb.append(" · 最近电量 ").append(lastBatMv).append("mV");
+            }
+        } else {
+            sb.append("\n蓝牙状态：尚未绑定相机（按住相机侧键1秒或插USB亮蓝灯后点下方「蓝牙一键绑定」）");
         }
         String todayStats = VisionDiaryProcessor.getTodayStatsSummary(this);
         if (!todayStats.isEmpty()) {
@@ -4217,15 +4252,14 @@ public final class SetupActivity extends Activity {
         if (running) {
             List<String> ips = VisionRelayManager.listLocalIpv4Hints();
             if (!ips.isEmpty()) {
-                sb.append("\n本机地址：").append(ips.get(0)).append(":").append(port)
-                        .append("（相机连热点自动打给网关）");
+                sb.append("\n备用热点地址：").append(ips.get(0)).append(":").append(port);
             }
         }
         if (!lastMsg.isEmpty()) {
             sb.append("\n最近状态：").append(lastMsg);
         }
         visionRelayStatusText.setText(sb.toString());
-        visionRelayToggleBtn.setText(running ? "停止相机接收服务" : "开启相机接收服务");
+        visionRelayToggleBtn.setText(running ? "停止后台接收" : "开启后台接收");
     }
 
     private void toggleVisionRelayService() {
@@ -4238,8 +4272,13 @@ public final class SetupActivity extends Activity {
             VisionRelayService.stopRelay(this);
             Toast.makeText(this, "已停止随身相机接收服务", Toast.LENGTH_SHORT).show();
         } else {
+            if (!VisionBluetoothRelay.hasConnectPermission(this)) {
+                pendingVisionBtScanBind = false;
+                requestPermissions(VisionBluetoothRelay.requiredPermissions(), REQ_PERM_VISION_BT);
+                return;
+            }
             VisionRelayService.startRelay(this);
-            Toast.makeText(this, "随身相机热点接收已开启（端口 " + cfg.getVisionRelayPort() + "）", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "随身相机蓝牙免热点接收已开启", Toast.LENGTH_SHORT).show();
         }
         if (rootShell != null) {
             rootShell.postDelayed(new Runnable() {
@@ -4249,6 +4288,36 @@ public final class SetupActivity extends Activity {
                 }
             }, 350L);
         }
+    }
+
+    private void runScanAndBindVisionCameraBt() {
+        AppConfig cfg = AppConfig.get(this);
+        if (visionRelayTokenInput != null) {
+            cfg.setVisionRelayToken(visionRelayTokenInput.getText().toString().trim());
+        }
+        saveLanFromUiSilent();
+        if (!VisionBluetoothRelay.hasScanPermission(this)) {
+            pendingVisionBtScanBind = true;
+            requestPermissions(VisionBluetoothRelay.requiredPermissions(), REQ_PERM_VISION_BT);
+            return;
+        }
+        setBusy(true);
+        Toast.makeText(this, "正在扫描并蓝牙连接 ArkMind-Cam（请确保相机蓝灯闪烁或插电唤醒）...", Toast.LENGTH_SHORT).show();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final VisionBluetoothRelay.ConnectResult res =
+                        VisionRelayService.scanAndBindBluetoothCamera(SetupActivity.this);
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        setBusy(false);
+                        updateVisionRelayCardUi();
+                        Toast.makeText(SetupActivity.this, res.message, Toast.LENGTH_LONG).show();
+                    }
+                });
+            }
+        }, "vision-bt-scan-bind").start();
     }
 
     private void runFlushVisionRelayNow() {
@@ -4368,6 +4437,23 @@ public final class SetupActivity extends Activity {
                 Toast.makeText(this, "已开启全天语音收音", Toast.LENGTH_SHORT).show();
             } else {
                 Toast.makeText(this, "未授予麦克风权限，无法开启全天收音", Toast.LENGTH_LONG).show();
+            }
+        } else if (requestCode == REQ_PERM_VISION_BT) {
+            if (VisionBluetoothRelay.hasConnectPermission(this)) {
+                if (pendingVisionBtScanBind && VisionBluetoothRelay.hasScanPermission(this)) {
+                    pendingVisionBtScanBind = false;
+                    runScanAndBindVisionCameraBt();
+                } else {
+                    pendingVisionBtScanBind = false;
+                    VisionRelayService.startRelay(this);
+                    updateVisionRelayCardUi();
+                    Toast.makeText(this, "已开启随身相机蓝牙免热点接收服务", Toast.LENGTH_SHORT).show();
+                }
+            } else {
+                pendingVisionBtScanBind = false;
+                VisionRelayService.startRelay(this);
+                updateVisionRelayCardUi();
+                Toast.makeText(this, "未授予附近设备蓝牙权限，仅开启热点端口接收", Toast.LENGTH_LONG).show();
             }
         }
     }

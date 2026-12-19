@@ -53,7 +53,13 @@ String renderPage(const CamConfig& cfg, const String& notice) {
     html += "<a class='btn sec' style='text-align:center;text-decoration:none' href='/sync'>立即同步队列</a></div></div>";
 
     html += "<form method='POST' action='/save'>";
-    html += "<div class='card'><h3>1. 手机热点中转（外出主力推荐）</h3>";
+    html += "<div class='card'><h3>0. 蓝牙免热点直连手机（外出首选，无需开热点）</h3>";
+    html += "<div class='meta'>相机蓝牙名: <b>" + htmlEscape(ConfigStore::btDeviceName()) + "</b> · 当前绑定手机: <b>"
+            + (ConfigStore::hasBoundPhoneBt(cfg) ? htmlEscape(cfg.phoneBtMac) : String("待手机端一键扫描绑定")) + "</b></div>";
+    html += "<label><input type='checkbox' name='bt_en' value='1' style='width:auto;margin-right:6px'" + String(cfg.btEnabled ? " checked" : "") + ">启用蓝牙免热点自动传图（优先走蓝牙，失败再尝试下方 Wi-Fi）</label>";
+    html += "<label>已绑定手机蓝牙 MAC（留空可解除绑定，重新在手机 ArkMind 一键绑定）</label><input name='bt_mac' value='" + htmlEscape(cfg.phoneBtMac) + "' placeholder='手机连接一次后自动填入'></div>";
+
+    html += "<div class='card'><h3>1. 手机热点中转（可选备用）</h3>";
     html += "<label>手机 2.4GHz 热点名称 (SSID)</label><input name='w0_ssid' value='" + htmlEscape(cfg.wifi[0].ssid) + "' placeholder='例如 iPhone / Android 热点名'>";
     html += "<label>手机热点密码</label><input name='w0_pass' type='password' value='" + htmlEscape(cfg.wifi[0].password) + "'>";
     html += "<label>手机中转端口 (默认 19829)</label><input name='rel_port' type='number' value='" + String(cfg.relayPort) + "'>";
@@ -163,6 +169,11 @@ void WebPortal::runBlocking(CamConfig& cfg, uint32_t timeoutMs) {
         cfg.wifi[2].ssid.trim();
         cfg.wifi[2].password = server.arg("w2_pass");
         cfg.wifi[2].useMobileRelay = false;
+
+        cfg.btEnabled = server.hasArg("bt_en");
+        cfg.phoneBtMac = server.arg("bt_mac");
+        cfg.phoneBtMac.trim();
+        cfg.phoneBtMac.toUpperCase();
 
         cfg.desktopUrl = server.arg("desk_url");
         cfg.desktopUrl.trim();

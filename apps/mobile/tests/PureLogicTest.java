@@ -45,6 +45,14 @@ public final class PureLogicTest {
         passed++;
     }
 
+    private static void assertTrue(String msg, boolean cond) {
+        check(cond, msg);
+    }
+
+    private static void assertEquals(String msg, Object expected, Object actual) {
+        checkEquals(expected, actual, msg);
+    }
+
     private static void testSyncSchedulerDates() {
         checkEquals("2026", SyncScheduler.yearOf("2026-11-24"), "yearOf");
         checkEquals("11月", SyncScheduler.monthFolderOf("2026-11-24"), "monthFolderOf 11");
@@ -1313,6 +1321,7 @@ public final class PureLogicTest {
         testStartOfDayMillis();
         testLlmReasoningEmptyDiagnostic();
         testVisionRelayServerAndDesktopForward();
+        testVisionBluetoothSppProtocol();
         testVoiceVadAndStoreHelpers();
         testVoiceprintAndHotwords();
         testAudioDecoderAndSleepMonitor();
@@ -1358,6 +1367,65 @@ public final class PureLogicTest {
                 SyncPathResolver.resolveLanSourcesSubdir("MyMount", SyncPathResolver.CAT_SNAPSHOT, "2026-12-16"));
         String davVoice = SyncPathResolver.resolveWebDavCategoryUrl("https://dav.jianguoyun.com/dav/ArkMind/日迹日报/", SyncPathResolver.CAT_VOICE);
         assertTrue("dav voice avoids double nesting", davVoice.startsWith("https://dav.jianguoyun.com/dav/ArkMind/") && !davVoice.contains("日迹日报"));
+    }
+
+    private static void testVisionBluetoothSppProtocol() throws Exception {
+        java.io.File tmpQueue = java.nio.file.Files.createTempDirectory("arkmind-bt-test").toFile();
+        try {
+            check(VisionBluetoothProtocol.isArkMindCameraName("ArkMind-Cam-6668"), "camera bt prefix recognized");
+            check(!VisionBluetoothProtocol.isArkMindCameraName("AirPods Pro"), "non-camera bt name rejected");
+
+            byte[] fakeJpeg1 = new byte[]{(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 1, 2, 3, (byte) 0xFF, (byte) 0xD9};
+            byte[] fakeJpeg2 = new byte[]{(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE1, 9, 8, 7, 6, (byte) 0xFF, (byte) 0xD9};
+
+            java.io.ByteArrayOutputStream camStream = new java.io.ByteArrayOutputStream();
+            String h1 = "PHOTO " + fakeJpeg1.length + " 1797604116 4185 timercam-6668-1 cam_20261219_165200_000001.jpg\n";
+            camStream.write(h1.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            camStream.write(fakeJpeg1);
+            // Duplicate idempotency key must dedup cleanly
+            camStream.write(h1.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            camStream.write(fakeJpeg1);
+            String h2 = "PHOTO " + fakeJpeg2.length + " 1797604236 4179 timercam-6668-2 cam_20261219_165400_000002.jpg\n";
+            camStream.write(h2.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            camStream.write(fakeJpeg2);
+            String done = "DONE 2 4179 1C8F57BD6668 ArkMind-Cam-6668\n";
+            camStream.write(done.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+            java.io.ByteArrayInputStream in = new java.io.ByteArrayInputStream(camStream.toByteArray());
+            java.io.ByteArrayOutputStream phoneOut = new java.io.ByteArrayOutputStream();
+            final int[] cbCount = new int[]{0};
+
+            VisionBluetoothProtocol.SessionSummary sum = VisionBluetoothProtocol.handleStreamSession(
+                    in,
+                    phoneOut,
+                    tmpQueue,
+                    "sec123",
+                    new VisionRelayManager.OnPhotoReceivedListener() {
+                        @Override
+                        public void onPhotoReceived(VisionRelayManager.QueuedPhotoMeta meta, int totalQueued) {
+                            cbCount[0]++;
+                        }
+                    });
+
+            check(sum.ok, "bt spp session ok");
+            checkEquals(3, sum.receivedCount, "bt spp processed 3 frames (1 deduped in queue)");
+            checkEquals(3, cbCount[0], "bt spp callback fired for each frame");
+            checkEquals(4179, sum.batteryMv, "bt spp battery mv parsed from DONE");
+            checkEquals("ArkMind-Cam-6668", sum.cameraName, "bt spp camera name parsed");
+            checkEquals(2, VisionRelayManager.listQueue(tmpQueue).size(), "bt spp queue deduped to 2 unique photos");
+
+            String phoneReplies = new String(phoneOut.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+            check(phoneReplies.startsWith("HELLO ARKMIND_PHONE ") && phoneReplies.contains(" sec123\n"),
+                    "bt spp greeting includes epoch and token");
+            check(phoneReplies.contains("\nOK ") && phoneReplies.endsWith("BYE\n"),
+                    "bt spp sent OK ACKs and BYE");
+        } finally {
+            java.io.File[] files = tmpQueue.listFiles();
+            if (files != null) {
+                for (java.io.File f : files) f.delete();
+            }
+            tmpQueue.delete();
+        }
     }
 
     private static void testWebhookPushPayloadBuilder() {

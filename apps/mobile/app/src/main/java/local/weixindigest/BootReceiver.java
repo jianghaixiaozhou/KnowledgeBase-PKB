@@ -15,10 +15,22 @@ public final class BootReceiver extends BroadcastReceiver {
             UploadJob.reschedule(context);
             WeixinListener.requestRebindIfEnabled(context);
             StepTracker.sampleThrottledAsync(context);
+            if (AppConfig.get(context).isVisionRelayAutoStart()) {
+                try {
+                    VisionRelayService.startRelay(context);
+                } catch (Exception ignored) {
+                }
+            }
         } else if (Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) {
             UploadJob.reschedule(context);
             WeixinListener.forceReconnectIfDisconnected(context, true);
             StepTracker.sampleThrottledAsync(context);
+            if (AppConfig.get(context).isVisionRelayAutoStart()) {
+                try {
+                    VisionRelayService.startRelay(context);
+                } catch (Exception ignored) {
+                }
+            }
         }
     }
 }

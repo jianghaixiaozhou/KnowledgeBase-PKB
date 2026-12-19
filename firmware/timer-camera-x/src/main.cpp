@@ -3,6 +3,7 @@
 #include <M5TimerCAM.h>
 #include <esp_sleep.h>
 
+#include "bt_sync.h"
 #include "config_store.h"
 #include "frame_diff.h"
 #include "photo_queue.h"
@@ -145,9 +146,9 @@ void setup() {
     CamConfig cfg;
     ConfigStore::load(cfg);
 
-    // 2. Enter Captive Portal if unconfigured OR if user double-pressed the side button.
+    // 2. Enter Captive Portal if double-pressed side button OR neither BT nor Wi-Fi is enabled.
     const bool doubleBootDetected = (!isRtcWake && LittleFS.exists(kBootPendingFlag));
-    if (!ConfigStore::hasAnyWifi(cfg) || doubleBootDetected) {
+    if ((!cfg.btEnabled && !ConfigStore::hasAnyWifi(cfg)) || doubleBootDetected) {
         if (LittleFS.exists(kBootPendingFlag)) LittleFS.remove(kBootPendingFlag);
         Serial.println("[ArkMindCam] Entering Web Config Portal (ArkMind-Cam-Setup)...");
         WebPortal::runBlocking(cfg);
@@ -162,11 +163,11 @@ void setup() {
             flag.print("1");
             flag.close();
         }
-        // Subtle 1-blink acknowledgment for manual wake/button press.
-        blinkLed(1, 60, 0, 50);
+        // Clearly visible 1-blink acknowledgment for manual wake/button press (10-bit LEDC max uint8 = 255).
+        blinkLed(1, 160, 0, 255);
     }
 
-    // 3. Low-battery guard: protect LittleFS from brownout during Wi-Fi TX bursts.
+    // 3. Low-battery guard: protect LittleFS from brownout during BT/Wi-Fi TX bursts.
     if (batMv > 1500 && batMv < kLowBatteryMv) {
         Serial.printf("[Power] Low battery (%dmV), deferring capture/sync.\n", (int)batMv);
         sleepSafely(1800);
@@ -178,29 +179,64 @@ void setup() {
     bool savedPhoto = false;
     captureAndMaybeQueue(cfg, !isRtcWake, epochUtc, savedPhoto);
 
-    if (savedPhoto && (!cfg.ledStealth || !isRtcWake)) {
-        blinkLed(1, 45, 0, 45);
+    if (savedPhoto && !cfg.ledStealth && isRtcWake) {
+        blinkLed(1, 90, 0, 180);
     }
 
-    // 5. Smart Wi-Fi sync trigger:
-    //    - Always on manual button press (user just opened phone hotspot & tapped button!)
-    //    - Always while charging on USB (batMv >= 4210mV)
-    //    - Whenever queued photos reach syncBatchSize (default 12)
-    //    - On first unsynced boot with >= 1 photo so RTC gets calibrated quickly
+    // 5. Zero-Hotspot Bluetooth First -> Optional Wi-Fi Fallback:
     const size_t qCount = PhotoQueue::count();
     const bool isCharging = (batMv >= kUsbChargingMv);
+    const bool batchDue =
+        (qCount >= cfg.syncBatchSize) && (((qCount - cfg.syncBatchSize) % 3) == 0);
     const bool shouldTrySync =
-        (qCount > 0) &&
-        (!isRtcWake || isCharging || qCount >= cfg.syncBatchSize || epochUtc == 0);
+        (qCount > 0) && (!isRtcWake || isCharging || batchDue || epochUtc == 0);
 
-    if (shouldTrySync) {
+    if (cfg.btEnabled) {
+        if (!ConfigStore::hasBoundPhoneBt(cfg)) {
+            // Unbound camera: open 60s discoverable Bluetooth Server window whenever on USB or button-pressed
+            if (!isRtcWake || isCharging) {
+                BtSyncReport btBind = BtSync::waitForPhoneBindingOrPull(cfg, batMv, 60000);
+                Serial.printf("[BT-Bind] connected=%d newlyBound=%d mac=%s uploaded=%u rem=%u err=%s\n",
+                              btBind.btConnected ? 1 : 0, btBind.newlyBound ? 1 : 0,
+                              btBind.boundMac.c_str(), (unsigned)btBind.uploaded,
+                              (unsigned)btBind.remaining, btBind.lastError.c_str());
+                if (btBind.btConnected) {
+                    blinkLed(btBind.newlyBound ? 3 : 2, 130, 100, 255);
+                }
+            }
+        } else if (shouldTrySync) {
+            BtSyncReport btRep = BtSync::pushToBoundPhone(cfg, batMv);
+            Serial.printf("[BT-Sync] connected=%d mac=%s uploaded=%u failed=%u rem=%u err=%s\n",
+                          btRep.btConnected ? 1 : 0, cfg.phoneBtMac.c_str(),
+                          (unsigned)btRep.uploaded, (unsigned)btRep.failed,
+                          (unsigned)btRep.remaining, btRep.lastError.c_str());
+            if (btRep.uploaded > 0 && (!cfg.ledStealth || !isRtcWake)) {
+                blinkLed(2, 130, 100, 255);
+            }
+            // If user manually pressed the button and bound phone didn't answer, open 25s discoverable window
+            // so user can re-bind a new phone or pull manually from ArkMind App.
+            if (!btRep.btConnected && !isRtcWake) {
+                BtSyncReport btPull = BtSync::waitForPhoneBindingOrPull(cfg, batMv, 25000);
+                Serial.printf("[BT-PullFallback] connected=%d mac=%s uploaded=%u rem=%u err=%s\n",
+                              btPull.btConnected ? 1 : 0, btPull.boundMac.c_str(),
+                              (unsigned)btPull.uploaded, (unsigned)btPull.remaining,
+                              btPull.lastError.c_str());
+                if (btPull.btConnected) {
+                    blinkLed(2, 130, 100, 255);
+                }
+            }
+        }
+    }
+
+    // Fallback to configured Wi-Fi (Home/Office LAN or Hotspot) only if photos remain queued
+    if (shouldTrySync && PhotoQueue::count() > 0 && ConfigStore::hasAnyWifi(cfg)) {
         SyncReport rep = SyncClient::syncQueue(cfg, batMv);
-        Serial.printf("[Sync] done: wifi=%d ssid=%s relay=%d uploaded=%u failed=%u rem=%u err=%s\n",
+        Serial.printf("[WiFi-Sync] done: wifi=%d ssid=%s relay=%d uploaded=%u failed=%u rem=%u err=%s\n",
                       rep.wifiConnected ? 1 : 0, rep.connectedSsid.c_str(), rep.usedRelay ? 1 : 0,
                       (unsigned)rep.uploaded, (unsigned)rep.failed, (unsigned)rep.remaining,
                       rep.lastError.c_str());
         if (rep.uploaded > 0 && (!cfg.ledStealth || !isRtcWake)) {
-            blinkLed(2, 55, 65, 70);
+            blinkLed(2, 120, 90, 255);
         }
     }
 

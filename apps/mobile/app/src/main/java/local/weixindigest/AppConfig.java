@@ -25,6 +25,11 @@ final class AppConfig {
     private static final String KEY_VISION_RELAY_PORT = "vision_relay_port";
     private static final String KEY_VISION_RELAY_TOKEN = "vision_relay_token";
     private static final String KEY_VISION_RELAY_LAST_STATUS = "vision_relay_last_status";
+    private static final String KEY_VISION_RELAY_AUTO_START = "vision_relay_auto_start";
+    private static final String KEY_VISION_BT_BOUND_MAC = "vision_bt_bound_mac";
+    private static final String KEY_VISION_BT_BOUND_NAME = "vision_bt_bound_name";
+    private static final String KEY_VISION_BT_LAST_BAT_MV = "vision_bt_last_bat_mv";
+    private static final String KEY_VISION_BT_LAST_SYNC_MS = "vision_bt_last_sync_ms";
     private static final String KEY_VOICE_ASR_MODE = "voice_asr_mode";
     private static final String KEY_VOICE_CLOUD_URL = "voice_cloud_url";
     private static final String KEY_VOICE_CLOUD_MODEL = "voice_cloud_model";
@@ -227,6 +232,46 @@ final class AppConfig {
 
     void setVisionRelayLastStatus(String status) {
         prefs.edit().putString(KEY_VISION_RELAY_LAST_STATUS, status == null ? "" : status.trim()).apply();
+    }
+
+    boolean isVisionRelayAutoStart() {
+        return prefs.getBoolean(KEY_VISION_RELAY_AUTO_START, false);
+    }
+
+    void setVisionRelayAutoStart(boolean enabled) {
+        prefs.edit().putBoolean(KEY_VISION_RELAY_AUTO_START, enabled).apply();
+    }
+
+    String getVisionBtBoundMac() {
+        return prefs.getString(KEY_VISION_BT_BOUND_MAC, "");
+    }
+
+    void setVisionBtBoundMac(String mac) {
+        prefs.edit().putString(KEY_VISION_BT_BOUND_MAC, mac == null ? "" : mac.trim().toUpperCase(Locale.ROOT)).apply();
+    }
+
+    String getVisionBtBoundName() {
+        return prefs.getString(KEY_VISION_BT_BOUND_NAME, "");
+    }
+
+    void setVisionBtBoundName(String name) {
+        prefs.edit().putString(KEY_VISION_BT_BOUND_NAME, name == null ? "" : name.trim()).apply();
+    }
+
+    int getVisionBtLastBatteryMv() {
+        return prefs.getInt(KEY_VISION_BT_LAST_BAT_MV, 0);
+    }
+
+    void setVisionBtLastBatteryMv(int mv) {
+        prefs.edit().putInt(KEY_VISION_BT_LAST_BAT_MV, Math.max(0, mv)).apply();
+    }
+
+    long getVisionBtLastSyncMs() {
+        return prefs.getLong(KEY_VISION_BT_LAST_SYNC_MS, 0L);
+    }
+
+    void setVisionBtLastSyncMs(long ms) {
+        prefs.edit().putLong(KEY_VISION_BT_LAST_SYNC_MS, Math.max(0L, ms)).apply();
     }
 
     void setOrganizeByYearMonth(boolean enabled) {

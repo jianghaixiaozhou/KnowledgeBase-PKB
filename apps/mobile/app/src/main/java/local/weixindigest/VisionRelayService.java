@@ -14,10 +14,14 @@ import java.io.File;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Foreground service that runs the local HTTP receiver (port 19829) so the wearable
- * Timer Camera X can upload photos over the phone's personal hotspot without Android
- * killing the background process. Received photos are immediately forwarded in the
- * background to ArkMind Desktop over Tailscale or LAN.
+ * Foreground service that runs BOTH:
+ *   1. Zero-hotspot Bluetooth Classic SPP listener (`VisionBluetoothRelay.BtAcceptServer`) so
+ *      M5Stack Timer Camera X automatically pushes photos to the phone in the background without
+ *      needing a phone Wi-Fi hotspot;
+ *   2. Local HTTP receiver (port 19829) as an optional hotspot/LAN fallback.
+ *
+ * Received photos are screened locally, aligned with voiceprints, distilled into today's single
+ * `随身相机/.../YYYY-MM-DD.md` diary, and burned after reading via `VisionDiaryProcessor`.
  */
 public final class VisionRelayService extends Service {
     static final String ACTION_START = "local.weixindigest.VISION_RELAY_START";
@@ -26,14 +30,20 @@ public final class VisionRelayService extends Service {
     private static final int NOTIFICATION_ID = 3901;
 
     private static volatile boolean sRunning = false;
+    private static volatile boolean sBtListening = false;
     private static volatile int sBoundPort = VisionRelayManager.DEFAULT_PORT;
     private static final AtomicInteger sSessionReceived = new AtomicInteger(0);
     private static volatile Runnable sStatusListener;
 
     private VisionRelayManager.RelayServer server;
+    private VisionBluetoothRelay.BtAcceptServer btServer;
 
     static boolean isRunning() {
         return sRunning;
+    }
+
+    static boolean isBtListening() {
+        return sRunning && sBtListening;
     }
 
     static int getBoundPort() {
@@ -74,7 +84,57 @@ public final class VisionRelayService extends Service {
         return res;
     }
 
+    private static VisionRelayManager.OnPhotoReceivedListener createIntakeListener(
+            final Context appCtx,
+            final VisionRelayService serviceOrNull) {
+        return new VisionRelayManager.OnPhotoReceivedListener() {
+            @Override
+            public void onPhotoReceived(VisionRelayManager.QueuedPhotoMeta meta, int totalQueued) {
+                int rec = sSessionReceived.incrementAndGet();
+                if (serviceOrNull != null) {
+                    serviceOrNull.updateNotification("本次已收 " + rec + " 张 · 待提炼 " + totalQueued + " 张");
+                }
+                notifyUiChanged();
+                Thread t = new Thread(new Runnable() {
+                    @Override
+                    public void run() {
+                        VisionRelayManager.FlushResult fr = flushPending(appCtx, false);
+                        if (serviceOrNull != null) {
+                            serviceOrNull.updateNotification("本次已收 " + sSessionReceived.get()
+                                    + " 张 · 待提炼 " + fr.remaining + " 张");
+                        }
+                        notifyUiChanged();
+                    }
+                }, "vision-relay-distill");
+                t.setDaemon(true);
+                t.start();
+            }
+        };
+    }
+
+    /**
+     * Active 1-tap Bluetooth scan + bind + pull from `SetupActivity`.
+     * Automatically ensures the background receiver service is running so subsequent camera
+     * wakeups push directly over Bluetooth without hotspot.
+     */
+    static VisionBluetoothRelay.ConnectResult scanAndBindBluetoothCamera(Context ctx) {
+        final Context appCtx = ctx.getApplicationContext();
+        AppConfig cfg = AppConfig.get(appCtx);
+        cfg.setVisionRelayAutoStart(true);
+        if (!isRunning()) {
+            startRelay(appCtx);
+        }
+        VisionBluetoothRelay.ConnectResult res = VisionBluetoothRelay.scanAndConnectNow(
+                appCtx,
+                getQueueDir(appCtx),
+                cfg.getVisionRelayToken(),
+                createIntakeListener(appCtx, null));
+        notifyUiChanged();
+        return res;
+    }
+
     static void startRelay(Context ctx) {
+        AppConfig.get(ctx).setVisionRelayAutoStart(true);
         Intent intent = new Intent(ctx.getApplicationContext(), VisionRelayService.class);
         intent.setAction(ACTION_START);
         if (Build.VERSION.SDK_INT >= 26) {
@@ -85,6 +145,7 @@ public final class VisionRelayService extends Service {
     }
 
     static void stopRelay(Context ctx) {
+        AppConfig.get(ctx).setVisionRelayAutoStart(false);
         Intent intent = new Intent(ctx.getApplicationContext(), VisionRelayService.class);
         intent.setAction(ACTION_STOP);
         ctx.getApplicationContext().startService(intent);
@@ -104,67 +165,88 @@ public final class VisionRelayService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent == null ? ACTION_START : intent.getAction();
         if (ACTION_STOP.equals(action)) {
+            AppConfig.get(this).setVisionRelayAutoStart(false);
             stopSelf();
             return START_NOT_STICKY;
         }
 
         ensureNotificationChannel();
-        Notification notif = buildNotification("等待相机连接热点传图...");
+        Notification notif = buildNotification("蓝牙免热点 + 局域网接收准备中...");
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(NOTIFICATION_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
         } else {
             startForeground(NOTIFICATION_ID, notif);
         }
 
+        final Context appCtx = getApplicationContext();
+        AppConfig cfg = AppConfig.get(appCtx);
+        int port = cfg.getVisionRelayPort();
+        String token = cfg.getVisionRelayToken();
+        VisionRelayManager.OnPhotoReceivedListener intakeListener = createIntakeListener(appCtx, this);
+
         if (server == null || !server.isRunning()) {
-            final Context appCtx = getApplicationContext();
-            AppConfig cfg = AppConfig.get(appCtx);
-            int port = cfg.getVisionRelayPort();
-            String token = cfg.getVisionRelayToken();
             try {
                 server = new VisionRelayManager.RelayServer(
                         getQueueDir(appCtx),
                         port,
                         token,
-                        new VisionRelayManager.OnPhotoReceivedListener() {
-                            @Override
-                            public void onPhotoReceived(VisionRelayManager.QueuedPhotoMeta meta, int totalQueued) {
-                                int rec = sSessionReceived.incrementAndGet();
-                                updateNotification("本次已收 " + rec + " 张 · 待提炼 " + totalQueued + " 张");
-                                notifyUiChanged();
-                                // Screen immediately (zero-token) and batch-distill into daily .md when ready
-                                Thread t = new Thread(new Runnable() {
-                                    @Override
-                                    public void run() {
-                                        VisionRelayManager.FlushResult fr = flushPending(appCtx, false);
-                                        updateNotification("本次已收 " + sSessionReceived.get()
-                                                + " 张 · 待提炼 " + fr.remaining + " 张");
-                                        notifyUiChanged();
-                                    }
-                                }, "vision-relay-distill");
-                                t.setDaemon(true);
-                                t.start();
-                            }
-                        });
+                        intakeListener);
                 sBoundPort = server.start();
                 sRunning = true;
-                cfg.setVisionRelayLastStatus("接收服务运行中（端口 " + sBoundPort + "）");
-                int pending = pendingCount(appCtx);
-                updateNotification("端口 " + sBoundPort + " 就绪 · 待提炼 " + pending + " 张");
-                notifyUiChanged();
             } catch (Exception ex) {
                 sRunning = false;
-                cfg.setVisionRelayLastStatus("启动失败：" + ex.getMessage());
+                cfg.setVisionRelayLastStatus("HTTP 端口启动失败：" + ex.getMessage());
                 notifyUiChanged();
                 stopSelf();
+                return START_NOT_STICKY;
             }
         }
+
+        if (btServer == null) {
+            btServer = new VisionBluetoothRelay.BtAcceptServer(
+                    appCtx,
+                    getQueueDir(appCtx),
+                    token,
+                    intakeListener,
+                    new Runnable() {
+                        @Override
+                        public void run() {
+                            sBtListening = btServer != null && btServer.isListening();
+                            refreshIdleNotification(appCtx);
+                            notifyUiChanged();
+                        }
+                    });
+            btServer.start();
+        }
+
+        sBtListening = btServer != null && btServer.isListening();
+        cfg.setVisionRelayLastStatus("接收服务运行中（蓝牙免热点 + 端口 " + sBoundPort + "）");
+        refreshIdleNotification(appCtx);
+        notifyUiChanged();
         return START_STICKY;
+    }
+
+    private void refreshIdleNotification(Context appCtx) {
+        int pending = pendingCount(appCtx);
+        String mode = (btServer != null && btServer.isListening())
+                ? "蓝牙免热点监听中"
+                : ("端口 " + sBoundPort + " 就绪");
+        String detail = mode + " · 待提炼 " + pending + " 张";
+        int rec = sSessionReceived.get();
+        if (rec > 0) {
+            detail = mode + " · 本次已收 " + rec + " 张 · 待提炼 " + pending + " 张";
+        }
+        updateNotification(detail);
     }
 
     @Override
     public void onDestroy() {
         sRunning = false;
+        sBtListening = false;
+        if (btServer != null) {
+            btServer.stop();
+            btServer = null;
+        }
         if (server != null) {
             server.stop();
             server = null;
@@ -183,8 +265,8 @@ public final class VisionRelayService extends Service {
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
         NotificationChannel ch = new NotificationChannel(
-                CHANNEL_ID, "随身相机热点中转", NotificationManager.IMPORTANCE_LOW);
-        ch.setDescription("保持手机热点接收 Timer Camera X 照片并在端侧提炼为每日视觉日记");
+                CHANNEL_ID, "随身相机蓝牙与热点接收", NotificationManager.IMPORTANCE_LOW);
+        ch.setDescription("免热点蓝牙接收 Timer Camera X 照片并在端侧提炼为每日视觉日记");
         nm.createNotificationChannel(ch);
     }
 

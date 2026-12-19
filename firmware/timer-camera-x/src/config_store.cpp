@@ -13,6 +13,40 @@ String ConfigStore::chipIdHex() {
     return String(buf);
 }
 
+String ConfigStore::btDeviceName() {
+    String id = chipIdHex();
+    String suffix = id.length() >= 4 ? id.substring(id.length() - 4) : id;
+    return "ArkMind-Cam-" + suffix;
+}
+
+bool ConfigStore::parseBtMac(const String& macStr, uint8_t out[6]) {
+    String s = macStr;
+    s.trim();
+    if (s.length() != 17) return false;
+    unsigned int b[6] = {0};
+    if (sscanf(s.c_str(), "%02x:%02x:%02x:%02x:%02x:%02x",
+               &b[0], &b[1], &b[2], &b[3], &b[4], &b[5]) != 6) {
+        return false;
+    }
+    bool nonZero = false;
+    for (int i = 0; i < 6; ++i) {
+        out[i] = static_cast<uint8_t>(b[i] & 0xFF);
+        if (out[i] != 0) nonZero = true;
+    }
+    // Reject dummy Android masked MAC 02:00:00:00:00:00
+    if (out[0] == 0x02 && out[1] == 0 && out[2] == 0 && out[3] == 0 && out[4] == 0 && out[5] == 0) {
+        return false;
+    }
+    return nonZero;
+}
+
+String ConfigStore::formatBtMac(const uint8_t mac[6]) {
+    char buf[20];
+    snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X",
+             mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+    return String(buf);
+}
+
 bool ConfigStore::load(CamConfig& out) {
     Preferences prefs;
     if (!prefs.begin(kPrefsNs, true)) {
@@ -20,6 +54,8 @@ bool ConfigStore::load(CamConfig& out) {
         out.wifi[0] = {"", "", true};   // Slot 0: Mobile hotspot relay
         out.wifi[1] = {"", "", false};  // Slot 1: Home Wi-Fi -> Desktop
         out.wifi[2] = {"", "", false};  // Slot 2: Office Wi-Fi -> Desktop
+        out.btEnabled = true;
+        out.phoneBtMac = "";
         out.desktopUrl = "";
         out.apiToken = "";
         out.relayPort = 19829;
@@ -28,7 +64,7 @@ bool ConfigStore::load(CamConfig& out) {
         out.frameSize = 1;  // SXGA 1280x1024
         out.jpegQuality = 14;
         out.diffThreshold = 11;
-        out.syncBatchSize = 12;
+        out.syncBatchSize = 6;
         out.ledStealth = true;
         out.nextSeq = 1;
         out.tzOffsetSec = 8 * 3600;
@@ -41,11 +77,14 @@ bool ConfigStore::load(CamConfig& out) {
 
     out.wifi[1].ssid = prefs.getString("w1_ssid", "");
     out.wifi[1].password = prefs.getString("w1_pass", "");
-    out.wifi[1].useMobileRelay = prefs.getBool("w1_rel", false);
+    out.wifi[1].useMobileRelay = false;
 
     out.wifi[2].ssid = prefs.getString("w2_ssid", "");
     out.wifi[2].password = prefs.getString("w2_pass", "");
-    out.wifi[2].useMobileRelay = prefs.getBool("w2_rel", false);
+    out.wifi[2].useMobileRelay = false;
+
+    out.btEnabled = prefs.getBool("bt_en", true);
+    out.phoneBtMac = prefs.getString("bt_mac", "");
 
     out.desktopUrl = prefs.getString("desk_url", "");
     out.apiToken = prefs.getString("api_tok", "");
@@ -63,7 +102,7 @@ bool ConfigStore::load(CamConfig& out) {
     if (out.jpegQuality > 35) out.jpegQuality = 35;
 
     out.diffThreshold = prefs.getUChar("diff_th", 11);
-    out.syncBatchSize = prefs.getUChar("sync_n", 12);
+    out.syncBatchSize = prefs.getUChar("sync_n", 6);
     if (out.syncBatchSize < 1) out.syncBatchSize = 1;
 
     out.ledStealth = prefs.getBool("stealth", true);
@@ -92,6 +131,9 @@ bool ConfigStore::save(const CamConfig& cfg) {
     prefs.putString("w2_pass", cfg.wifi[2].password);
     prefs.putBool("w2_rel", cfg.wifi[2].useMobileRelay);
 
+    prefs.putBool("bt_en", cfg.btEnabled);
+    prefs.putString("bt_mac", cfg.phoneBtMac);
+
     prefs.putString("desk_url", cfg.desktopUrl);
     prefs.putString("api_tok", cfg.apiToken);
     prefs.putUShort("rel_port", cfg.relayPort);
@@ -116,6 +158,21 @@ uint32_t ConfigStore::bumpSeq() {
     prefs.putUInt("seq", seq + 1);
     prefs.end();
     return seq;
+}
+
+bool ConfigStore::savePhoneBtMac(const String& macStr) {
+    Preferences prefs;
+    if (!prefs.begin(kPrefsNs, false)) return false;
+    String clean = macStr;
+    clean.trim();
+    prefs.putString("bt_mac", clean);
+    prefs.end();
+    return true;
+}
+
+bool ConfigStore::hasBoundPhoneBt(const CamConfig& cfg) {
+    uint8_t dummy[6];
+    return cfg.btEnabled && parseBtMac(cfg.phoneBtMac, dummy);
 }
 
 bool ConfigStore::hasAnyWifi(const CamConfig& cfg) {

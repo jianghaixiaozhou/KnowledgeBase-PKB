@@ -479,7 +479,7 @@ final class VisionBluetoothRelay {
         }
 
         try {
-            AppConfig cfgPull = AppConfig.get(ctx);
+            AppConfig cfgPull = AppConfig.get(appCtx);
             VisionBluetoothProtocol.SessionSummary sum =
                     VisionBluetoothProtocol.handleStreamSession(
                             socket.getInputStream(),

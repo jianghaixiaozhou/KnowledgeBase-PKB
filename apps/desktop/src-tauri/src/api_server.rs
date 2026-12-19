@@ -2291,19 +2291,39 @@ fn handle_lan_sync_todos(app: &AppHandle, project_id: &str, body: &str) -> ApiRe
         Ok(project) => project,
         Err(e) => return err(404, e),
     };
-    let incoming: Vec<crate::cloud_sync::engine::SyncTodoItem> = if body.trim().is_empty() {
-        Vec::new()
+    let (incoming, handled_suggestions): (
+        Vec<crate::cloud_sync::engine::SyncTodoItem>,
+        Vec<crate::cloud_sync::engine::HandledSuggestion>,
+    ) = if body.trim().is_empty() {
+        (Vec::new(), Vec::new())
     } else {
         match serde_json::from_str::<Value>(body) {
-            Ok(Value::Array(arr)) => serde_json::from_value(Value::Array(arr)).unwrap_or_default(),
-            Ok(Value::Object(map)) => map
-                .get("items")
-                .cloned()
-                .and_then(|v| serde_json::from_value(v).ok())
-                .unwrap_or_default(),
-            _ => Vec::new(),
+            Ok(Value::Array(arr)) => (
+                serde_json::from_value(Value::Array(arr)).unwrap_or_default(),
+                Vec::new(),
+            ),
+            Ok(Value::Object(map)) => {
+                let items = map
+                    .get("items")
+                    .cloned()
+                    .and_then(|v| serde_json::from_value(v).ok())
+                    .unwrap_or_default();
+                let handled = map
+                    .get("handledSuggestions")
+                    .cloned()
+                    .and_then(|v| serde_json::from_value(v).ok())
+                    .unwrap_or_default();
+                (items, handled)
+            }
+            _ => (Vec::new(), Vec::new()),
         }
     };
+    if !handled_suggestions.is_empty() {
+        crate::cloud_sync::engine::apply_mobile_handled_suggestions(
+            Path::new(&project.path),
+            &handled_suggestions,
+        );
+    }
     match crate::cloud_sync::engine::merge_today_todos(Path::new(&project.path), incoming) {
         Ok(merged) => {
             let suggestions = crate::cloud_sync::engine::load_todo_suggestions(Path::new(&project.path));

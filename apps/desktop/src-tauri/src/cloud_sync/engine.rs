@@ -1040,14 +1040,47 @@ pub async fn sync_todos_only(project_path: &Path) -> Result<Vec<SyncTodoItem>, S
         )
         .await;
     }
-    // Also publish desktop's AI proactive suggestions so mobile renders them without running a competing LLM
+    // Also sync desktop's AI proactive suggestions bidirectionally so mobile rejections persist
+    let remote_sugg_url = webdav::join_webdav_url(
+        &cfg.webdav_url,
+        &format!("{}/todo-suggestions.json", cfg.remote_feed_dir),
+        false,
+    );
+    if let Ok((remote_sugg_raw, _)) =
+        webdav::get_text(&client, &remote_sugg_url, &cfg.username, &cfg.password).await
+    {
+        if let Ok(remote_arr) = serde_json::from_str::<Vec<serde_json::Value>>(&remote_sugg_raw) {
+            let remote_handled: Vec<HandledSuggestion> = remote_arr
+                .iter()
+                .filter_map(|v| {
+                    let obj = v.as_object()?;
+                    let id = obj.get("id")?.as_str()?.trim().to_string();
+                    let st = obj.get("status")?.as_str()?.trim().to_string();
+                    if id.is_empty() || st == "pending" {
+                        return None;
+                    }
+                    Some(HandledSuggestion {
+                        id,
+                        status: st,
+                        title: obj
+                            .get("title")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        suggested_action: obj
+                            .get("suggestedAction")
+                            .and_then(|x| x.as_str())
+                            .map(|s| s.to_string()),
+                    })
+                })
+                .collect();
+            if !remote_handled.is_empty() {
+                apply_mobile_handled_suggestions(project_path, &remote_handled);
+            }
+        }
+    }
     let suggestions = load_todo_suggestions(project_path);
     if let Ok(sugg_json) = serde_json::to_string_pretty(&suggestions) {
-        let remote_sugg_url = webdav::join_webdav_url(
-            &cfg.webdav_url,
-            &format!("{}/todo-suggestions.json", cfg.remote_feed_dir),
-            false,
-        );
         let _ = webdav::put_text(
             &client,
             &remote_sugg_url,
@@ -1065,6 +1098,27 @@ pub async fn sync_todos_only(project_path: &Path) -> Result<Vec<SyncTodoItem>, S
 /// for direct LAN pull by ArkMind Mobile.
 const TODAY_TODOS_REL_PATH: &str = ".llm-wiki/today-todos.json";
 const TODO_SUGGESTIONS_REL_PATH: &str = ".llm-wiki/todo-suggestions.json";
+const TODO_SUPPRESSIONS_REL_PATH: &str = ".llm-wiki/todo-suppressions.json";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HandledSuggestion {
+    pub id: String,
+    pub status: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggested_action: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TodoSuppressionEntry {
+    key: String,
+    title: String,
+    reason: String,
+    created_at: i64,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1292,6 +1346,148 @@ pub fn load_todo_suggestions(project_path: &Path) -> Vec<serde_json::Value> {
     serde_json::from_str::<Vec<serde_json::Value>>(&raw).unwrap_or_default()
 }
 
+fn now_epoch_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+pub fn append_todo_suppressions(project_path: &Path, additions: &[(String, &str)]) {
+    if additions.is_empty() {
+        return;
+    }
+    let path = project_path.join(TODO_SUPPRESSIONS_REL_PATH);
+    let mut existing: Vec<TodoSuppressionEntry> = fs::read_to_string(&path)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+    let mut by_key: HashMap<String, TodoSuppressionEntry> = HashMap::new();
+    for mut item in existing.drain(..) {
+        let k = if item.key.trim().is_empty() {
+            normalize_todo_key(&item.title)
+        } else {
+            item.key.clone()
+        };
+        if k.is_empty() {
+            continue;
+        }
+        item.key = k.clone();
+        by_key.insert(k, item);
+    }
+    let now = now_epoch_ms();
+    let mut changed = false;
+    for (raw_title, reason) in additions {
+        let title = raw_title.trim();
+        if title.chars().count() < 2 {
+            continue;
+        }
+        let k = normalize_todo_key(title);
+        if k.is_empty() {
+            continue;
+        }
+        match by_key.get_mut(&k) {
+            Some(prev) => {
+                if prev.reason != *reason {
+                    prev.reason = (*reason).to_string();
+                    prev.created_at = prev.created_at.max(now);
+                    changed = true;
+                }
+            }
+            None => {
+                by_key.insert(
+                    k.clone(),
+                    TodoSuppressionEntry {
+                        key: k,
+                        title: title.to_string(),
+                        reason: (*reason).to_string(),
+                        created_at: now,
+                    },
+                );
+                changed = true;
+            }
+        }
+    }
+    if !changed {
+        return;
+    }
+    let mut merged: Vec<TodoSuppressionEntry> = by_key.into_values().collect();
+    merged.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    if merged.len() > 500 {
+        merged.truncate(500);
+    }
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_string_pretty(&merged) {
+        let _ = fs::write(&path, json.as_bytes());
+    }
+}
+
+pub fn apply_mobile_handled_suggestions(project_path: &Path, handled: &[HandledSuggestion]) {
+    if handled.is_empty() {
+        return;
+    }
+    let mut by_id: HashMap<String, &HandledSuggestion> = HashMap::new();
+    let mut suppressions: Vec<(String, &str)> = Vec::new();
+    for h in handled {
+        let id = h.id.trim();
+        let st = h.status.trim();
+        if !id.is_empty() && (st == "rejected" || st == "accepted" || st == "deferred") {
+            by_id.insert(id.to_string(), h);
+        }
+        if st == "rejected" {
+            if !h.title.trim().is_empty() {
+                suppressions.push((h.title.trim().to_string(), "rejected_suggestion"));
+            }
+            if let Some(act) = h.suggested_action.as_deref() {
+                if !act.trim().is_empty() {
+                    suppressions.push((act.trim().to_string(), "rejected_suggestion"));
+                }
+            }
+        }
+    }
+
+    let mut suggestions = load_todo_suggestions(project_path);
+    let mut sugg_changed = false;
+    for s in &mut suggestions {
+        let Some(obj) = s.as_object_mut() else {
+            continue;
+        };
+        let id = obj.get("id").and_then(|v| v.as_str()).unwrap_or("").trim();
+        if let Some(h) = by_id.get(id) {
+            let cur_status = obj.get("status").and_then(|v| v.as_str()).unwrap_or("pending");
+            if cur_status == "pending" && cur_status != h.status {
+                obj.insert(
+                    "status".to_string(),
+                    serde_json::Value::String(h.status.clone()),
+                );
+                sugg_changed = true;
+                if h.status == "rejected" {
+                    if let Some(t) = obj.get("title").and_then(|v| v.as_str()) {
+                        suppressions.push((t.to_string(), "rejected_suggestion"));
+                    }
+                    if let Some(a) = obj.get("suggestedAction").and_then(|v| v.as_str()) {
+                        suppressions.push((a.to_string(), "rejected_suggestion"));
+                    }
+                }
+            }
+        }
+    }
+    if sugg_changed {
+        let path = project_path.join(TODO_SUGGESTIONS_REL_PATH);
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if let Ok(json) = serde_json::to_string_pretty(&suggestions) {
+            let _ = fs::write(&path, json.as_bytes());
+        }
+    }
+    if !suppressions.is_empty() {
+        append_todo_suppressions(project_path, &suppressions);
+    }
+}
+
 /// Merge incoming todos (from mobile LAN sync or WebDAV todos.json) with desktop's
 /// `.llm-wiki/today-todos.json` using semantic core-topic deduplication + Last-Write-Wins on `updatedAt`.
 pub fn merge_today_todos(
@@ -1368,8 +1564,25 @@ pub fn merge_today_todos(
             .cmp(&todo_status_order(&b.status))
             .then_with(|| b.updated_at.cmp(&a.updated_at))
     });
-    if merged.len() > 24 {
-        merged.truncate(24);
+    let suppressions: Vec<(String, &str)> = merged
+        .iter()
+        .filter_map(|it| {
+            if it.deleted {
+                Some((it.title.clone(), "deleted"))
+            } else if it.status == "completed" {
+                Some((it.title.clone(), "completed"))
+            } else if it.status == "closed_unnecessary" {
+                Some((it.title.clone(), "ignored"))
+            } else {
+                None
+            }
+        })
+        .collect();
+    if !suppressions.is_empty() {
+        append_todo_suppressions(project_path, &suppressions);
+    }
+    if merged.len() > 60 {
+        merged.truncate(60);
     }
 
     let target = project_path.join(TODAY_TODOS_REL_PATH);

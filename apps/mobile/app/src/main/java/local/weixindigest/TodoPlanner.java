@@ -719,19 +719,23 @@ final class TodoPlanner {
             blockedNorms.add(t.normTitle.isEmpty() ? normalizeTitle(t.title) : t.normTitle);
         }
 
-        long thirtyDaysAgo = now - 30L * 24L * 3600L * 1000L;
         List<String> blockedDisplay = new ArrayList<String>();
         Set<String> blockedDisplaySeen = new LinkedHashSet<String>();
 
-        for (EventQueue.TodoItem doneItem : queue.recentTodosByStatus(EventQueue.TodoItem.STATUS_DONE, thirtyDaysAgo)) {
+        for (EventQueue.TodoItem doneItem : queue.recentTodosByStatus(EventQueue.TodoItem.STATUS_DONE, 0L)) {
             String n = doneItem.normTitle.isEmpty() ? normalizeTitle(doneItem.title) : doneItem.normTitle;
             if (!n.isEmpty()) blockedNorms.add(n);
             if (blockedDisplaySeen.add(doneItem.title)) blockedDisplay.add(doneItem.title);
         }
-        for (EventQueue.TodoItem disItem : queue.recentTodosByStatus(EventQueue.TodoItem.STATUS_DISMISSED, thirtyDaysAgo)) {
+        for (EventQueue.TodoItem disItem : queue.recentTodosByStatus(EventQueue.TodoItem.STATUS_DISMISSED, 0L)) {
             String n = disItem.normTitle.isEmpty() ? normalizeTitle(disItem.title) : disItem.normTitle;
             if (!n.isEmpty()) blockedNorms.add(n);
             if (blockedDisplaySeen.add(disItem.title)) blockedDisplay.add(disItem.title);
+        }
+        for (String suppTitle : cfg.getSuppressedTodoTitles()) {
+            String n = normalizeTitle(suppTitle);
+            if (!n.isEmpty()) blockedNorms.add(n);
+            if (blockedDisplaySeen.add(suppTitle)) blockedDisplay.add(suppTitle);
         }
         for (EventQueue.TodoItem todayDone : queue.todosForScopeAndTarget(EventQueue.TodoItem.SCOPE_DAILY, today)) {
             if (EventQueue.TodoItem.isCompleted(todayDone.status)) {

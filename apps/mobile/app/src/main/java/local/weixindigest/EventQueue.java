@@ -618,8 +618,11 @@ final class EventQueue extends SQLiteOpenHelper {
         return instance;
     }
 
+    private final Context appCtx;
+
     private EventQueue(Context context) {
         super(context, "notification_events.db", null, DB_VERSION);
+        this.appCtx = context.getApplicationContext();
     }
 
     @Override
@@ -1312,6 +1315,19 @@ final class EventQueue extends SQLiteOpenHelper {
         getWritableDatabase().update("todo_items", cv, "id=?", new String[]{id});
     }
 
+    private String getTodoTitleById(String id) {
+        if (id == null || id.trim().isEmpty()) return "";
+        try (Cursor c = getReadableDatabase().rawQuery(
+                "SELECT title FROM todo_items WHERE id=? LIMIT 1",
+                new String[]{id.trim()})) {
+            if (c.moveToFirst()) {
+                return c.getString(0) == null ? "" : c.getString(0).trim();
+            }
+        } catch (Exception ignored) {
+        }
+        return "";
+    }
+
     void setTodoStatus(String id, String status) {
         String safeStatus = TodoItem.normalizeStatus(status);
         long now = System.currentTimeMillis();
@@ -1320,6 +1336,12 @@ final class EventQueue extends SQLiteOpenHelper {
         cv.put("updated_at_ms", now);
         cv.put("completed_at_ms", TodoItem.STATUS_DONE.equals(safeStatus) ? now : 0L);
         getWritableDatabase().update("todo_items", cv, "id=?", new String[]{id});
+        if (TodoItem.isClosed(safeStatus)) {
+            String title = getTodoTitleById(id);
+            if (!title.isEmpty()) {
+                AppConfig.get(appCtx).addSuppressedTodo(title);
+            }
+        }
     }
 
     void deleteBySyncIdOrTitle(String id, String normTitle) {
@@ -1380,6 +1402,10 @@ final class EventQueue extends SQLiteOpenHelper {
     }
 
     void deleteTodoPermanent(String id) {
+        String title = getTodoTitleById(id);
+        if (!title.isEmpty()) {
+            AppConfig.get(appCtx).addSuppressedTodo(title);
+        }
         getWritableDatabase().delete("todo_items", "id=?", new String[]{id});
     }
 

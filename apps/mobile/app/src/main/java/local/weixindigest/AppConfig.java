@@ -828,6 +828,8 @@ final class AppConfig {
     }
 
     private static final String KEY_DESKTOP_SUGGESTIONS_JSON = "desktop_todo_suggestions_json";
+    private static final String KEY_SUPPRESSED_TODOS_JSON = "suppressed_todos_json";
+    private static final String KEY_HANDLED_SUGGESTIONS_JSON = "handled_suggestions_json";
 
     boolean isAutoDynamicTodoEnabled() {
         // Single-Brain architecture: default false on mobile so desktop handles AI dedup & suggestions
@@ -844,6 +846,133 @@ final class AppConfig {
 
     void setCachedDesktopSuggestionsJson(String json) {
         prefs.edit().putString(KEY_DESKTOP_SUGGESTIONS_JSON, json == null ? "[]" : json).apply();
+    }
+
+    void addSuppressedTodo(String title) {
+        if (title == null) return;
+        String clean = title.trim();
+        if (clean.length() < 2) return;
+        String norm = TodoPlanner.normalizeTitle(clean);
+        if (norm.isEmpty()) return;
+        try {
+            org.json.JSONArray arr = new org.json.JSONArray(prefs.getString(KEY_SUPPRESSED_TODOS_JSON, "[]"));
+            org.json.JSONArray next = new org.json.JSONArray();
+            org.json.JSONObject fresh = new org.json.JSONObject();
+            fresh.put("key", norm);
+            fresh.put("title", clean);
+            fresh.put("ts", System.currentTimeMillis());
+            next.put(fresh);
+            for (int i = 0; i < arr.length() && next.length() < 300; i++) {
+                org.json.JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                String k = o.optString("key", "");
+                if (k.isEmpty()) k = TodoPlanner.normalizeTitle(o.optString("title", ""));
+                if (k.isEmpty() || k.equals(norm)) continue;
+                next.put(o);
+            }
+            prefs.edit().putString(KEY_SUPPRESSED_TODOS_JSON, next.toString()).apply();
+        } catch (Exception ignored) {
+        }
+    }
+
+    java.util.List<String> getSuppressedTodoTitles() {
+        java.util.List<String> out = new java.util.ArrayList<String>();
+        try {
+            org.json.JSONArray arr = new org.json.JSONArray(prefs.getString(KEY_SUPPRESSED_TODOS_JSON, "[]"));
+            for (int i = 0; i < arr.length(); i++) {
+                org.json.JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                String t = o.optString("title", "").trim();
+                if (!t.isEmpty()) out.add(t);
+            }
+        } catch (Exception ignored) {
+        }
+        return out;
+    }
+
+    void recordHandledDesktopSuggestion(String id, String status, String title, String suggestedAction) {
+        if (id == null || id.trim().isEmpty()) return;
+        String cleanId = id.trim();
+        String cleanStatus = status == null ? "" : status.trim();
+        if (cleanStatus.isEmpty()) return;
+        try {
+            org.json.JSONArray arr = new org.json.JSONArray(prefs.getString(KEY_HANDLED_SUGGESTIONS_JSON, "[]"));
+            org.json.JSONArray next = new org.json.JSONArray();
+            org.json.JSONObject entry = new org.json.JSONObject();
+            entry.put("id", cleanId);
+            entry.put("status", cleanStatus);
+            entry.put("title", title == null ? "" : title.trim());
+            if (suggestedAction != null && !suggestedAction.trim().isEmpty()) {
+                entry.put("suggestedAction", suggestedAction.trim());
+            }
+            entry.put("updatedAt", System.currentTimeMillis());
+            next.put(entry);
+            for (int i = 0; i < arr.length() && next.length() < 200; i++) {
+                org.json.JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                if (cleanId.equals(o.optString("id", ""))) continue;
+                next.put(o);
+            }
+            prefs.edit().putString(KEY_HANDLED_SUGGESTIONS_JSON, next.toString()).apply();
+            if ("rejected".equals(cleanStatus) || "accepted".equals(cleanStatus) || "deferred".equals(cleanStatus)) {
+                if (title != null && !title.trim().isEmpty()) addSuppressedTodo(title);
+                if (suggestedAction != null && !suggestedAction.trim().isEmpty()) addSuppressedTodo(suggestedAction);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    org.json.JSONArray getHandledDesktopSuggestionsArray() {
+        try {
+            return new org.json.JSONArray(prefs.getString(KEY_HANDLED_SUGGESTIONS_JSON, "[]"));
+        } catch (Exception ignored) {
+            return new org.json.JSONArray();
+        }
+    }
+
+    org.json.JSONArray overlayLocalHandledSuggestions(org.json.JSONArray remoteSuggestions) {
+        if (remoteSuggestions == null) return new org.json.JSONArray();
+        java.util.Map<String, String> handledById = new java.util.HashMap<String, String>();
+        org.json.JSONArray handled = getHandledDesktopSuggestionsArray();
+        for (int i = 0; i < handled.length(); i++) {
+            org.json.JSONObject h = handled.optJSONObject(i);
+            if (h == null) continue;
+            String id = h.optString("id", "").trim();
+            String st = h.optString("status", "").trim();
+            if (!id.isEmpty() && !st.isEmpty()) handledById.put(id, st);
+        }
+        java.util.List<String> suppressedTitles = getSuppressedTodoTitles();
+        java.util.Set<String> suppressedNorms = new java.util.LinkedHashSet<String>();
+        for (String st : suppressedTitles) {
+            String n = TodoPlanner.normalizeTitle(st);
+            if (!n.isEmpty()) suppressedNorms.add(n);
+        }
+        org.json.JSONArray out = new org.json.JSONArray();
+        for (int i = 0; i < remoteSuggestions.length(); i++) {
+            org.json.JSONObject src = remoteSuggestions.optJSONObject(i);
+            if (src == null) continue;
+            try {
+                org.json.JSONObject copy = new org.json.JSONObject(src.toString());
+                String id = copy.optString("id", "").trim();
+                String status = copy.optString("status", "pending").trim();
+                if ("pending".equals(status)) {
+                    String localSt = handledById.get(id);
+                    if (localSt != null && !localSt.isEmpty()) {
+                        copy.put("status", localSt);
+                    } else if (!suppressedNorms.isEmpty()) {
+                        String tNorm = TodoPlanner.normalizeTitle(copy.optString("title", ""));
+                        String aNorm = TodoPlanner.normalizeTitle(copy.optString("suggestedAction", ""));
+                        if ((!tNorm.isEmpty() && TodoPlanner.isDuplicateTitle(tNorm, suppressedNorms))
+                                || (!aNorm.isEmpty() && TodoPlanner.isDuplicateTitle(aNorm, suppressedNorms))) {
+                            copy.put("status", "rejected");
+                        }
+                    }
+                }
+                out.put(copy);
+            } catch (Exception ignored) {
+            }
+        }
+        return out;
     }
 
     int getTodoLookbackDays() {

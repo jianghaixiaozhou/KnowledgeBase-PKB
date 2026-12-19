@@ -6,9 +6,14 @@ import {
   loadProjectOntology,
 } from "@/lib/ontology"
 import {
+  areTodoTitlesDuplicate,
   getLocalTodayDateStr,
   isAllowedPersonalSourcePath,
   isAllowedRecentWikiContextPath,
+  isTerminalTodoStatus,
+  isTitleSuppressed,
+  loadTodoSuppressions,
+  recordTodoSuppressions,
   type SmartTodoItem,
   type TodoStatus,
 } from "@/lib/kb-today-todos"
@@ -81,6 +86,7 @@ const CORE_VERB_RE =
   /回归验证|定位并验证|修复并验证|排查并修复|排查并验证|验证并修复|确认并修复|核实并修复|跟进并确认|排查|定位|修复|验证|回归|闭环|确认|核实|跟进|处理|推进|完成|检查|解决|优化|完善|整理|补充|更新|测试|复查|复盘|任务|事项|待办|计划|工作/g
 
 export function isNearDuplicateTitle(a: string, b: string): boolean {
+  if (areTodoTitlesDuplicate(a, b)) return true
   const na = normalizeComparableTitle(a)
   const nb = normalizeComparableTitle(b)
   if (!na || !nb) return false
@@ -143,11 +149,25 @@ export async function saveProactiveSuggestions(
   items: ProactiveSuggestion[],
 ): Promise<void> {
   const fullPath = `${normalizePath(projectPath)}/${SUGGESTIONS_REL_PATH}`
-  const cutoff = Date.now() - 30 * 86_400_000
+  const cutoff = Date.now() - 90 * 86_400_000
   const trimmed = items
     .filter((it) => it.status === "pending" || it.createdAt >= cutoff)
-    .slice(0, 40)
+    .slice(0, 200)
   await writeFile(fullPath, JSON.stringify(trimmed, null, 2))
+  const handledSuppressions: Array<{ title: string; reason: "rejected_suggestion" | "ignored" }> = []
+  for (const it of items) {
+    if (it.status === "pending") continue
+    const reason = it.status === "rejected" ? "rejected_suggestion" : "ignored"
+    if (it.title.trim().length >= 2) {
+      handledSuppressions.push({ title: it.title.trim(), reason })
+    }
+    if (it.suggestedAction && it.suggestedAction.trim().length >= 2) {
+      handledSuppressions.push({ title: it.suggestedAction.trim(), reason })
+    }
+  }
+  if (handledSuppressions.length > 0) {
+    await recordTodoSuppressions(projectPath, handledSuppressions)
+  }
 }
 
 export function getPendingSuggestions(items: ProactiveSuggestion[]): ProactiveSuggestion[] {
@@ -323,6 +343,18 @@ export async function rejectProactiveSuggestion(
     s.id === suggestionId ? { ...s, status: "rejected" as const } : s,
   )
   await saveProactiveSuggestions(projectPath, next)
+  if (target) {
+    const toSuppress: Array<{ title: string; reason: "rejected_suggestion" }> = []
+    if (target.title.trim().length >= 2) {
+      toSuppress.push({ title: target.title.trim(), reason: "rejected_suggestion" })
+    }
+    if (target.suggestedAction && target.suggestedAction.trim().length >= 2) {
+      toSuppress.push({ title: target.suggestedAction.trim(), reason: "rejected_suggestion" })
+    }
+    if (toSuppress.length > 0) {
+      await recordTodoSuppressions(projectPath, toSuppress)
+    }
+  }
   if (target && target.title.trim().length >= 3) {
     try {
       const prefix =
@@ -435,11 +467,12 @@ export async function generateProactiveBrief(params: {
       .join("\n\n")
   }
 
-  const [personalContext, wikiContext, ontology, feedbackRules] = await Promise.all([
+  const [personalContext, wikiContext, ontology, feedbackRules, suppressions] = await Promise.all([
     readBlocks(personalFiles, 1000),
     readBlocks(wikiFiles, 600),
     loadProjectOntology(projectPath).catch(() => null),
     loadFeedbackRules(projectPath).catch(() => []),
+    loadTodoSuppressions(projectPath).catch(() => []),
   ])
 
   if (!personalContext && !wikiContext) {
@@ -454,8 +487,9 @@ export async function generateProactiveBrief(params: {
   }
 
   const visibleTodos = existingTodos.filter((t) => !t.deleted)
-  const existingTodoLines = visibleTodos
-    .slice(0, 20)
+  const activeTodos = visibleTodos.filter((t) => !isTerminalTodoStatus(t.status))
+  const existingTodoLines = activeTodos
+    .slice(0, 25)
     .map(
       (t) =>
         `- id=${t.id} | bucket=${toSimpleBucket(t.status)} | title=${t.title}${t.evidence ? ` | note=${t.evidence}` : ""}`,
@@ -463,9 +497,13 @@ export async function generateProactiveBrief(params: {
     .join("\n")
 
   const rejectedTitles = [
-    ...existingTodos.filter((t) => t.deleted).map((t) => t.title),
-    ...existingSuggestions.filter((s) => s.status === "rejected").map((s) => s.title),
-  ].slice(0, 30)
+    ...new Set([
+      ...visibleTodos.filter((t) => isTerminalTodoStatus(t.status)).map((t) => t.title),
+      ...existingTodos.filter((t) => t.deleted).map((t) => t.title),
+      ...existingSuggestions.filter((s) => s.status === "rejected").map((s) => s.title),
+      ...suppressions.map((s) => s.title),
+    ]),
+  ].slice(0, 50)
 
   const aliasText = ontology
     ? Object.entries(ontology.aliases)
@@ -583,6 +621,8 @@ export async function generateProactiveBrief(params: {
     ...visibleTodos.map((t) => t.title),
     ...existingTodos.filter((t) => t.deleted).map((t) => t.title),
     ...existingSuggestions.map((s) => s.title),
+    ...existingSuggestions.map((s) => s.suggestedAction ?? "").filter((x) => x.length >= 4),
+    ...suppressions.map((s) => s.title),
   ]
 
   let completionSuggestionsCount = 0
@@ -593,7 +633,7 @@ export async function generateProactiveBrief(params: {
     )
     if (!target) continue
     const alreadyPending = nextSuggestions.some(
-      (s) => s.status === "pending" && s.kind === "complete_existing" && s.targetTodoId === targetId,
+      (s) => s.kind === "complete_existing" && s.targetTodoId === targetId,
     )
     if (alreadyPending) continue
     nextSuggestions.unshift({
@@ -660,7 +700,10 @@ export async function generateProactiveBrief(params: {
 
   if (parsed.topicDigestHint?.title?.trim()) {
     const digestTitle = parsed.topicDigestHint.title.trim()
-    if (!nextSuggestions.some((s) => s.status === "pending" && isNearDuplicateTitle(s.title, digestTitle))) {
+    if (
+      !nextSuggestions.some((s) => isNearDuplicateTitle(s.title, digestTitle)) &&
+      !isTitleSuppressed(digestTitle, suppressions)
+    ) {
       nextSuggestions.push({
         id: `sugg-digest-${normalizeComparableTitle(digestTitle)}-${now}`,
         kind: "topic_digest",

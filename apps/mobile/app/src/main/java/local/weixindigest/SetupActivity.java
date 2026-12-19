@@ -7684,6 +7684,7 @@ public final class SetupActivity extends Activity {
                         public void onClick(View v) {
                             markMobileSuggestionHandled(cfg, sId, "rejected");
                             refreshTodoList();
+                            runSyncTodosWithDesktop(true);
                         }
                     });
                     LinearLayout.LayoutParams dlp2 = new LinearLayout.LayoutParams(
@@ -7783,6 +7784,7 @@ public final class SetupActivity extends Activity {
                         public void onClick(View v) {
                             markMobileSuggestionHandled(cfg, sId, "rejected");
                             refreshTodoList();
+                            runSyncTodosWithDesktop(true);
                         }
                     });
                     LinearLayout.LayoutParams dlp2 = new LinearLayout.LayoutParams(
@@ -7805,13 +7807,18 @@ public final class SetupActivity extends Activity {
     private void markMobileSuggestionHandled(AppConfig cfg, String suggestionId, String nextStatus) {
         try {
             org.json.JSONArray arr = new org.json.JSONArray(cfg.getCachedDesktopSuggestionsJson());
+            String matchedTitle = "";
+            String matchedAction = "";
             for (int i = 0; i < arr.length(); i++) {
                 org.json.JSONObject o = arr.optJSONObject(i);
                 if (o != null && suggestionId.equals(o.optString("id", ""))) {
                     o.put("status", nextStatus);
+                    matchedTitle = o.optString("title", "");
+                    matchedAction = o.optString("suggestedAction", "");
                 }
             }
             cfg.setCachedDesktopSuggestionsJson(arr.toString());
+            cfg.recordHandledDesktopSuggestion(suggestionId, nextStatus, matchedTitle, matchedAction);
         } catch (Exception ignored) {
         }
     }

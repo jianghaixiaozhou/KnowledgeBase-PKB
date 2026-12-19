@@ -790,6 +790,21 @@ function inferCrossDocStatus(
 }
 
 const PERSIST_REL = ".llm-wiki/today-todos.json"
+const SUPPRESSIONS_REL = ".llm-wiki/todo-suppressions.json"
+const MAX_SUPPRESSIONS = 500
+
+export type TodoSuppressionReason = "completed" | "ignored" | "deleted" | "rejected_suggestion"
+
+export interface TodoSuppressionEntry {
+  key: string
+  title: string
+  reason: TodoSuppressionReason
+  createdAt: number
+}
+
+export function isTerminalTodoStatus(status: TodoStatus | string | undefined): boolean {
+  return status === "completed" || status === "closed_unnecessary"
+}
 
 function sanitizePersistedItem(raw: unknown, projectPath: string): SmartTodoItem | null {
   if (!raw || typeof raw !== "object") return null
@@ -842,6 +857,88 @@ export async function loadPersistedTodos(projectPath: string): Promise<SmartTodo
   }
 }
 
+export async function loadTodoSuppressions(
+  projectPath: string,
+): Promise<TodoSuppressionEntry[]> {
+  try {
+    const raw = await readFile(
+      `${normalizePath(projectPath).replace(/\/$/, "")}/${SUPPRESSIONS_REL}`,
+    )
+    const parsed = JSON.parse(raw) as unknown
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter(
+      (x): x is TodoSuppressionEntry =>
+        Boolean(
+          x &&
+            typeof x === "object" &&
+            typeof (x as TodoSuppressionEntry).title === "string" &&
+            (x as TodoSuppressionEntry).title.trim().length >= 2,
+        ),
+    )
+  } catch {
+    return []
+  }
+}
+
+export async function recordTodoSuppressions(
+  projectPath: string,
+  additions: Array<{ title: string; reason: TodoSuppressionReason }>,
+): Promise<TodoSuppressionEntry[]> {
+  const valid = additions
+    .map((a) => ({ title: (a.title ?? "").trim(), reason: a.reason }))
+    .filter((a) => a.title.length >= 2)
+  if (valid.length === 0) return loadTodoSuppressions(projectPath)
+  const existing = await loadTodoSuppressions(projectPath)
+  const now = Date.now()
+  const byKey = new Map<string, TodoSuppressionEntry>()
+  for (const item of existing) {
+    const k = item.key || normalizeTaskKey(item.title)
+    if (!k) continue
+    byKey.set(k, { ...item, key: k })
+  }
+  let changed = false
+  for (const add of valid) {
+    const k = normalizeTaskKey(add.title)
+    if (!k) continue
+    const prev = byKey.get(k)
+    if (!prev) {
+      byKey.set(k, { key: k, title: add.title, reason: add.reason, createdAt: now })
+      changed = true
+    } else if (prev.reason !== add.reason) {
+      byKey.set(k, { ...prev, reason: add.reason, createdAt: Math.max(prev.createdAt, now) })
+      changed = true
+    }
+  }
+  const merged = [...byKey.values()]
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .slice(0, MAX_SUPPRESSIONS)
+  if (changed) {
+    try {
+      await writeFile(
+        `${normalizePath(projectPath).replace(/\/$/, "")}/${SUPPRESSIONS_REL}`,
+        JSON.stringify(merged, null, 2),
+      )
+    } catch {
+      // non-fatal
+    }
+  }
+  return merged
+}
+
+export function isTitleSuppressed(
+  candidateTitle: string,
+  suppressions: TodoSuppressionEntry[],
+): boolean {
+  const clean = (candidateTitle ?? "").trim()
+  if (!clean) return true
+  for (const entry of suppressions) {
+    if (areTodoTitlesDuplicate(clean, entry.title)) {
+      return true
+    }
+  }
+  return false
+}
+
 export async function savePersistedTodos(
   projectPath: string,
   items: SmartTodoItem[],
@@ -851,6 +948,19 @@ export async function savePersistedTodos(
       `${normalizePath(projectPath).replace(/\/$/, "")}/${PERSIST_REL}`,
       JSON.stringify(items, null, 2),
     )
+    const terminalSuppressions: Array<{ title: string; reason: TodoSuppressionReason }> = []
+    for (const it of items) {
+      if (it.deleted) {
+        terminalSuppressions.push({ title: it.title, reason: "deleted" })
+      } else if (it.status === "completed") {
+        terminalSuppressions.push({ title: it.title, reason: "completed" })
+      } else if (it.status === "closed_unnecessary") {
+        terminalSuppressions.push({ title: it.title, reason: "ignored" })
+      }
+    }
+    if (terminalSuppressions.length > 0) {
+      await recordTodoSuppressions(projectPath, terminalSuppressions)
+    }
   } catch {
     // non-fatal
   }
@@ -862,7 +972,10 @@ export async function refreshTodosFromKnowledgeBase(params: {
   existingTodos: SmartTodoItem[]
 }): Promise<SmartTodoItem[]> {
   const { projectPath, fileTree, existingTodos } = params
-  const docs = await scanPersonalSourceDocs(projectPath, fileTree, 10)
+  const [docs, suppressions] = await Promise.all([
+    scanPersonalSourceDocs(projectPath, fileTree, 10),
+    loadTodoSuppressions(projectPath),
+  ])
   const now = Date.now()
   const todayStr = getLocalTodayDateStr()
   const byKey = new Map<string, SmartTodoItem>()
@@ -873,6 +986,12 @@ export async function refreshTodosFromKnowledgeBase(params: {
     if (!isValidPersonalTodo(item, projectPath)) continue
     const key = normalizeTaskKey(item.title)
     if (!key) continue
+
+    // Terminal-state immutability: never resurrect completed, ignored, or deleted todos
+    if (item.deleted || isTerminalTodoStatus(item.status)) {
+      byKey.set(key, item)
+      continue
+    }
 
     if (item.origin === "manual" || item.origin === "kb-ai" || item.origin === "mobile-manual" || item.origin === "mobile-ai") {
       const refreshed = inferCrossDocStatus(item.title, item.status, docs, todayStr)
@@ -935,9 +1054,12 @@ export async function refreshTodosFromKnowledgeBase(params: {
         recordDate: doc.recordDate,
         todayStr,
       })
-      const prev = byKey.get(key)
-      if (prev?.deleted) continue
+      const dupMatch = findDuplicateTodoEntry(byKey, title)
+      const prev = dupMatch?.item
+      const targetKey = dupMatch?.key ?? key
+      if (prev && (prev.deleted || isTerminalTodoStatus(prev.status))) continue
       if (!prev) {
+        if (isTitleSuppressed(title, suppressions)) continue
         byKey.set(key, {
           id: `kb-${key}`,
           title,
@@ -950,7 +1072,7 @@ export async function refreshTodosFromKnowledgeBase(params: {
           updatedAt: now,
         })
       } else if (prev.origin !== "manual" && prev.origin !== "mobile-manual" && prev.status !== detected.status) {
-        byKey.set(key, {
+        byKey.set(targetKey, {
           ...prev,
           status: detected.status,
           evidence: `依据《${label}》更新为「${TODO_STATUS_META[detected.status].label}」`,
@@ -968,8 +1090,8 @@ export async function refreshTodosFromKnowledgeBase(params: {
 
 function pruneTodoList(items: SmartTodoItem[]): SmartTodoItem[] {
   const now = Date.now()
-  const THIRTY_DAYS = 30 * 86_400_000
-  const tombstones = items.filter((it) => it.deleted && now - it.updatedAt <= THIRTY_DAYS).slice(0, 30)
+  const NINETY_DAYS = 90 * 86_400_000
+  const tombstones = items.filter((it) => it.deleted && now - it.updatedAt <= NINETY_DAYS).slice(0, 120)
   const visible = sortTodosByRelevance(items.filter((it) => !it.deleted))
   const out: SmartTodoItem[] = []
   let activeAutoCount = 0
@@ -1155,9 +1277,10 @@ export async function inferTodosWithLlm(params: {
     )
     .join("\n")
 
-  const [ontology, feedbackRules] = await Promise.all([
+  const [ontology, feedbackRules, suppressions] = await Promise.all([
     loadProjectOntology(projectPath).catch(() => null),
     loadFeedbackRules(projectPath).catch(() => []),
+    loadTodoSuppressions(projectPath).catch(() => []),
   ])
   const aliasLines = ontology
     ? Object.entries(ontology.aliases)
@@ -1192,6 +1315,9 @@ export async function inferTodosWithLlm(params: {
     aliasLines ? `\n## 本体实体别名归一化规则（同一实体禁止重复生成多条待办）\n${aliasLines}` : "",
     feedbackLines ? `\n## 历史人工纠偏规则（必须遵守，避免重犯）\n${feedbackLines}` : "",
     existingSummary ? `\n## 当前已有个人待办（请自动检查其最新状态）\n${existingSummary}` : "",
+    suppressions.length > 0
+      ? `\n## 已完成、已忽略或已删除事项（严禁再次生成或复活）\n${suppressions.slice(0, 40).map((s) => `- ${s.title}`).join("\n")}`
+      : "",
     contextBlocks ? `\n## 近 7 天个人记录\n${contextBlocks}` : "",
     wikiContextBlocks ? `\n## 近期知识库背景（仅用于辅助判断个人事项进展）\n${wikiContextBlocks}` : "",
   ]
@@ -1273,7 +1399,7 @@ export async function inferTodosWithLlm(params: {
     const key = keyById.get(id)
     if (!key) continue
     const prev = mergedByKey.get(key)
-    if (!prev || prev.deleted) continue
+    if (!prev || prev.deleted || isTerminalTodoStatus(prev.status)) continue
 
     const nextStatus = upd.status ? normalizeLlmStatus(upd.status) : prev.status
     const nextEvidence = (upd.evidence ?? "").trim()
@@ -1322,7 +1448,8 @@ export async function inferTodosWithLlm(params: {
     const dupMatch = findDuplicateTodoEntry(mergedByKey, title)
     const existing = dupMatch?.item
     const targetKey = dupMatch?.key ?? key
-    if (existing?.deleted) continue
+    if (existing && (existing.deleted || isTerminalTodoStatus(existing.status))) continue
+    if (!existing && isTitleSuppressed(title, suppressions)) continue
 
     const matchedDoc = rel ? docByRel.get(rel) : undefined
     const rawStatus = normalizeLlmStatus(row.status ?? "")

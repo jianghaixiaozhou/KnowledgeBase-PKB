@@ -530,6 +530,10 @@ final class ArkMindSyncBridge {
                 conn.setDoOutput(true);
                 JSONObject req = new JSONObject();
                 req.put("items", localItems);
+                JSONArray handledSuggs = cfg.getHandledDesktopSuggestionsArray();
+                if (handledSuggs.length() > 0) {
+                    req.put("handledSuggestions", handledSuggs);
+                }
                 byte[] payload = req.toString().getBytes(StandardCharsets.UTF_8);
                 java.io.OutputStream os = conn.getOutputStream();
                 os.write(payload);
@@ -546,7 +550,8 @@ final class ArkMindSyncBridge {
                 JSONArray merged = resp.optJSONArray("items");
                 JSONArray suggestions = resp.optJSONArray("suggestions");
                 if (suggestions != null) {
-                    cfg.setCachedDesktopSuggestionsJson(suggestions.toString());
+                    cfg.setCachedDesktopSuggestionsJson(
+                            cfg.overlayLocalHandledSuggestions(suggestions).toString());
                 }
                 int nApplied = applyMergedTodosFromDesktop(ctx, merged);
                 return new TodoSyncResult(
@@ -645,7 +650,13 @@ final class ArkMindSyncBridge {
                 URL suggUrl = new URL(feedBase + "todo-suggestions.json");
                 String suggRaw = WebDavClient.downloadText(suggUrl, auth);
                 if (suggRaw != null && suggRaw.trim().startsWith("[")) {
-                    cfg.setCachedDesktopSuggestionsJson(suggRaw.trim());
+                    JSONArray remoteSuggs = new JSONArray(suggRaw.trim());
+                    JSONArray overlaid = cfg.overlayLocalHandledSuggestions(remoteSuggs);
+                    String overlaidStr = overlaid.toString();
+                    cfg.setCachedDesktopSuggestionsJson(overlaidStr);
+                    if (!overlaidStr.equals(remoteSuggs.toString())) {
+                        WebDavClient.uploadJson(suggUrl, cfg.getWebdavUser(), cfg.getWebdavPass(), overlaidStr);
+                    }
                 }
             } catch (Exception ignored) {
                 // optional suggestions file

@@ -114,17 +114,16 @@ final class VisionBluetoothRelay {
             String name,
             VisionBluetoothProtocol.SessionSummary sum) {
         AppConfig cfg = AppConfig.get(ctx);
-        if (mac != null && !mac.trim().isEmpty()) {
-            cfg.setVisionBtBoundMac(mac);
-        }
         String bestName = (sum != null && !sum.cameraName.isEmpty()) ? sum.cameraName : name;
-        if (bestName != null && !bestName.trim().isEmpty()) {
-            cfg.setVisionBtBoundName(bestName);
+        VisionBluetoothProtocol.CameraTelemetry tel = sum != null ? sum.telemetry : null;
+        if (tel == null && sum != null && sum.batteryMv > 0) {
+            tel = new VisionBluetoothProtocol.CameraTelemetry(
+                    sum.batteryMv,
+                    VisionBluetoothProtocol.estimateBatteryPercent(sum.batteryMv),
+                    sum.batteryMv >= 4205,
+                    -1L, -1L, -1, -1, 0, 0, sum.chipId, bestName);
         }
-        if (sum != null && sum.batteryMv > 0) {
-            cfg.setVisionBtLastBatteryMv(sum.batteryMv);
-        }
-        cfg.setVisionBtLastSyncMs(System.currentTimeMillis());
+        cfg.saveVisionCameraTelemetry(mac, bestName, tel);
     }
 
     /**
@@ -253,9 +252,12 @@ final class VisionBluetoothRelay {
                                         photoListener);
                         if (sum.ok || sum.receivedCount > 0) {
                             recordBoundCamera(appCtx, mac, name, sum);
+                            int pct = (sum.telemetry != null && sum.telemetry.batteryPct >= 0)
+                                    ? sum.telemetry.batteryPct
+                                    : VisionBluetoothProtocol.estimateBatteryPercent(sum.batteryMv);
                             AppConfig.get(appCtx).setVisionRelayLastStatus(
                                     "蓝牙免热点已收 " + sum.receivedCount + " 张"
-                                            + (sum.batteryMv > 0 ? (" · 相机电量 " + sum.batteryMv + "mV") : ""));
+                                            + (pct >= 0 ? (" · 电量 " + pct + "%") : ""));
                         }
                     } catch (Exception ignored) {
                     } finally {
@@ -486,8 +488,11 @@ final class VisionBluetoothRelay {
                         "蓝牙握手失败：" + sum.error);
             }
             recordBoundCamera(appCtx, mac, resolvedName, sum);
-            String statusMsg = "蓝牙已绑定 " + resolvedName + "（本次收图 " + sum.receivedCount + " 张"
-                    + (sum.batteryMv > 0 ? (" · 电量 " + sum.batteryMv + "mV") : "") + "，后续免热点自动传）";
+            int pct = (sum.telemetry != null && sum.telemetry.batteryPct >= 0)
+                    ? sum.telemetry.batteryPct
+                    : VisionBluetoothProtocol.estimateBatteryPercent(sum.batteryMv);
+            String statusMsg = "蓝牙已同步 " + resolvedName + "（本次收图 " + sum.receivedCount + " 张"
+                    + (pct >= 0 ? (" · 电量 " + pct + "%") : "") + "）";
             AppConfig.get(appCtx).setVisionRelayLastStatus(statusMsg);
             return new ConnectResult(true, resolvedName, mac, sum.receivedCount, sum.batteryMv, statusMsg);
         } catch (Exception ex) {

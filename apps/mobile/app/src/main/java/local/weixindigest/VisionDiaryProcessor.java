@@ -253,6 +253,27 @@ final class VisionDiaryProcessor {
         return false;
     }
 
+    static final class TodayCameraStats {
+        final int receivedCount;
+        final int filteredJunkCount;
+        final int filteredDupCount;
+        final int distilledEntryCount;
+
+        TodayCameraStats(int receivedCount, int filteredJunkCount, int filteredDupCount, int distilledEntryCount) {
+            this.receivedCount = receivedCount;
+            this.filteredJunkCount = filteredJunkCount;
+            this.filteredDupCount = filteredDupCount;
+            this.distilledEntryCount = distilledEntryCount;
+        }
+    }
+
+    static TodayCameraStats getTodayStats(Context ctx) {
+        String today = VisionRelayManager.formatLocalDay(System.currentTimeMillis() / 1000L);
+        DailyDiaryState st = loadDayState(ctx, today);
+        return new TodayCameraStats(
+                st.receivedCount, st.filteredJunkCount, st.filteredDupCount, st.entries.size());
+    }
+
     static String getTodayStatsSummary(Context ctx) {
         String today = VisionRelayManager.formatLocalDay(System.currentTimeMillis() / 1000L);
         DailyDiaryState st = loadDayState(ctx, today);

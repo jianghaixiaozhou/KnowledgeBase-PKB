@@ -262,6 +262,22 @@ public final class SetupActivity extends Activity {
     private TextView visionRelayStatusText;
     private EditText visionRelayTokenInput;
     private Button visionRelayToggleBtn;
+    private Button visionBtBindBtn;
+    private TextView camDashTitleTv;
+    private TextView camDashBadgeTv;
+    private TextView camDashSubTv;
+    private TextView camBatValTv;
+    private TextView camBatSubTv;
+    private View camBatFillView;
+    private View camBatEmptyView;
+    private TextView camMemValTv;
+    private TextView camMemSubTv;
+    private View camMemFillView;
+    private View camMemEmptyView;
+    private TextView camPhotoValTv;
+    private TextView camPhotoSubTv;
+    private TextView camTodayValTv;
+    private TextView camTodaySubTv;
     private EditText webdavUrlInput;
     private EditText webdavUserInput;
     private EditText webdavPassInput;
@@ -744,8 +760,9 @@ public final class SetupActivity extends Activity {
                     SUBSET_VOICE.equals(selectedSettingsSubTab) ? View.VISIBLE : View.GONE);
         }
         if (settingsCameraSubPage != null) {
-            settingsCameraSubPage.setVisibility(
-                    SUBSET_CAMERA.equals(selectedSettingsSubTab) ? View.VISIBLE : View.GONE);
+            boolean showCam = SUBSET_CAMERA.equals(selectedSettingsSubTab);
+            settingsCameraSubPage.setVisibility(showCam ? View.VISIBLE : View.GONE);
+            if (showCam) updateVisionRelayCardUi();
         }
         if (settingsSyncSubPage != null) {
             boolean showSync = SUBSET_SYNC.equals(selectedSettingsSubTab);
@@ -2048,14 +2065,149 @@ public final class SetupActivity extends Activity {
         return wrapScroll(root);
     }
 
+    private LinearLayout buildCameraMetricTile(
+            String label,
+            TextView valueTv,
+            TextView subTv,
+            View barFillOrNull,
+            View barEmptyOrNull,
+            int barFillColor) {
+        LinearLayout tile = new LinearLayout(this);
+        tile.setOrientation(LinearLayout.VERTICAL);
+        tile.setBackground(UiStyle.rounded(this, UiStyle.BG_SUBTLE, UiStyle.BORDER, 1, 14));
+        int p = dp(12);
+        tile.setPadding(p, dp(10), p, dp(10));
+
+        TextView cap = new TextView(this);
+        cap.setText(label);
+        cap.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        cap.setTypeface(Typeface.DEFAULT_BOLD);
+        cap.setTextColor(UiStyle.TEXT_MUTED);
+        tile.addView(cap);
+
+        valueTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18.5f);
+        valueTv.setTypeface(Typeface.DEFAULT_BOLD);
+        valueTv.setTextColor(UiStyle.TEXT_PRIMARY);
+        valueTv.setMaxLines(1);
+        valueTv.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        vlp.setMargins(0, dp(3), 0, dp(4));
+        tile.addView(valueTv, vlp);
+
+        if (barFillOrNull != null && barEmptyOrNull != null) {
+            LinearLayout track = new LinearLayout(this);
+            track.setOrientation(LinearLayout.HORIZONTAL);
+            track.setBackground(UiStyle.rounded(this, UiStyle.BORDER, 0, 0, 4));
+            UiStyle.clipRounded(track, 4);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(5));
+            tlp.setMargins(0, 0, 0, dp(5));
+            barFillOrNull.setBackground(UiStyle.rounded(this, barFillColor, 0, 0, 4));
+            track.addView(barFillOrNull, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0f));
+            track.addView(barEmptyOrNull, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 100f));
+            tile.addView(track, tlp);
+        }
+
+        subTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        subTv.setTextColor(UiStyle.TEXT_SECONDARY);
+        subTv.setLineSpacing(dp(1), 1f);
+        tile.addView(subTv);
+        return tile;
+    }
+
     private LinearLayout buildSettingsCameraSubPage() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
 
+        // Card 1: Hardware Telemetry Dashboard (Battery %, Flash Memory, Photo Counts, Today's Diary)
+        LinearLayout dashCard = UiStyle.createCard(this);
+
+        LinearLayout hdrRow = new LinearLayout(this);
+        hdrRow.setOrientation(LinearLayout.HORIZONTAL);
+        hdrRow.setGravity(Gravity.CENTER_VERTICAL);
+        camDashTitleTv = UiStyle.createCardTitle(this, "随身相机硬件状态");
+        hdrRow.addView(camDashTitleTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        camDashBadgeTv = UiStyle.createPillBadge(this, "未绑定", UiStyle.BG_SUBTLE, UiStyle.TEXT_MUTED);
+        hdrRow.addView(camDashBadgeTv);
+        dashCard.addView(hdrRow);
+
+        camDashSubTv = UiStyle.createSubtleText(this, "");
+        LinearLayout.LayoutParams dslp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dslp.setMargins(0, dp(4), 0, dp(10));
+        dashCard.addView(camDashSubTv, dslp);
+
+        // Row 1 of 2x2 Grid: Battery % + Flash Storage
+        LinearLayout gridRow1 = new LinearLayout(this);
+        gridRow1.setOrientation(LinearLayout.HORIZONTAL);
+        camBatValTv = new TextView(this);
+        camBatSubTv = new TextView(this);
+        camBatFillView = new View(this);
+        camBatEmptyView = new View(this);
+        LinearLayout batTile = buildCameraMetricTile(
+                "相机电量", camBatValTv, camBatSubTv, camBatFillView, camBatEmptyView, UiStyle.OK_TEXT);
+
+        camMemValTv = new TextView(this);
+        camMemSubTv = new TextView(this);
+        camMemFillView = new View(this);
+        camMemEmptyView = new View(this);
+        LinearLayout memTile = buildCameraMetricTile(
+                "机身闪存 / 内存", camMemValTv, camMemSubTv, camMemFillView, camMemEmptyView, UiStyle.PRIMARY);
+
+        LinearLayout.LayoutParams colLeft1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        colLeft1.setMargins(0, 0, dp(5), 0);
+        LinearLayout.LayoutParams colRight1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        colRight1.setMargins(dp(5), 0, 0, 0);
+        gridRow1.addView(batTile, colLeft1);
+        gridRow1.addView(memTile, colRight1);
+        dashCard.addView(gridRow1);
+
+        // Row 2 of 2x2 Grid: Camera & Queue Photo Count + Today's Visual Diary Stats
+        LinearLayout gridRow2 = new LinearLayout(this);
+        gridRow2.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams gr2Lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        gr2Lp.setMargins(0, dp(10), 0, 0);
+
+        camPhotoValTv = new TextView(this);
+        camPhotoSubTv = new TextView(this);
+        LinearLayout photoTile = buildCameraMetricTile(
+                "图片队列与累计", camPhotoValTv, camPhotoSubTv, null, null, 0);
+
+        camTodayValTv = new TextView(this);
+        camTodaySubTv = new TextView(this);
+        LinearLayout todayTile = buildCameraMetricTile(
+                "今日视觉提炼", camTodayValTv, camTodaySubTv, null, null, 0);
+
+        LinearLayout.LayoutParams colLeft2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        colLeft2.setMargins(0, 0, dp(5), 0);
+        LinearLayout.LayoutParams colRight2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        colRight2.setMargins(dp(5), 0, 0, 0);
+        gridRow2.addView(photoTile, colLeft2);
+        gridRow2.addView(todayTile, colRight2);
+        dashCard.addView(gridRow2, gr2Lp);
+
+        visionBtBindBtn = UiStyle.createPrimaryButton(this, "蓝牙刷新相机状态 / 立即拉取（免热点）");
+        LinearLayout.LayoutParams btBtnLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        btBtnLp.setMargins(0, dp(12), 0, 0);
+        visionBtBindBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                runScanAndBindVisionCameraBt();
+            }
+        });
+        busyLockButtons.add(visionBtBindBtn);
+        dashCard.addView(visionBtBindBtn, btBtnLp);
+
+        root.addView(dashCard, UiStyle.cardParams(this));
+
+        // Card 2: Receiver Controls & Optional Security Token
         LinearLayout visionCard = UiStyle.createCard(this);
-        visionCard.addView(UiStyle.createCardTitle(this, "随身相机视觉日记（Timer Camera X）"));
+        visionCard.addView(UiStyle.createCardTitle(this, "后台蓝牙接收与日记提炼"));
         TextView visionTip = UiStyle.createSubtleText(this,
-                "支持「蓝牙免热点自动传图」（外出只需开着手机蓝牙，无需开个人热点）：首次在相机开机/按键蓝灯闪时点下方「蓝牙一键绑定」即可自动配对；此后相机攒满照片醒来会静默通过蓝牙推给手机，端侧筛片 + 声纹对齐提炼为每天唯一的 随身相机/YYYY-MM-DD.md 并阅后即焚清理原图。");
+                "绑定完成后外出无需开启手机热点，保持手机蓝牙开启即可自动收图；满 4 张有效画面（或点下方按钮）将在端侧结合声纹提炼进当日唯一的 随身相机/YYYY-MM-DD.md 并阅后即焚删原图。");
         LinearLayout.LayoutParams vtlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         vtlp.setMargins(0, dp(4), 0, dp(6));
@@ -2071,29 +2223,16 @@ public final class SetupActivity extends Activity {
                 this, visionCard, "相机通讯密钥（可选，蓝牙与热点共用）", "留空表示免密接收",
                 InputType.TYPE_CLASS_TEXT);
 
-        Button visionBtBindBtn = UiStyle.createPrimaryButton(this, "蓝牙一键绑定相机 / 立即拉取（免热点）");
-        LinearLayout.LayoutParams btBtnLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        btBtnLp.setMargins(0, dp(10), 0, dp(2));
-        visionBtBindBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                runScanAndBindVisionCameraBt();
-            }
-        });
-        busyLockButtons.add(visionBtBindBtn);
-        visionCard.addView(visionBtBindBtn, btBtnLp);
-
         LinearLayout visionBtnRow = new LinearLayout(this);
         visionBtnRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams vbp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        vbp.setMargins(0, dp(8), 0, dp(2));
+        vbp.setMargins(0, dp(10), 0, dp(2));
         LinearLayout.LayoutParams lh1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         lh1.setMargins(0, 0, dp(6), 0);
         LinearLayout.LayoutParams lh2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         lh2.setMargins(dp(6), 0, 0, 0);
-        visionRelayToggleBtn = UiStyle.createTonalButton(this, "开启后台接收服务");
+        visionRelayToggleBtn = UiStyle.createTonalButton(this, "开启后台接收");
         visionRelayToggleBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -4216,6 +4355,32 @@ public final class SetupActivity extends Activity {
         super.onPause();
     }
 
+    private static String formatRelativeSyncTime(long syncMs) {
+        if (syncMs <= 0L) return "尚未同步";
+        long diffSec = Math.max(0L, (System.currentTimeMillis() - syncMs) / 1000L);
+        SimpleDateFormat hm = new SimpleDateFormat("HH:mm", Locale.US);
+        String clock = hm.format(new Date(syncMs));
+        if (diffSec < 60L) return "刚刚 (" + clock + ")";
+        if (diffSec < 3600L) return (diffSec / 60L) + " 分钟前 (" + clock + ")";
+        if (diffSec < 86400L) return (diffSec / 3600L) + " 小时前 (" + clock + ")";
+        SimpleDateFormat mdHm = new SimpleDateFormat("MM-dd HH:mm", Locale.US);
+        return mdHm.format(new Date(syncMs));
+    }
+
+    private void setProgressBarPercent(View fillView, View emptyView, int pct, int fillColor) {
+        if (fillView == null || emptyView == null) return;
+        int clamped = Math.max(0, Math.min(100, pct));
+        fillView.setBackground(UiStyle.rounded(this, fillColor, 0, 0, 4));
+        ViewGroup.LayoutParams flp = fillView.getLayoutParams();
+        ViewGroup.LayoutParams elp = emptyView.getLayoutParams();
+        if (flp instanceof LinearLayout.LayoutParams && elp instanceof LinearLayout.LayoutParams) {
+            ((LinearLayout.LayoutParams) flp).weight = clamped;
+            ((LinearLayout.LayoutParams) elp).weight = 100 - clamped;
+            fillView.setLayoutParams(flp);
+            emptyView.setLayoutParams(elp);
+        }
+    }
+
     private void updateVisionRelayCardUi() {
         if (visionRelayStatusText == null || visionRelayToggleBtn == null) return;
         AppConfig cfg = AppConfig.get(this);
@@ -4226,29 +4391,144 @@ public final class SetupActivity extends Activity {
         int sessionRec = VisionRelayService.getSessionReceivedCount();
         String boundName = cfg.getVisionBtBoundName();
         String boundMac = cfg.getVisionBtBoundMac();
+        boolean isBound = !boundMac.isEmpty();
         int lastBatMv = cfg.getVisionBtLastBatteryMv();
+        int lastBatPct = cfg.getVisionBtLastBatteryPct();
+        boolean charging = cfg.isVisionCamCharging();
+        long fsUsed = cfg.getVisionCamFsUsedBytes();
+        long fsTotal = cfg.getVisionCamFsTotalBytes();
+        int camQueued = cfg.getVisionCamQueuedCount();
+        int totalCaptured = cfg.getVisionCamTotalCaptured();
+        int intervalSec = cfg.getVisionCamIntervalSec();
+        int batchSize = cfg.getVisionCamBatchSize();
+        long lastSyncMs = cfg.getVisionBtLastSyncMs();
         String lastMsg = cfg.getVisionRelayLastStatus();
-        StringBuilder sb = new StringBuilder();
-        sb.append(running ? "● 后台接收运行中" : "○ 后台接收已停止")
-                .append(btListening ? "（蓝牙免热点监听就绪" : "（")
-                .append(btListening ? " · 端口 " : "端口 ").append(port).append("）")
-                .append(" · 待提炼 ").append(pending).append(" 张");
-        if (sessionRec > 0) {
-            sb.append("（本次已收 ").append(sessionRec).append(" 张）");
+        VisionDiaryProcessor.TodayCameraStats todayStats = VisionDiaryProcessor.getTodayStats(this);
+
+        // 1. Update Hardware Status Dashboard Card
+        if (camDashTitleTv != null) {
+            String displayName = isBound
+                    ? (boundName.isEmpty() ? "ArkMind-Cam" : boundName)
+                    : "随身相机（未绑定）";
+            camDashTitleTv.setText(displayName);
         }
-        if (!boundMac.isEmpty()) {
-            sb.append("\n已绑定相机：").append(boundName.isEmpty() ? "ArkMind-Cam" : boundName)
-                    .append(" (").append(boundMac).append(")");
-            if (lastBatMv > 0) {
-                sb.append(" · 最近电量 ").append(lastBatMv).append("mV");
+        if (camDashBadgeTv != null) {
+            if (!isBound) {
+                camDashBadgeTv.setText("○ 待绑定");
+                camDashBadgeTv.setTextColor(UiStyle.TEXT_MUTED);
+                camDashBadgeTv.setBackground(UiStyle.rounded(this, UiStyle.BG_SUBTLE, 0, 0, 20));
+            } else if (running && btListening) {
+                camDashBadgeTv.setText(charging ? "⚡ 充电中 · 蓝牙就绪" : "● 已绑定 · 蓝牙就绪");
+                camDashBadgeTv.setTextColor(UiStyle.OK_TEXT);
+                camDashBadgeTv.setBackground(UiStyle.rounded(this, UiStyle.OK_BG, 0, 0, 20));
+            } else if (running) {
+                camDashBadgeTv.setText("● 热点接收运行中");
+                camDashBadgeTv.setTextColor(UiStyle.PRIMARY_TEXT);
+                camDashBadgeTv.setBackground(UiStyle.rounded(this, UiStyle.PRIMARY_SOFT, 0, 0, 20));
+            } else {
+                camDashBadgeTv.setText("● 已绑定 · 接收已停");
+                camDashBadgeTv.setTextColor(UiStyle.WARN_TEXT);
+                camDashBadgeTv.setBackground(UiStyle.rounded(this, UiStyle.WARN_BG, 0, 0, 20));
             }
-        } else {
-            sb.append("\n蓝牙状态：尚未绑定相机（按住相机侧键1秒或插USB亮蓝灯后点下方「蓝牙一键绑定」）");
         }
-        String todayStats = VisionDiaryProcessor.getTodayStatsSummary(this);
-        if (!todayStats.isEmpty()) {
-            sb.append("\n").append(todayStats);
+        if (camDashSubTv != null) {
+            if (isBound) {
+                camDashSubTv.setText("蓝牙地址 " + boundMac
+                        + " · 最近通信：" + formatRelativeSyncTime(lastSyncMs)
+                        + "\n采集节奏：每 " + intervalSec + " 秒自动抓拍 · 满 " + batchSize + " 张免热点自动回传");
+            } else {
+                camDashSubTv.setText("按住相机侧键 1.5 秒（或插上 USB 电）看到蓝灯慢闪后，点击下方按钮一键绑定");
+            }
         }
+
+        // Tile 1: Battery % + Voltage + Charging state
+        if (camBatValTv != null && camBatSubTv != null) {
+            if (lastBatPct >= 0) {
+                camBatValTv.setText(lastBatPct + "%" + (charging ? " ⚡" : ""));
+                int batColor = lastBatPct <= 20 ? UiStyle.ERR_TEXT
+                        : (lastBatPct <= 40 ? UiStyle.WARN_TEXT : UiStyle.OK_TEXT);
+                camBatValTv.setTextColor(batColor);
+                setProgressBarPercent(camBatFillView, camBatEmptyView, lastBatPct, batColor);
+                String voltStr = lastBatMv > 0
+                        ? String.format(Locale.US, "%.2fV", lastBatMv / 1000.0)
+                        : "";
+                String stateNote = charging ? "USB 供电/充电中"
+                        : (lastBatPct <= 20 ? "电量偏低，建议充电" : "休眠续航正常");
+                camBatSubTv.setText((voltStr.isEmpty() ? "" : (voltStr + " · ")) + stateNote);
+            } else {
+                camBatValTv.setText("--%");
+                camBatValTv.setTextColor(UiStyle.TEXT_MUTED);
+                setProgressBarPercent(camBatFillView, camBatEmptyView, 0, UiStyle.TEXT_MUTED);
+                camBatSubTv.setText("下次连接相机后自动同步电量");
+            }
+        }
+
+        // Tile 2: Camera Flash / Memory usage & estimated offline capacity
+        if (camMemValTv != null && camMemSubTv != null) {
+            if (fsTotal > 0) {
+                long safeUsed = Math.max(0L, Math.min(fsTotal, fsUsed));
+                long freeBytes = Math.max(0L, fsTotal - safeUsed);
+                int usedPct = Math.round(safeUsed * 100f / (float) fsTotal);
+                int freePhotos = VisionBluetoothProtocol.estimateRemainingPhotoCapacity(safeUsed, fsTotal);
+                camMemValTv.setText("空闲 " + VisionBluetoothProtocol.formatBytesCompact(freeBytes));
+                int memColor = usedPct >= 85 ? UiStyle.WARN_TEXT : UiStyle.PRIMARY;
+                camMemValTv.setTextColor(UiStyle.TEXT_PRIMARY);
+                setProgressBarPercent(camMemFillView, camMemEmptyView, Math.max(usedPct, safeUsed > 0 ? 3 : 0), memColor);
+                camMemSubTv.setText("已用 " + VisionBluetoothProtocol.formatBytesCompact(safeUsed)
+                        + " / " + VisionBluetoothProtocol.formatBytesCompact(fsTotal)
+                        + " (" + usedPct + "%)\n还可离线缓存约 " + Math.max(0, freePhotos) + " 张");
+            } else {
+                camMemValTv.setText(isBound ? "约 2.06 MB" : "--");
+                camMemValTv.setTextColor(isBound ? UiStyle.TEXT_PRIMARY : UiStyle.TEXT_MUTED);
+                setProgressBarPercent(camMemFillView, camMemEmptyView, 0, UiStyle.PRIMARY);
+                camMemSubTv.setText(isBound ? "下次相机回传后显示精确闪存占用" : "内置 2MB 环形闪存（约存 43 张）");
+            }
+        }
+
+        // Tile 3: Camera Queued Photos + Phone Pending Queue + Total Lifetime Captures
+        if (camPhotoValTv != null && camPhotoSubTv != null) {
+            int camQ = Math.max(0, camQueued);
+            if (pending > 0) {
+                camPhotoValTv.setText("手机待提炼 " + pending + " 张");
+                camPhotoValTv.setTextColor(UiStyle.ACCENT_PHOTO);
+            } else if (camQ > 0) {
+                camPhotoValTv.setText("机身待传 " + camQ + " 张");
+                camPhotoValTv.setTextColor(UiStyle.PRIMARY_TEXT);
+            } else {
+                camPhotoValTv.setText(isBound ? "队列已清空 (0)" : "--");
+                camPhotoValTv.setTextColor(isBound ? UiStyle.OK_TEXT : UiStyle.TEXT_MUTED);
+            }
+            StringBuilder psb = new StringBuilder();
+            psb.append("机身积压：").append(camQueued >= 0 ? (camQueued + " 张") : "0 张");
+            psb.append(" · 手机待炼：").append(pending).append(" 张");
+            if (totalCaptured >= 0) {
+                psb.append("\n相机累计抓拍：").append(totalCaptured).append(" 张");
+            } else if (sessionRec > 0) {
+                psb.append("\n本次运行已收：").append(sessionRec).append(" 张");
+            }
+            camPhotoSubTv.setText(psb.toString());
+        }
+
+        // Tile 4: Today's Visual Diary Statistics
+        if (camTodayValTv != null && camTodaySubTv != null) {
+            camTodayValTv.setText("今日收 " + todayStats.receivedCount + " 张");
+            camTodayValTv.setTextColor(todayStats.receivedCount > 0 ? UiStyle.TEXT_PRIMARY : UiStyle.TEXT_MUTED);
+            int filtered = todayStats.filteredJunkCount + todayStats.filteredDupCount;
+            camTodaySubTv.setText("提炼高价值记录：" + todayStats.distilledEntryCount + " 条"
+                    + "\n自动筛除废片/重复：" + filtered + " 张");
+        }
+
+        if (visionBtBindBtn != null) {
+            visionBtBindBtn.setText(isBound
+                    ? "蓝牙立即连接相机（刷新电量内存 & 拉取新图）"
+                    : "蓝牙一键绑定相机 / 立即拉取（免热点）");
+        }
+
+        // 2. Update Receiver Service Status Card
+        StringBuilder sb = new StringBuilder();
+        sb.append(running ? "● 后台接收服务运行中" : "○ 后台接收服务已停止")
+                .append(btListening ? "（蓝牙免热点就绪" : "（")
+                .append(btListening ? " · 备用端口 " : "端口 ").append(port).append("）");
         if (running) {
             List<String> ips = VisionRelayManager.listLocalIpv4Hints();
             if (!ips.isEmpty()) {
@@ -4256,7 +4536,7 @@ public final class SetupActivity extends Activity {
             }
         }
         if (!lastMsg.isEmpty()) {
-            sb.append("\n最近状态：").append(lastMsg);
+            sb.append("\n最近动态：").append(lastMsg);
         }
         visionRelayStatusText.setText(sb.toString());
         visionRelayToggleBtn.setText(running ? "停止后台接收" : "开启后台接收");
@@ -10611,11 +10891,28 @@ public final class SetupActivity extends Activity {
                 });
 
         boolean relayOn = VisionRelayService.isRunning();
+        String camBoundName = cfg.getVisionBtBoundName();
+        String camBoundMac = cfg.getVisionBtBoundMac();
+        int camBatPct = cfg.getVisionBtLastBatteryPct();
+        VisionDiaryProcessor.TodayCameraStats camToday = VisionDiaryProcessor.getTodayStats(this);
+        String camSub;
+        if (!camBoundMac.isEmpty()) {
+            camSub = (camBoundName.isEmpty() ? "已绑定相机" : camBoundName)
+                    + (camBatPct >= 0 ? (" · 电量 " + camBatPct + "%") : "")
+                    + " · 今日已收 " + camToday.receivedCount + " 张";
+        } else if (relayOn) {
+            camSub = "蓝牙免热点接收中 · 端口 " + VisionRelayService.getBoundPort();
+        } else {
+            camSub = "蓝牙免热点传图 · 端侧提炼每日视觉日记";
+        }
+        String camBadge = (camBatPct >= 0 && !camBoundMac.isEmpty())
+                ? ("电量 " + camBatPct + "%")
+                : (relayOn ? "运行中" : "");
         addSettingsMenuRow(
                 "camera", UiStyle.ACCENT_PHOTO_BG, UiStyle.ACCENT_PHOTO,
                 "随身相机",
-                relayOn ? ("视觉日记接收中 · 端口 " + VisionRelayService.getBoundPort()) : "端侧提炼每日唯一视觉日记 .md",
-                relayOn ? "运行中" : "", relayOn,
+                camSub,
+                camBadge, relayOn || !camBoundMac.isEmpty(),
                 new View.OnClickListener() {
                     @Override public void onClick(View v) { switchSettingsSubTab(SUBSET_CAMERA); }
                 });

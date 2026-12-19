@@ -29,6 +29,14 @@ final class AppConfig {
     private static final String KEY_VISION_BT_BOUND_MAC = "vision_bt_bound_mac";
     private static final String KEY_VISION_BT_BOUND_NAME = "vision_bt_bound_name";
     private static final String KEY_VISION_BT_LAST_BAT_MV = "vision_bt_last_bat_mv";
+    private static final String KEY_VISION_BT_LAST_BAT_PCT = "vision_bt_last_bat_pct";
+    private static final String KEY_VISION_CAM_CHARGING = "vision_cam_charging";
+    private static final String KEY_VISION_CAM_FS_USED = "vision_cam_fs_used";
+    private static final String KEY_VISION_CAM_FS_TOTAL = "vision_cam_fs_total";
+    private static final String KEY_VISION_CAM_QUEUED = "vision_cam_queued";
+    private static final String KEY_VISION_CAM_TOTAL_CAPTURED = "vision_cam_total_captured";
+    private static final String KEY_VISION_CAM_INTERVAL_SEC = "vision_cam_interval_sec";
+    private static final String KEY_VISION_CAM_BATCH_SIZE = "vision_cam_batch_size";
     private static final String KEY_VISION_BT_LAST_SYNC_MS = "vision_bt_last_sync_ms";
     private static final String KEY_VOICE_ASR_MODE = "voice_asr_mode";
     private static final String KEY_VOICE_CLOUD_URL = "voice_cloud_url";
@@ -272,6 +280,70 @@ final class AppConfig {
 
     void setVisionBtLastSyncMs(long ms) {
         prefs.edit().putLong(KEY_VISION_BT_LAST_SYNC_MS, Math.max(0L, ms)).apply();
+    }
+
+    int getVisionBtLastBatteryPct() {
+        int stored = prefs.getInt(KEY_VISION_BT_LAST_BAT_PCT, -1);
+        if (stored >= 0 && stored <= 100) return stored;
+        return VisionBluetoothProtocol.estimateBatteryPercent(getVisionBtLastBatteryMv());
+    }
+
+    boolean isVisionCamCharging() {
+        if (prefs.contains(KEY_VISION_CAM_CHARGING)) {
+            return prefs.getBoolean(KEY_VISION_CAM_CHARGING, false);
+        }
+        return getVisionBtLastBatteryMv() >= 4205;
+    }
+
+    long getVisionCamFsUsedBytes() {
+        return prefs.getLong(KEY_VISION_CAM_FS_USED, -1L);
+    }
+
+    long getVisionCamFsTotalBytes() {
+        return prefs.getLong(KEY_VISION_CAM_FS_TOTAL, -1L);
+    }
+
+    int getVisionCamQueuedCount() {
+        return prefs.getInt(KEY_VISION_CAM_QUEUED, -1);
+    }
+
+    int getVisionCamTotalCaptured() {
+        return prefs.getInt(KEY_VISION_CAM_TOTAL_CAPTURED, -1);
+    }
+
+    int getVisionCamIntervalSec() {
+        return prefs.getInt(KEY_VISION_CAM_INTERVAL_SEC, 120);
+    }
+
+    int getVisionCamBatchSize() {
+        return prefs.getInt(KEY_VISION_CAM_BATCH_SIZE, 6);
+    }
+
+    void saveVisionCameraTelemetry(
+            String mac,
+            String name,
+            VisionBluetoothProtocol.CameraTelemetry tel) {
+        android.content.SharedPreferences.Editor ed = prefs.edit();
+        if (mac != null && !mac.trim().isEmpty()) {
+            ed.putString(KEY_VISION_BT_BOUND_MAC, mac.trim().toUpperCase(Locale.ROOT));
+        }
+        String bestName = (tel != null && !tel.cameraName.isEmpty()) ? tel.cameraName : name;
+        if (bestName != null && !bestName.trim().isEmpty()) {
+            ed.putString(KEY_VISION_BT_BOUND_NAME, bestName.trim());
+        }
+        if (tel != null) {
+            if (tel.batteryMv > 0) ed.putInt(KEY_VISION_BT_LAST_BAT_MV, tel.batteryMv);
+            if (tel.batteryPct >= 0) ed.putInt(KEY_VISION_BT_LAST_BAT_PCT, tel.batteryPct);
+            if (tel.batteryMv > 0) ed.putBoolean(KEY_VISION_CAM_CHARGING, tel.charging);
+            if (tel.fsUsedBytes >= 0) ed.putLong(KEY_VISION_CAM_FS_USED, tel.fsUsedBytes);
+            if (tel.fsTotalBytes > 0) ed.putLong(KEY_VISION_CAM_FS_TOTAL, tel.fsTotalBytes);
+            if (tel.camQueuedCount >= 0) ed.putInt(KEY_VISION_CAM_QUEUED, tel.camQueuedCount);
+            if (tel.totalCapturedCount >= 0) ed.putInt(KEY_VISION_CAM_TOTAL_CAPTURED, tel.totalCapturedCount);
+            if (tel.intervalSec > 0) ed.putInt(KEY_VISION_CAM_INTERVAL_SEC, tel.intervalSec);
+            if (tel.batchSize > 0) ed.putInt(KEY_VISION_CAM_BATCH_SIZE, tel.batchSize);
+        }
+        ed.putLong(KEY_VISION_BT_LAST_SYNC_MS, System.currentTimeMillis());
+        ed.apply();
     }
 
     void setOrganizeByYearMonth(boolean enabled) {

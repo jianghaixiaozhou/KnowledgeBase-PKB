@@ -73,6 +73,33 @@ bool writeLineBt(BluetoothSerial& bt, const String& line) {
     return writeAllBt(bt, reinterpret_cast<const uint8_t*>(payload.c_str()), payload.length());
 }
 
+String buildTelemetryStatLine(const CamConfig& cfg, int16_t batteryMv) {
+    int16_t pct = TimerCAM.Power.getBatteryLevel();
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    int charging = (batteryMv >= 4205) ? 1 : 0;
+    size_t fsUsed = PhotoQueue::usedBytes();
+    size_t fsTotal = PhotoQueue::totalBytes();
+    size_t queued = PhotoQueue::count();
+    CamConfig freshCfg;
+    ConfigStore::load(freshCfg);
+    uint32_t totalCaptured = (freshCfg.nextSeq > 1) ? (freshCfg.nextSeq - 1) : static_cast<uint32_t>(queued);
+
+    String s = "STAT";
+    s += " bat_mv=" + String((int)batteryMv);
+    s += " bat_pct=" + String((int)pct);
+    s += " charging=" + String(charging);
+    s += " fs_used=" + String((unsigned)fsUsed);
+    s += " fs_total=" + String((unsigned)fsTotal);
+    s += " queued=" + String((unsigned)queued);
+    s += " total_captured=" + String((unsigned)totalCaptured);
+    s += " interval_sec=" + String((unsigned)cfg.intervalSec);
+    s += " batch_n=" + String((unsigned)cfg.syncBatchSize);
+    s += " chip=" + ConfigStore::chipIdHex();
+    s += " name=" + ConfigStore::btDeviceName();
+    return s;
+}
+
 void shutdownBt(BluetoothSerial& bt) {
     bt.flush();
     delay(60);
@@ -128,6 +155,9 @@ void runTransferSession(
     if (isValidEpoch(phoneEpoch)) {
         SyncClient::writeRtcEpochUtc(phoneEpoch);
     }
+
+    // Send live pre-transfer hardware telemetry snapshot (battery %, flash usage, queue count)
+    writeLineBt(bt, buildTelemetryStatLine(cfg, batteryMv));
 
     if (saveLearnedMac && sHasPeerBda) {
         uint8_t macCopy[6];
@@ -217,7 +247,8 @@ void runTransferSession(
         }
     }
 
-    // 3. Finish session cleanly
+    // 3. Send updated post-transfer telemetry snapshot (reflecting purged queue & freed Flash) + DONE
+    writeLineBt(bt, buildTelemetryStatLine(cfg, batteryMv));
     String doneLine = "DONE " + String((unsigned)rep.uploaded) + " " + String((int)batteryMv) +
                       " " + ConfigStore::chipIdHex() + " " + ConfigStore::btDeviceName();
     writeLineBt(bt, doneLine);

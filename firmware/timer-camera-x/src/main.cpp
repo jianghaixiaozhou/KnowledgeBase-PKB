@@ -158,7 +158,7 @@ void setup() {
 
     // Mark boot in progress so pressing side Reset/Wake again while awake triggers Web Portal.
     if (!isRtcWake) {
-        File flag = LittleFS.open(kBootPendingFlag, "w");
+        File flag = LittleFS.open(kBootPendingFlag, "w", true);
         if (flag) {
             flag.print("1");
             flag.close();

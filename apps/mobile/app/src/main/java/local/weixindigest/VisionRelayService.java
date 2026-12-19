@@ -190,7 +190,14 @@ public final class VisionRelayService extends Service {
                         getQueueDir(appCtx),
                         port,
                         token,
-                        intakeListener);
+                        intakeListener,
+                        new VisionRelayManager.OnTelemetryReceivedListener() {
+                            @Override
+                            public void onTelemetryReceived(VisionBluetoothProtocol.CameraTelemetry telemetry) {
+                                AppConfig.get(appCtx).saveVisionCameraTelemetry(null, telemetry.cameraName, telemetry);
+                                notifyUiChanged();
+                            }
+                        });
                 sBoundPort = server.start();
                 sRunning = true;
             } catch (Exception ex) {
@@ -228,13 +235,16 @@ public final class VisionRelayService extends Service {
 
     private void refreshIdleNotification(Context appCtx) {
         int pending = pendingCount(appCtx);
+        AppConfig cfg = AppConfig.get(appCtx);
+        int batPct = cfg.getVisionBtLastBatteryPct();
         String mode = (btServer != null && btServer.isListening())
-                ? "蓝牙免热点监听中"
+                ? "蓝牙免热点就绪"
                 : ("端口 " + sBoundPort + " 就绪");
-        String detail = mode + " · 待提炼 " + pending + " 张";
+        String batNote = batPct >= 0 ? (" · 相机电量 " + batPct + "%") : "";
+        String detail = mode + batNote + " · 待提炼 " + pending + " 张";
         int rec = sSessionReceived.get();
         if (rec > 0) {
-            detail = mode + " · 本次已收 " + rec + " 张 · 待提炼 " + pending + " 张";
+            detail = mode + batNote + " · 本次已收 " + rec + " 张 · 待提炼 " + pending + " 张";
         }
         updateNotification(detail);
     }

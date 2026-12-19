@@ -8,18 +8,21 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 import java.util.UUID;
 
 /**
- * Pure Java 8 wire-protocol framing for zero-hotspot Bluetooth Classic SPP transfer
- * between M5Stack Timer Camera X and ArkMind Android (`ARKMIND-BT-SPP/1`).
+ * Pure Java 8 wire-protocol framing & telemetry parser for zero-hotspot Bluetooth Classic SPP
+ * transfer between M5Stack Timer Camera X and ArkMind Android (`ARKMIND-BT-SPP/1`).
  *
  * Protocol:
  *   Phone -> Camera: HELLO ARKMIND_PHONE <unix_epoch_sec> [optional_token]\n
+ *   Camera -> Phone: STAT bat_mv=... bat_pct=... charging=... fs_used=... fs_total=... queued=... total_captured=... interval_sec=... batch_n=... chip=... name=...\n
  *   Camera -> Phone: PHOTO <size_bytes> <captured_at_sec> <battery_mv> <idempotency_key> <filename>\n
  *                    <exact size_bytes raw JPEG binary>
  *   Phone -> Camera: OK <unix_epoch_sec>\n   (or ERR <reason>\n)
  *   ... (repeats for each queued photo)
+ *   Camera -> Phone: STAT ... (post-upload updated flash usage & remaining queue)\n
  *   Camera -> Phone: DONE <uploaded_count> <battery_mv> [chip_id] [bt_device_name]\n
  *   Phone -> Camera: BYE\n
  */
@@ -28,6 +31,48 @@ final class VisionBluetoothProtocol {
     static final UUID SPP_UUID = UUID.fromString(SPP_UUID_STR);
     static final String CAMERA_NAME_PREFIX = "ArkMind-Cam";
     private static final int MAX_HEADER_LINE_BYTES = 1024;
+    private static final long AVG_SXGA_JPEG_BYTES = 48L * 1024L;
+
+    static final class CameraTelemetry {
+        final int batteryMv;
+        final int batteryPct;
+        final boolean charging;
+        final long fsUsedBytes;
+        final long fsTotalBytes;
+        final int camQueuedCount;
+        final int totalCapturedCount;
+        final int intervalSec;
+        final int batchSize;
+        final String chipId;
+        final String cameraName;
+
+        CameraTelemetry(
+                int batteryMv,
+                int batteryPct,
+                boolean charging,
+                long fsUsedBytes,
+                long fsTotalBytes,
+                int camQueuedCount,
+                int totalCapturedCount,
+                int intervalSec,
+                int batchSize,
+                String chipId,
+                String cameraName) {
+            this.batteryMv = Math.max(0, batteryMv);
+            this.batteryPct = (batteryPct >= 0 && batteryPct <= 100)
+                    ? batteryPct
+                    : estimateBatteryPercent(batteryMv);
+            this.charging = charging || batteryMv >= 4205;
+            this.fsUsedBytes = fsUsedBytes;
+            this.fsTotalBytes = fsTotalBytes;
+            this.camQueuedCount = camQueuedCount;
+            this.totalCapturedCount = totalCapturedCount;
+            this.intervalSec = intervalSec;
+            this.batchSize = batchSize;
+            this.chipId = chipId == null ? "" : chipId;
+            this.cameraName = cameraName == null ? "" : cameraName;
+        }
+    }
 
     static final class SessionSummary {
         final boolean ok;
@@ -36,6 +81,7 @@ final class VisionBluetoothProtocol {
         final int batteryMv;
         final String chipId;
         final String cameraName;
+        final CameraTelemetry telemetry;
         final String error;
 
         SessionSummary(
@@ -45,6 +91,7 @@ final class VisionBluetoothProtocol {
                 int batteryMv,
                 String chipId,
                 String cameraName,
+                CameraTelemetry telemetry,
                 String error) {
             this.ok = ok;
             this.receivedCount = receivedCount;
@@ -52,6 +99,7 @@ final class VisionBluetoothProtocol {
             this.batteryMv = batteryMv;
             this.chipId = chipId == null ? "" : chipId;
             this.cameraName = cameraName == null ? "" : cameraName;
+            this.telemetry = telemetry;
             this.error = error == null ? "" : error;
         }
     }
@@ -61,6 +109,79 @@ final class VisionBluetoothProtocol {
     static boolean isArkMindCameraName(String name) {
         if (name == null) return false;
         return name.trim().startsWith(CAMERA_NAME_PREFIX);
+    }
+
+    /**
+     * Matches M5Stack Timer Camera X LiPo voltage curve (3350mV = 0%, 4150mV = 100%).
+     * Returns -1 when voltage is unknown (<= 0).
+     */
+    static int estimateBatteryPercent(int batteryMv) {
+        if (batteryMv <= 0) return -1;
+        if (batteryMv <= 3350) return 0;
+        if (batteryMv >= 4150) return 100;
+        int pct = Math.round((batteryMv - 3350) * 100f / (4150f - 3350f));
+        return Math.max(0, Math.min(100, pct));
+    }
+
+    static String formatBytesCompact(long bytes) {
+        if (bytes < 0) return "未知";
+        if (bytes == 0) return "0 KB";
+        if (bytes < 1024L) return bytes + " B";
+        if (bytes < 1024L * 1024L) {
+            return String.format(Locale.US, "%.0f KB", bytes / 1024.0);
+        }
+        return String.format(Locale.US, "%.2f MB", bytes / (1024.0 * 1024.0));
+    }
+
+    static int estimateRemainingPhotoCapacity(long fsUsedBytes, long fsTotalBytes) {
+        if (fsTotalBytes <= 0) return -1;
+        long free = Math.max(0L, fsTotalBytes - Math.max(0L, fsUsedBytes));
+        return (int) (free / AVG_SXGA_JPEG_BYTES);
+    }
+
+    /**
+     * Parse key=value telemetry frame:
+     * STAT bat_mv=4185 bat_pct=100 charging=1 fs_used=81920 fs_total=2162688 queued=4 total_captured=40 interval_sec=120 batch_n=6 chip=1C8F57BD6668 name=ArkMind-Cam-8F1C
+     */
+    static CameraTelemetry parseStatLine(String line) {
+        if (line == null) return null;
+        String trimmed = line.trim();
+        if (!trimmed.startsWith("STAT")) return null;
+        String rest = trimmed.length() > 4 ? trimmed.substring(4).trim() : "";
+        int batMv = 0;
+        int batPct = -1;
+        boolean charging = false;
+        long fsUsed = -1L;
+        long fsTotal = -1L;
+        int queued = -1;
+        int totalCap = -1;
+        int intervalSec = 0;
+        int batchSize = 0;
+        String chip = "";
+        String name = "";
+
+        if (!rest.isEmpty()) {
+            String[] tokens = rest.split("\\s+");
+            for (String tok : tokens) {
+                int eq = tok.indexOf('=');
+                if (eq <= 0 || eq >= tok.length() - 1) continue;
+                String k = tok.substring(0, eq).trim().toLowerCase(Locale.ROOT);
+                String v = tok.substring(eq + 1).trim();
+                if ("bat_mv".equals(k)) batMv = parseIntSafe(v, 0);
+                else if ("bat_pct".equals(k)) batPct = parseIntSafe(v, -1);
+                else if ("charging".equals(k)) charging = "1".equals(v) || "true".equalsIgnoreCase(v);
+                else if ("fs_used".equals(k)) fsUsed = parseLongSafe(v, -1L);
+                else if ("fs_total".equals(k)) fsTotal = parseLongSafe(v, -1L);
+                else if ("queued".equals(k)) queued = parseIntSafe(v, -1);
+                else if ("total_captured".equals(k)) totalCap = parseIntSafe(v, -1);
+                else if ("interval_sec".equals(k)) intervalSec = parseIntSafe(v, 0);
+                else if ("batch_n".equals(k)) batchSize = parseIntSafe(v, 0);
+                else if ("chip".equals(k)) chip = v;
+                else if ("name".equals(k)) name = v;
+            }
+        }
+        return new CameraTelemetry(
+                batMv, batPct, charging, fsUsed, fsTotal, queued, totalCap, intervalSec, batchSize, chip, name);
     }
 
     static SessionSummary handleStreamSession(
@@ -76,6 +197,7 @@ final class VisionBluetoothProtocol {
         int lastBatteryMv = 0;
         String chipId = "";
         String camName = "";
+        CameraTelemetry latestTelemetry = null;
 
         try {
             long nowEpoch = System.currentTimeMillis() / 1000L;
@@ -88,16 +210,27 @@ final class VisionBluetoothProtocol {
             while (true) {
                 String line = readUtf8Line(in, MAX_HEADER_LINE_BYTES);
                 if (line == null) {
-                    // Clean EOF after transfers or if peer closed early
+                    CameraTelemetry fallbackTel = ensureTelemetry(latestTelemetry, lastBatteryMv, chipId, camName);
                     return new SessionSummary(received > 0, received, received, lastBatteryMv, chipId, camName,
-                            received > 0 ? "" : "蓝牙连接已关闭（未收到完成帧）");
+                            fallbackTel, received > 0 ? "" : "蓝牙连接已关闭（未收到完成帧）");
                 }
                 String trimmed = line.trim();
                 if (trimmed.isEmpty()) continue;
 
                 if (trimmed.startsWith("ERR ")) {
                     return new SessionSummary(false, received, 0, lastBatteryMv, chipId, camName,
-                            "相机拒绝握手：" + trimmed.substring(4).trim());
+                            latestTelemetry, "相机拒绝握手：" + trimmed.substring(4).trim());
+                }
+
+                if (trimmed.startsWith("STAT")) {
+                    CameraTelemetry parsed = parseStatLine(trimmed);
+                    if (parsed != null) {
+                        latestTelemetry = parsed;
+                        if (parsed.batteryMv > 0) lastBatteryMv = parsed.batteryMv;
+                        if (!parsed.chipId.isEmpty()) chipId = parsed.chipId;
+                        if (!parsed.cameraName.isEmpty()) camName = parsed.cameraName;
+                    }
+                    continue;
                 }
 
                 if (trimmed.startsWith("DONE")) {
@@ -110,7 +243,8 @@ final class VisionBluetoothProtocol {
                     if (parts.length >= 4) chipId = parts[3].trim();
                     if (parts.length >= 5) camName = parts[4].trim();
                     writeLine(rawOut, "BYE");
-                    return new SessionSummary(true, received, reported, lastBatteryMv, chipId, camName, "");
+                    CameraTelemetry finalTel = ensureTelemetry(latestTelemetry, lastBatteryMv, chipId, camName);
+                    return new SessionSummary(true, received, reported, lastBatteryMv, chipId, camName, finalTel, "");
                 }
 
                 if (trimmed.startsWith("PHOTO ")) {
@@ -119,7 +253,7 @@ final class VisionBluetoothProtocol {
                     if (parts.length < 6) {
                         writeLine(rawOut, "ERR malformed_photo_header");
                         return new SessionSummary(false, received, 0, lastBatteryMv, chipId, camName,
-                                "相机照片帧头格式错误");
+                                latestTelemetry, "相机照片帧头格式错误");
                     }
                     int sizeBytes = parseIntSafe(parts[1], -1);
                     long capturedAtSec = parseLongSafe(parts[2], 0L);
@@ -131,7 +265,7 @@ final class VisionBluetoothProtocol {
                     if (sizeBytes < 4 || sizeBytes > VisionRelayManager.MAX_JPEG_BYTES) {
                         writeLine(rawOut, "ERR invalid_photo_size");
                         return new SessionSummary(false, received, 0, lastBatteryMv, chipId, camName,
-                                "照片大小超出范围: " + sizeBytes);
+                                latestTelemetry, "照片大小超出范围: " + sizeBytes);
                     }
 
                     byte[] jpegBytes = readExactBytes(in, sizeBytes);
@@ -156,12 +290,30 @@ final class VisionBluetoothProtocol {
 
                 writeLine(rawOut, "ERR unknown_command");
                 return new SessionSummary(false, received, 0, lastBatteryMv, chipId, camName,
-                        "未知蓝牙指令: " + trimmed);
+                        latestTelemetry, "未知蓝牙指令: " + trimmed);
             }
         } catch (Exception ex) {
             return new SessionSummary(false, received, 0, lastBatteryMv, chipId, camName,
-                    ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage());
+                    latestTelemetry, ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage());
         }
+    }
+
+    private static CameraTelemetry ensureTelemetry(
+            CameraTelemetry tel, int lastBatteryMv, String chipId, String camName) {
+        if (tel != null) return tel;
+        if (lastBatteryMv <= 0 && chipId.isEmpty() && camName.isEmpty()) return null;
+        return new CameraTelemetry(
+                lastBatteryMv,
+                estimateBatteryPercent(lastBatteryMv),
+                lastBatteryMv >= 4205,
+                -1L,
+                -1L,
+                0,
+                -1,
+                0,
+                0,
+                chipId,
+                camName);
     }
 
     /**

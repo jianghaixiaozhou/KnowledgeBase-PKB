@@ -58,6 +58,10 @@ final class VisionRelayManager {
         void onPhotoReceived(QueuedPhotoMeta meta, int totalQueued);
     }
 
+    interface OnTelemetryReceivedListener {
+        void onTelemetryReceived(VisionBluetoothProtocol.CameraTelemetry telemetry);
+    }
+
     static final class QueuedPhotoMeta {
         final String id;
         final String filename;
@@ -407,15 +411,26 @@ final class VisionRelayManager {
         private final int requestedPort;
         private final String authToken;
         private final OnPhotoReceivedListener listener;
+        private final OnTelemetryReceivedListener telemetryListener;
         private final AtomicBoolean running = new AtomicBoolean(false);
         private volatile ServerSocket serverSocket;
         private volatile Thread acceptThread;
 
         RelayServer(File queueDir, int port, String authToken, OnPhotoReceivedListener listener) {
+            this(queueDir, port, authToken, listener, null);
+        }
+
+        RelayServer(
+                File queueDir,
+                int port,
+                String authToken,
+                OnPhotoReceivedListener listener,
+                OnTelemetryReceivedListener telemetryListener) {
             this.queueDir = queueDir;
             this.requestedPort = port;
             this.authToken = authToken == null ? "" : authToken.trim();
             this.listener = listener;
+            this.telemetryListener = telemetryListener;
         }
 
         int start() throws IOException {
@@ -559,6 +574,25 @@ final class VisionRelayManager {
                 String idemKey = headers.get("x-arkmind-idempotency-key");
                 long capturedAtSec = parseLongSafe(headers.get("x-arkmind-captured-at"), 0L);
                 int batteryMv = (int) parseLongSafe(headers.get("x-arkmind-battery-mv"), 0L);
+                int batteryPct = (int) parseLongSafe(headers.get("x-arkmind-battery-pct"), -1L);
+                boolean charging = parseLongSafe(headers.get("x-arkmind-charging"), 0L) == 1L;
+                long fsUsed = parseLongSafe(headers.get("x-arkmind-fs-used"), -1L);
+                long fsTotal = parseLongSafe(headers.get("x-arkmind-fs-total"), -1L);
+                int camQueued = (int) parseLongSafe(headers.get("x-arkmind-cam-queued"), -1L);
+                int totalCap = (int) parseLongSafe(headers.get("x-arkmind-total-captured"), -1L);
+                int intervalSec = (int) parseLongSafe(headers.get("x-arkmind-interval-sec"), 0L);
+                int batchSize = (int) parseLongSafe(headers.get("x-arkmind-batch-size"), 0L);
+                String devName = headers.get("x-arkmind-device-name");
+
+                if (telemetryListener != null && (batteryMv > 0 || fsTotal > 0)) {
+                    try {
+                        telemetryListener.onTelemetryReceived(
+                                new VisionBluetoothProtocol.CameraTelemetry(
+                                        batteryMv, batteryPct, charging, fsUsed, fsTotal,
+                                        camQueued, totalCap, intervalSec, batchSize, "", devName));
+                    } catch (Exception ignored) {
+                    }
+                }
 
                 QueuedPhotoMeta saved = saveIncomingPhoto(
                         queueDir, body, rawName, capturedAtSec, idemKey, batteryMv);

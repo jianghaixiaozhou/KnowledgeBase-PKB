@@ -96,6 +96,15 @@ bool uploadToMobileRelay(
     http.addHeader("X-ArkMind-Captured-At", String(item.epochSec));
     http.addHeader("X-ArkMind-Idempotency-Key", idemKey);
     http.addHeader("X-ArkMind-Battery-Mv", String(batteryMv));
+    http.addHeader("X-ArkMind-Battery-Pct", String((int)TimerCAM.Power.getBatteryLevel()));
+    http.addHeader("X-ArkMind-Charging", String(batteryMv >= 4205 ? 1 : 0));
+    http.addHeader("X-ArkMind-Fs-Used", String((unsigned)PhotoQueue::usedBytes()));
+    http.addHeader("X-ArkMind-Fs-Total", String((unsigned)PhotoQueue::totalBytes()));
+    http.addHeader("X-ArkMind-Cam-Queued", String((unsigned)(PhotoQueue::count() > 0 ? PhotoQueue::count() - 1 : 0)));
+    http.addHeader("X-ArkMind-Total-Captured", String((unsigned)(cfg.nextSeq > 1 ? cfg.nextSeq - 1 : item.seq)));
+    http.addHeader("X-ArkMind-Interval-Sec", String((unsigned)cfg.intervalSec));
+    http.addHeader("X-ArkMind-Batch-Size", String((unsigned)cfg.syncBatchSize));
+    http.addHeader("X-ArkMind-Device-Name", ConfigStore::btDeviceName());
     if (cfg.relayToken.length() > 0) {
         http.addHeader("Authorization", "Bearer " + cfg.relayToken);
     }

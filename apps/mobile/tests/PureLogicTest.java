@@ -1374,11 +1374,19 @@ public final class PureLogicTest {
         try {
             check(VisionBluetoothProtocol.isArkMindCameraName("ArkMind-Cam-6668"), "camera bt prefix recognized");
             check(!VisionBluetoothProtocol.isArkMindCameraName("AirPods Pro"), "non-camera bt name rejected");
+            checkEquals(0, VisionBluetoothProtocol.estimateBatteryPercent(3350), "3350mV -> 0%");
+            checkEquals(50, VisionBluetoothProtocol.estimateBatteryPercent(3750), "3750mV -> 50%");
+            checkEquals(100, VisionBluetoothProtocol.estimateBatteryPercent(4185), "4185mV -> 100%");
+            checkEquals("80 KB", VisionBluetoothProtocol.formatBytesCompact(80 * 1024L), "format 80KB");
+            checkEquals("2.06 MB", VisionBluetoothProtocol.formatBytesCompact(2162688L), "format 2.06MB");
+            check(VisionBluetoothProtocol.estimateRemainingPhotoCapacity(0L, 2162688L) >= 40, "2.06MB holds >= 40 SXGA JPEGs");
 
             byte[] fakeJpeg1 = new byte[]{(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 1, 2, 3, (byte) 0xFF, (byte) 0xD9};
             byte[] fakeJpeg2 = new byte[]{(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE1, 9, 8, 7, 6, (byte) 0xFF, (byte) 0xD9};
 
             java.io.ByteArrayOutputStream camStream = new java.io.ByteArrayOutputStream();
+            String statPre = "STAT bat_mv=4218 bat_pct=100 charging=1 fs_used=98304 fs_total=2162688 queued=2 total_captured=40 interval_sec=120 batch_n=6 chip=1C8F57BD6668 name=ArkMind-Cam-8F1C\n";
+            camStream.write(statPre.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             String h1 = "PHOTO " + fakeJpeg1.length + " 1797604116 4185 timercam-6668-1 cam_20261219_165200_000001.jpg\n";
             camStream.write(h1.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             camStream.write(fakeJpeg1);
@@ -1388,6 +1396,8 @@ public final class PureLogicTest {
             String h2 = "PHOTO " + fakeJpeg2.length + " 1797604236 4179 timercam-6668-2 cam_20261219_165400_000002.jpg\n";
             camStream.write(h2.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             camStream.write(fakeJpeg2);
+            String statPost = "STAT bat_mv=4179 bat_pct=100 charging=0 fs_used=0 fs_total=2162688 queued=0 total_captured=40 interval_sec=120 batch_n=6 chip=1C8F57BD6668 name=ArkMind-Cam-6668\n";
+            camStream.write(statPost.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             String done = "DONE 2 4179 1C8F57BD6668 ArkMind-Cam-6668\n";
             camStream.write(done.getBytes(java.nio.charset.StandardCharsets.UTF_8));
 
@@ -1412,6 +1422,12 @@ public final class PureLogicTest {
             checkEquals(3, cbCount[0], "bt spp callback fired for each frame");
             checkEquals(4179, sum.batteryMv, "bt spp battery mv parsed from DONE");
             checkEquals("ArkMind-Cam-6668", sum.cameraName, "bt spp camera name parsed");
+            check(sum.telemetry != null, "bt spp telemetry parsed");
+            checkEquals(100, sum.telemetry.batteryPct, "bt spp post-sync bat_pct");
+            checkEquals(0L, sum.telemetry.fsUsedBytes, "bt spp post-sync fs_used cleared");
+            checkEquals(2162688L, sum.telemetry.fsTotalBytes, "bt spp post-sync fs_total");
+            checkEquals(0, sum.telemetry.camQueuedCount, "bt spp post-sync cam queued cleared");
+            checkEquals(40, sum.telemetry.totalCapturedCount, "bt spp total captured count");
             checkEquals(2, VisionRelayManager.listQueue(tmpQueue).size(), "bt spp queue deduped to 2 unique photos");
 
             String phoneReplies = new String(phoneOut.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);

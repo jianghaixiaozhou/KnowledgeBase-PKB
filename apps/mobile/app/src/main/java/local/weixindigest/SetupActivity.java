@@ -2261,146 +2261,6 @@ public final class SetupActivity extends Activity {
 
         root.addView(davCard, UiStyle.cardParams(this));
 
-        // Card 2: Auto-sync schedule
-        LinearLayout schedCard = UiStyle.createCard(this);
-        schedCard.addView(UiStyle.createCardTitle(this, "自动同步计划"));
-        TextView schedSub = UiStyle.createSubtleText(this, "选择每日定时、固定间隔，或仅手动生成上传；推送前自动按最新消息生成当日总结");
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        slp.setMargins(0, dp(2), 0, dp(10));
-        schedCard.addView(schedSub, slp);
-
-        LinearLayout segRow = createSegmentedTrack();
-        String[][] modes = new String[][]{
-                {SyncScheduler.MODE_DAILY, "每日定时"},
-                {SyncScheduler.MODE_INTERVAL, "固定间隔"},
-                {SyncScheduler.MODE_OFF, "仅手动"}
-        };
-        for (final String[] entry : modes) {
-            TextView tv = new TextView(this);
-            tv.setText(entry[1]);
-            tv.setGravity(Gravity.CENTER);
-            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-            tv.setPadding(dp(6), dp(8), dp(6), dp(8));
-            tv.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    applySyncModeSelection(entry[0]);
-                }
-            });
-            modeSegmentBtns.put(entry[0], tv);
-            segRow.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        }
-        schedCard.addView(segRow);
-
-        // Daily panel
-        dailyPanel = new LinearLayout(this);
-        dailyPanel.setOrientation(LinearLayout.VERTICAL);
-        dailyPanel.setGravity(Gravity.CENTER);
-        dailyPanel.setBackground(UiStyle.rippleRounded(
-                this, UiStyle.BG_SUBTLE, UiStyle.BORDER, 1, 12, UiStyle.PRIMARY_RIPPLE));
-        dailyPanel.setPadding(dp(16), dp(14), dp(16), dp(14));
-        dailyClockValue = new TextView(this);
-        dailyClockValue.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28f);
-        dailyClockValue.setTypeface(Typeface.DEFAULT_BOLD);
-        dailyClockValue.setTextColor(UiStyle.PRIMARY);
-        dailyPanel.addView(dailyClockValue);
-        TextView clockHint = UiStyle.createSubtleText(this, "点击修改每天自动汇总并上传的时间");
-        dailyPanel.addView(clockHint);
-        dailyPanel.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                new TimePickerDialog(
-                        SetupActivity.this,
-                        new TimePickerDialog.OnTimeSetListener() {
-                            @Override
-                            public void onTimeSet(TimePicker view, int hourOfDay, int minute) {
-                                pendingDailyHour = hourOfDay;
-                                pendingDailyMinute = minute;
-                                updateScheduleControls();
-                            }
-                        },
-                        pendingDailyHour,
-                        pendingDailyMinute,
-                        true).show();
-            }
-        });
-        LinearLayout.LayoutParams dailyPlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        dailyPlp.setMargins(0, dp(12), 0, 0);
-        schedCard.addView(dailyPanel, dailyPlp);
-
-        // Interval panel
-        intervalPanel = new LinearLayout(this);
-        intervalPanel.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout chipRow = new LinearLayout(this);
-        chipRow.setOrientation(LinearLayout.HORIZONTAL);
-        int[] presetMins = new int[]{15, 30, 60, 120, 240};
-        String[] presetNames = new String[]{"15分", "30分", "1小时", "2小时", "4小时"};
-        for (int i = 0; i < presetMins.length; i++) {
-            final int mins = presetMins[i];
-            Button chip = UiStyle.createChipButton(this, presetNames[i]);
-            chip.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    intervalInput.setText(String.valueOf(mins));
-                }
-            });
-            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            if (i < presetMins.length - 1) clp.setMargins(0, 0, dp(4), 0);
-            chipRow.addView(chip, clp);
-        }
-        intervalPanel.addView(chipRow);
-        intervalInput = UiStyle.addLabeledInput(
-                this, intervalPanel, "间隔分钟数（至少 15 分钟）", "例如 60", InputType.TYPE_CLASS_NUMBER);
-        LinearLayout.LayoutParams intPlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        intPlp.setMargins(0, dp(12), 0, 0);
-        schedCard.addView(intervalPanel, intPlp);
-
-        // Manual-only panel
-        manualPanel = new LinearLayout(this);
-        manualPanel.setOrientation(LinearLayout.VERTICAL);
-        manualPanel.setBackground(UiStyle.rounded(this, UiStyle.BG_SUBTLE, UiStyle.HAIRLINE, 1, 10));
-        manualPanel.setPadding(dp(12), dp(10), dp(12), dp(10));
-        manualPanel.addView(UiStyle.createSubtleText(this, "当前仅保留后台通知捕捉，不会自动触发大模型总结或上传，只在你点击「今日」页按钮时运行。"));
-        LinearLayout.LayoutParams manPlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        manPlp.setMargins(0, dp(12), 0, 0);
-        schedCard.addView(manualPanel, manPlp);
-
-        schedulePreviewText = UiStyle.createSubtleText(this, "");
-        LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        spLp.setMargins(0, dp(10), 0, dp(8));
-        schedCard.addView(schedulePreviewText, spLp);
-
-        schedCard.addView(UiStyle.createHairline(this, 2, 4));
-        todoAutoOnSyncSwitch = addSwitchRow(
-                schedCard,
-                "每日自动同步时参考往日日报更新待办",
-                "自动补全当日/当周待办，已完结事项不重复生成");
-        todoAutoOnSyncSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-            @Override
-            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
-                AppConfig.get(SetupActivity.this).setTodoAutoOnSync(isChecked);
-            }
-        });
-
-        Button saveSchedBtn = UiStyle.createPrimaryButton(this, "保存自动同步计划");
-        saveSchedBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                saveScheduleFromUi();
-            }
-        });
-        LinearLayout.LayoutParams sslp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        sslp.setMargins(0, dp(10), 0, 0);
-        schedCard.addView(saveSchedBtn, sslp);
-
-        root.addView(schedCard, UiStyle.cardParams(this));
 
         return root;
     }
@@ -2593,6 +2453,147 @@ public final class SetupActivity extends Activity {
 
         root.addView(globalCard, UiStyle.cardParams(this));
 
+        // Card 2: Auto-sync schedule
+        LinearLayout schedCard = UiStyle.createCard(this);
+        schedCard.addView(UiStyle.createCardTitle(this, "自动同步计划"));
+        TextView schedSub = UiStyle.createSubtleText(this, "选择每日定时、固定间隔，或仅手动生成上传；推送前自动按最新消息生成当日总结");
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.setMargins(0, dp(2), 0, dp(10));
+        schedCard.addView(schedSub, slp);
+
+        LinearLayout segRow = createSegmentedTrack();
+        String[][] modes = new String[][]{
+                {SyncScheduler.MODE_DAILY, "每日定时"},
+                {SyncScheduler.MODE_INTERVAL, "固定间隔"},
+                {SyncScheduler.MODE_OFF, "仅手动"}
+        };
+        for (final String[] entry : modes) {
+            TextView tv = new TextView(this);
+            tv.setText(entry[1]);
+            tv.setGravity(Gravity.CENTER);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+            tv.setPadding(dp(6), dp(8), dp(6), dp(8));
+            tv.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    applySyncModeSelection(entry[0]);
+                }
+            });
+            modeSegmentBtns.put(entry[0], tv);
+            segRow.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        schedCard.addView(segRow);
+
+        // Daily panel
+        dailyPanel = new LinearLayout(this);
+        dailyPanel.setOrientation(LinearLayout.VERTICAL);
+        dailyPanel.setGravity(Gravity.CENTER);
+        dailyPanel.setBackground(UiStyle.rippleRounded(
+                this, UiStyle.BG_SUBTLE, UiStyle.BORDER, 1, 12, UiStyle.PRIMARY_RIPPLE));
+        dailyPanel.setPadding(dp(16), dp(14), dp(16), dp(14));
+        dailyClockValue = new TextView(this);
+        dailyClockValue.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28f);
+        dailyClockValue.setTypeface(Typeface.DEFAULT_BOLD);
+        dailyClockValue.setTextColor(UiStyle.PRIMARY);
+        dailyPanel.addView(dailyClockValue);
+        TextView clockHint = UiStyle.createSubtleText(this, "点击修改每天自动汇总并上传的时间");
+        dailyPanel.addView(clockHint);
+        dailyPanel.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                new TimePickerDialog(
+                        SetupActivity.this,
+                        new TimePickerDialog.OnTimeSetListener() {
+                            @Override
+                            public void onTimeSet(TimePicker view, int hourOfDay, int minute) {
+                                pendingDailyHour = hourOfDay;
+                                pendingDailyMinute = minute;
+                                updateScheduleControls();
+                            }
+                        },
+                        pendingDailyHour,
+                        pendingDailyMinute,
+                        true).show();
+            }
+        });
+        LinearLayout.LayoutParams dailyPlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dailyPlp.setMargins(0, dp(12), 0, 0);
+        schedCard.addView(dailyPanel, dailyPlp);
+
+        // Interval panel
+        intervalPanel = new LinearLayout(this);
+        intervalPanel.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout chipRow = new LinearLayout(this);
+        chipRow.setOrientation(LinearLayout.HORIZONTAL);
+        int[] presetMins = new int[]{15, 30, 60, 120, 240};
+        String[] presetNames = new String[]{"15分", "30分", "1小时", "2小时", "4小时"};
+        for (int i = 0; i < presetMins.length; i++) {
+            final int mins = presetMins[i];
+            Button chip = UiStyle.createChipButton(this, presetNames[i]);
+            chip.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    intervalInput.setText(String.valueOf(mins));
+                }
+            });
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i < presetMins.length - 1) clp.setMargins(0, 0, dp(4), 0);
+            chipRow.addView(chip, clp);
+        }
+        intervalPanel.addView(chipRow);
+        intervalInput = UiStyle.addLabeledInput(
+                this, intervalPanel, "间隔分钟数（至少 15 分钟）", "例如 60", InputType.TYPE_CLASS_NUMBER);
+        LinearLayout.LayoutParams intPlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        intPlp.setMargins(0, dp(12), 0, 0);
+        schedCard.addView(intervalPanel, intPlp);
+
+        // Manual-only panel
+        manualPanel = new LinearLayout(this);
+        manualPanel.setOrientation(LinearLayout.VERTICAL);
+        manualPanel.setBackground(UiStyle.rounded(this, UiStyle.BG_SUBTLE, UiStyle.HAIRLINE, 1, 10));
+        manualPanel.setPadding(dp(12), dp(10), dp(12), dp(10));
+        manualPanel.addView(UiStyle.createSubtleText(this, "当前仅保留后台通知捕捉，不会自动触发大模型总结或上传，只在你点击「今日」页按钮时运行。"));
+        LinearLayout.LayoutParams manPlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        manPlp.setMargins(0, dp(12), 0, 0);
+        schedCard.addView(manualPanel, manPlp);
+
+        schedulePreviewText = UiStyle.createSubtleText(this, "");
+        LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        spLp.setMargins(0, dp(10), 0, dp(8));
+        schedCard.addView(schedulePreviewText, spLp);
+
+        schedCard.addView(UiStyle.createHairline(this, 2, 4));
+        todoAutoOnSyncSwitch = addSwitchRow(
+                schedCard,
+                "每日自动同步时参考往日日报更新待办",
+                "自动补全当日/当周待办，已完结事项不重复生成");
+        todoAutoOnSyncSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                AppConfig.get(SetupActivity.this).setTodoAutoOnSync(isChecked);
+            }
+        });
+
+        Button saveSchedBtn = UiStyle.createPrimaryButton(this, "保存自动同步计划");
+        saveSchedBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                saveScheduleFromUi();
+            }
+        });
+        LinearLayout.LayoutParams sslp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sslp.setMargins(0, dp(10), 0, 0);
+        schedCard.addView(saveSchedBtn, sslp);
+
+        root.addView(schedCard, UiStyle.cardParams(this));
+
         // =====================================================================
         // Tier 2: Per-Module Segmented Switcher (1 clean card visible at a time)
         // =====================================================================
@@ -2632,7 +2633,7 @@ public final class SetupActivity extends Activity {
         LinearLayout dailyCard = UiStyle.createCard(this);
         dailyCard.addView(UiStyle.createCardTitle(this, "通知日报（通知日记/YYYY-MM-DD.md）"));
         TextView pushSub = UiStyle.createSubtleText(
-                this, "同步时机跟随「同步与云盘」中的自动同步计划；勾选以下需要写入日报的模块");
+                this, "同步时机跟随上方「自动同步计划」；勾选以下需要写入日报的模块");
         LinearLayout.LayoutParams pslp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         pslp.setMargins(0, dp(2), 0, dp(6));

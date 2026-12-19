@@ -260,6 +260,20 @@ public final class SetupActivity extends Activity {
     private EditText lanTargetDirInput;
     private TextView lanStatusText;
     private TextView visionRelayStatusText;
+    private TextView visionPhotoStatsText;
+    private TextView camRemoteCfgStatusText;
+    private final java.util.List<Button> visionRetentionButtons = new java.util.ArrayList<Button>();
+    private final java.util.List<Button> camIntervalButtons = new java.util.ArrayList<Button>();
+    private final java.util.List<Button> camBatchButtons = new java.util.ArrayList<Button>();
+    private final java.util.List<Button> camFrameButtons = new java.util.ArrayList<Button>();
+    private final java.util.List<Button> camQualityButtons = new java.util.ArrayList<Button>();
+    private final java.util.List<Button> camDiffButtons = new java.util.ArrayList<Button>();
+    private Switch camLedStealthSwitch;
+    private int pendingCamIntervalSec = 120;
+    private int pendingCamBatchSize = 6;
+    private int pendingCamFrameSize = 1;
+    private int pendingCamQuality = 14;
+    private int pendingCamDiff = 11;
     private EditText visionRelayTokenInput;
     private Button visionRelayToggleBtn;
     private Button visionBtBindBtn;
@@ -2252,7 +2266,442 @@ public final class SetupActivity extends Activity {
         visionCard.addView(visionBtnRow, vbp);
 
         root.addView(visionCard, UiStyle.cardParams(this));
+
+        // Card 3: Received Photo Gallery & Cleanup Policy
+        LinearLayout galleryCard = UiStyle.createCard(this);
+        galleryCard.addView(UiStyle.createCardTitle(this, "已传照片与清理策略"));
+        visionPhotoStatsText = UiStyle.createSubtleText(this, "");
+        LinearLayout.LayoutParams gslp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        gslp.setMargins(0, dp(4), 0, dp(8));
+        galleryCard.addView(visionPhotoStatsText, gslp);
+
+        TextView retLabel = UiStyle.createSubtleText(this, "提炼完成后的原图保留方式：");
+        galleryCard.addView(retLabel);
+        LinearLayout retRow = new LinearLayout(this);
+        retRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rrlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rrlp.setMargins(0, dp(6), 0, dp(10));
+        visionRetentionButtons.clear();
+        final String[][] retOpts = new String[][]{
+                {AppConfig.VISION_RETENTION_BURN, "即焚"},
+                {AppConfig.VISION_RETENTION_24H, "留24h"},
+                {AppConfig.VISION_RETENTION_7D, "留7天"},
+                {AppConfig.VISION_RETENTION_MANUAL, "手动清"}
+        };
+        for (int i = 0; i < retOpts.length; i++) {
+            final String modeKey = retOpts[i][0];
+            Button rb = UiStyle.createChipButton(this, retOpts[i][1]);
+            rb.setTag(modeKey);
+            rb.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    AppConfig c = AppConfig.get(SetupActivity.this);
+                    c.setVisionPhotoRetention(modeKey);
+                    VisionRelayManager.purgeExpiredGalleryPhotos(
+                            VisionRelayService.getQueueDir(SetupActivity.this), modeKey);
+                    refreshVisionPhotoAndCamCfgUi();
+                    Toast.makeText(SetupActivity.this,
+                            "已切换照片清理策略：" + AppConfig.visionRetentionLabel(modeKey),
+                            Toast.LENGTH_SHORT).show();
+                }
+            });
+            LinearLayout.LayoutParams rblp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            rblp.setMargins(i == 0 ? 0 : dp(4), 0, 0, 0);
+            retRow.addView(rb, rblp);
+            visionRetentionButtons.add(rb);
+        }
+        galleryCard.addView(retRow, rrlp);
+
+        LinearLayout galleryBtnRow = new LinearLayout(this);
+        galleryBtnRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button viewPhotosBtn = UiStyle.createPrimaryButton(this, "查看已传照片");
+        viewPhotosBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showVisionPhotoGalleryDialog();
+            }
+        });
+        Button clearPhotosBtn = UiStyle.createTonalButton(this, "一键清空照片");
+        clearPhotosBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                confirmClearVisionPhotos();
+            }
+        });
+        LinearLayout.LayoutParams gb1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        gb1.setMargins(0, 0, dp(6), 0);
+        LinearLayout.LayoutParams gb2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        gb2.setMargins(dp(6), 0, 0, 0);
+        galleryBtnRow.addView(viewPhotosBtn, gb1);
+        galleryBtnRow.addView(clearPhotosBtn, gb2);
+        galleryCard.addView(galleryBtnRow);
+        root.addView(galleryCard, UiStyle.cardParams(this));
+
+        // Card 4: Camera Hardware Parameters (Bluetooth Remote Sync)
+        LinearLayout hwCard = UiStyle.createCard(this);
+        hwCard.addView(UiStyle.createCardTitle(this, "相机硬件参数（蓝牙自动下发）"));
+        TextView hwTip = UiStyle.createSubtleText(this,
+                "修改后点保存，下次蓝牙连上相机（或按一下相机按键）自动写入相机闪存生效，无需再连热点配网。");
+        LinearLayout.LayoutParams htlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        htlp.setMargins(0, dp(4), 0, dp(6));
+        hwCard.addView(hwTip, htlp);
+
+        camRemoteCfgStatusText = UiStyle.createSubtleText(this, "");
+        hwCard.addView(camRemoteCfgStatusText);
+
+        AppConfig initCfg = AppConfig.get(this);
+        pendingCamIntervalSec = initCfg.getCamCfgIntervalSec();
+        pendingCamBatchSize = initCfg.getCamCfgBatchSize();
+        pendingCamFrameSize = initCfg.getCamCfgFrameSize();
+        pendingCamQuality = initCfg.getCamCfgJpegQuality();
+        pendingCamDiff = initCfg.getCamCfgDiffThreshold();
+
+        addCamOptionRow(hwCard, "定时抓拍间隔", camIntervalButtons,
+                new String[]{"60秒", "2分", "5分", "10分", "30分"},
+                new int[]{60, 120, 300, 600, 1800},
+                new Runnable() { @Override public void run() { highlightCamCfgButtons(); } }, 1);
+        addCamOptionRow(hwCard, "攒批蓝牙传图张数（调大更省电、更少打扰）", camBatchButtons,
+                new String[]{"3张", "6张", "10张", "20张"},
+                new int[]{3, 6, 10, 20},
+                new Runnable() { @Override public void run() { highlightCamCfgButtons(); } }, 2);
+        addCamOptionRow(hwCard, "拍摄分辨率", camFrameButtons,
+                new String[]{"XGA", "SXGA", "UXGA"},
+                new int[]{0, 1, 2},
+                new Runnable() { @Override public void run() { highlightCamCfgButtons(); } }, 3);
+        addCamOptionRow(hwCard, "JPEG 画质", camQualityButtons,
+                new String[]{"高清", "标准", "省流"},
+                new int[]{12, 14, 20},
+                new Runnable() { @Override public void run() { highlightCamCfgButtons(); } }, 4);
+        addCamOptionRow(hwCard, "静止画面去重灵敏度", camDiffButtons,
+                new String[]{"关闭", "高敏", "标准", "省电"},
+                new int[]{0, 6, 11, 18},
+                new Runnable() { @Override public void run() { highlightCamCfgButtons(); } }, 5);
+
+        LinearLayout stealthRow = new LinearLayout(this);
+        stealthRow.setOrientation(LinearLayout.HORIZONTAL);
+        stealthRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams srlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        srlp.setMargins(0, dp(10), 0, dp(8));
+        TextView stealthLbl = new TextView(this);
+        stealthLbl.setText("隐身模式（定时拍照与蓝牙同步不亮 LED 灯）");
+        stealthLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        stealthLbl.setTextColor(UiStyle.TEXT_PRIMARY);
+        stealthRow.addView(stealthLbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        camLedStealthSwitch = new Switch(this);
+        camLedStealthSwitch.setChecked(initCfg.isCamCfgLedStealth());
+        stealthRow.addView(camLedStealthSwitch);
+        hwCard.addView(stealthRow, srlp);
+
+        Button saveHwBtn = UiStyle.createPrimaryButton(this, "保存相机参数（下次蓝牙自动下发）");
+        saveHwBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                boolean stealth = camLedStealthSwitch == null || camLedStealthSwitch.isChecked();
+                AppConfig.get(SetupActivity.this).saveCamRemoteConfig(
+                        pendingCamIntervalSec,
+                        pendingCamBatchSize,
+                        pendingCamFrameSize,
+                        pendingCamQuality,
+                        pendingCamDiff,
+                        stealth,
+                        true);
+                refreshVisionPhotoAndCamCfgUi();
+                Toast.makeText(SetupActivity.this,
+                        "已保存相机参数，下次蓝牙连上相机将自动写入生效",
+                        Toast.LENGTH_LONG).show();
+            }
+        });
+        hwCard.addView(saveHwBtn);
+        root.addView(hwCard, UiStyle.cardParams(this));
+
+        refreshVisionPhotoAndCamCfgUi();
         return root;
+    }
+
+    private void addCamOptionRow(
+            LinearLayout parent,
+            String label,
+            final java.util.List<Button> bucket,
+            String[] labels,
+            final int[] values,
+            final Runnable onSelect,
+            final int fieldKind) {
+        TextView tv = UiStyle.createSubtleText(this, label);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.setMargins(0, dp(8), 0, dp(4));
+        parent.addView(tv, tlp);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        bucket.clear();
+        for (int i = 0; i < labels.length; i++) {
+            final int val = values[i];
+            Button btn = UiStyle.createChipButton(this, labels[i]);
+            btn.setTag(Integer.valueOf(val));
+            btn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    if (fieldKind == 1) pendingCamIntervalSec = val;
+                    else if (fieldKind == 2) pendingCamBatchSize = val;
+                    else if (fieldKind == 3) pendingCamFrameSize = val;
+                    else if (fieldKind == 4) pendingCamQuality = val;
+                    else if (fieldKind == 5) pendingCamDiff = val;
+                    if (onSelect != null) onSelect.run();
+                }
+            });
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            blp.setMargins(i == 0 ? 0 : dp(4), 0, 0, 0);
+            row.addView(btn, blp);
+            bucket.add(btn);
+        }
+        parent.addView(row);
+    }
+
+    private void styleOptionChip(Button b, boolean selected) {
+        if (selected) {
+            b.setBackground(UiStyle.rounded(this, UiStyle.PRIMARY, UiStyle.PRIMARY, 1, 10));
+            b.setTextColor(0xFFFFFFFF);
+        } else {
+            b.setBackground(UiStyle.rounded(this, UiStyle.BG_SUBTLE, UiStyle.BORDER, 1, 10));
+            b.setTextColor(UiStyle.TEXT_PRIMARY);
+        }
+    }
+
+    private void highlightCamCfgButtons() {
+        for (Button b : camIntervalButtons) {
+            styleOptionChip(b, Integer.valueOf(pendingCamIntervalSec).equals(b.getTag()));
+        }
+        for (Button b : camBatchButtons) {
+            styleOptionChip(b, Integer.valueOf(pendingCamBatchSize).equals(b.getTag()));
+        }
+        for (Button b : camFrameButtons) {
+            styleOptionChip(b, Integer.valueOf(pendingCamFrameSize).equals(b.getTag()));
+        }
+        for (Button b : camQualityButtons) {
+            styleOptionChip(b, Integer.valueOf(pendingCamQuality).equals(b.getTag()));
+        }
+        for (Button b : camDiffButtons) {
+            styleOptionChip(b, Integer.valueOf(pendingCamDiff).equals(b.getTag()));
+        }
+    }
+
+    private void refreshVisionPhotoAndCamCfgUi() {
+        AppConfig cfg = AppConfig.get(this);
+        String retMode = cfg.getVisionPhotoRetention();
+        for (Button b : visionRetentionButtons) {
+            styleOptionChip(b, retMode.equals(b.getTag()));
+        }
+        if (visionPhotoStatsText != null) {
+            java.util.List<VisionRelayManager.StoredVisionPhoto> all =
+                    VisionRelayManager.listAllStoredPhotos(VisionRelayService.getQueueDir(this));
+            int pendingCnt = 0;
+            int archivedCnt = 0;
+            long totalBytes = 0L;
+            for (VisionRelayManager.StoredVisionPhoto p : all) {
+                if (p.archived) archivedCnt++;
+                else pendingCnt++;
+                if (p.jpegFile != null && p.jpegFile.exists()) totalBytes += p.jpegFile.length();
+            }
+            String sizeStr = totalBytes >= 1024L * 1024L
+                    ? String.format(Locale.US, "%.1f MB", totalBytes / (1024.0 * 1024.0))
+                    : ((totalBytes / 1024L) + " KB");
+            visionPhotoStatsText.setText("当前手机端存有 " + all.size() + " 张照片（待提炼 "
+                    + pendingCnt + " 张 · 已提炼保留 " + archivedCnt + " 张 · " + sizeStr
+                    + "）\n当前策略：" + AppConfig.visionRetentionLabel(retMode));
+        }
+        if (camRemoteCfgStatusText != null) {
+            if (cfg.isCamCfgPendingSync()) {
+                camRemoteCfgStatusText.setText("状态：有新参数待下发（下次蓝牙连上相机自动写入）");
+                camRemoteCfgStatusText.setTextColor(UiStyle.PRIMARY_TEXT);
+            } else if (cfg.getCamCfgSyncedMs() > 0L) {
+                String ts = new java.text.SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
+                        .format(new java.util.Date(cfg.getCamCfgSyncedMs()));
+                camRemoteCfgStatusText.setText("状态：已于 " + ts + " 通过蓝牙同步到相机");
+                camRemoteCfgStatusText.setTextColor(UiStyle.TEXT_SECONDARY);
+            } else {
+                camRemoteCfgStatusText.setText("状态：默认参数（2分钟拍1张 · 攒6张蓝牙传图 · 隐身灯开）");
+                camRemoteCfgStatusText.setTextColor(UiStyle.TEXT_SECONDARY);
+            }
+        }
+        highlightCamCfgButtons();
+    }
+
+    private void confirmClearVisionPhotos() {
+        new AlertDialog.Builder(this)
+                .setTitle("清空随身相机照片")
+                .setMessage("将删除手机端所有暂存和保留的随身相机照片（已生成的视觉日记 Markdown 不受影响），确定清空吗？")
+                .setPositiveButton("确定清空", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        int n = VisionRelayManager.clearAllStoredPhotos(
+                                VisionRelayService.getQueueDir(SetupActivity.this));
+                        refreshVisionPhotoAndCamCfgUi();
+                        updateVisionRelayCardUi();
+                        Toast.makeText(SetupActivity.this, "已清空 " + n + " 张照片", Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void showVisionPhotoGalleryDialog() {
+        final java.util.List<VisionRelayManager.StoredVisionPhoto> photos =
+                VisionRelayManager.listAllStoredPhotos(VisionRelayService.getQueueDir(this));
+        if (photos.isEmpty()) {
+            Toast.makeText(this, "当前手机端还没有保存的随身相机照片", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        LinearLayout card = UiStyle.createDialogCard(
+                this,
+                "随身相机已传照片 (" + photos.size() + " 张)",
+                "点任意缩略图查看大图或单独删除");
+        ScrollView sv = new ScrollView(this);
+        LinearLayout grid = new LinearLayout(this);
+        grid.setOrientation(LinearLayout.VERTICAL);
+
+        final java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat("MM-dd HH:mm", Locale.CHINA);
+        final AlertDialog[] holder = new AlertDialog[1];
+
+        int cols = 3;
+        int limit = Math.min(photos.size(), 60);
+        for (int i = 0; i < limit; i += cols) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rlp.setMargins(0, 0, 0, dp(8));
+            for (int c = 0; c < cols; c++) {
+                int idx = i + c;
+                LinearLayout cell = new LinearLayout(this);
+                cell.setOrientation(LinearLayout.VERTICAL);
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                clp.setMargins(c == 0 ? 0 : dp(4), 0, c == cols - 1 ? 0 : dp(4), 0);
+                if (idx < limit) {
+                    final VisionRelayManager.StoredVisionPhoto p = photos.get(idx);
+                    cell.setBackground(UiStyle.rounded(this, UiStyle.BG_SUBTLE, UiStyle.BORDER, 1, 8));
+                    cell.setPadding(dp(4), dp(4), dp(4), dp(4));
+
+                    android.widget.ImageView iv = new android.widget.ImageView(this);
+                    iv.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
+                    try {
+                        android.graphics.BitmapFactory.Options opts = new android.graphics.BitmapFactory.Options();
+                        opts.inSampleSize = 4;
+                        android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeFile(
+                                p.jpegFile.getAbsolutePath(), opts);
+                        if (bmp != null) iv.setImageBitmap(bmp);
+                    } catch (Exception ignored) {
+                    }
+                    cell.addView(iv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(82)));
+
+                    TextView cap = new TextView(this);
+                    String timeStr = p.displayTimeMs() > 0L ? fmt.format(new java.util.Date(p.displayTimeMs())) : "";
+                    cap.setText((p.archived ? "已提炼 " : "待提炼 ") + timeStr);
+                    cap.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+                    cap.setTextColor(p.archived ? UiStyle.TEXT_MUTED : UiStyle.PRIMARY_TEXT);
+                    cap.setMaxLines(1);
+                    cell.addView(cap);
+
+                    cell.setOnClickListener(new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            showSingleVisionPhotoDialog(p, new Runnable() {
+                                @Override
+                                public void run() {
+                                    if (holder[0] != null) holder[0].dismiss();
+                                    refreshVisionPhotoAndCamCfgUi();
+                                    updateVisionRelayCardUi();
+                                    showVisionPhotoGalleryDialog();
+                                }
+                            });
+                        }
+                    });
+                }
+                row.addView(cell, clp);
+            }
+            grid.addView(row, rlp);
+        }
+
+        sv.addView(grid);
+        LinearLayout.LayoutParams svLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(380));
+        svLp.setMargins(0, dp(8), 0, dp(10));
+        card.addView(sv, svLp);
+
+        Button closeBtn = UiStyle.createTonalButton(this, "关闭");
+        closeBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (holder[0] != null) holder[0].dismiss();
+            }
+        });
+        card.addView(closeBtn);
+        holder[0] = UiStyle.showCardDialog(this, card);
+    }
+
+    private void showSingleVisionPhotoDialog(
+            final VisionRelayManager.StoredVisionPhoto photo,
+            final Runnable onDeleted) {
+        String timeStr = photo.displayTimeMs() > 0L
+                ? new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA)
+                        .format(new java.util.Date(photo.displayTimeMs()))
+                : "";
+        String batStr = (photo.meta != null && photo.meta.batteryMv > 0)
+                ? (" · 电量 " + VisionBluetoothProtocol.estimateBatteryPercent(photo.meta.batteryMv) + "%")
+                : "";
+        LinearLayout card = UiStyle.createDialogCard(
+                this,
+                photo.archived ? "已提炼保留照片" : "待提炼照片",
+                timeStr + batStr);
+
+        android.widget.ImageView iv = new android.widget.ImageView(this);
+        iv.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        try {
+            android.graphics.BitmapFactory.Options opts = new android.graphics.BitmapFactory.Options();
+            opts.inSampleSize = 2;
+            android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeFile(
+                    photo.jpegFile.getAbsolutePath(), opts);
+            if (bmp != null) iv.setImageBitmap(bmp);
+        } catch (Exception ignored) {
+        }
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(280));
+        ilp.setMargins(0, dp(8), 0, dp(10));
+        card.addView(iv, ilp);
+
+        final AlertDialog[] holder = new AlertDialog[1];
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button delBtn = UiStyle.createTonalButton(this, "删除这张");
+        delBtn.setTextColor(UiStyle.ERR_TEXT);
+        delBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                VisionRelayManager.deleteStoredPhoto(photo);
+                if (holder[0] != null) holder[0].dismiss();
+                Toast.makeText(SetupActivity.this, "已删除照片", Toast.LENGTH_SHORT).show();
+                if (onDeleted != null) onDeleted.run();
+            }
+        });
+        Button closeBtn = UiStyle.createPrimaryButton(this, "关闭");
+        closeBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (holder[0] != null) holder[0].dismiss();
+            }
+        });
+        LinearLayout.LayoutParams b1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        b1.setMargins(0, 0, dp(6), 0);
+        LinearLayout.LayoutParams b2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        b2.setMargins(dp(6), 0, 0, 0);
+        btnRow.addView(delBtn, b1);
+        btnRow.addView(closeBtn, b2);
+        card.addView(btnRow);
+        holder[0] = UiStyle.showCardDialog(this, card);
     }
 
     private LinearLayout buildSettingsSyncSubPage() {
@@ -4539,6 +4988,7 @@ public final class SetupActivity extends Activity {
             sb.append("\n最近动态：").append(lastMsg);
         }
         visionRelayStatusText.setText(sb.toString());
+        refreshVisionPhotoAndCamCfgUi();
         visionRelayToggleBtn.setText(running ? "停止后台接收" : "开启后台接收");
     }
 

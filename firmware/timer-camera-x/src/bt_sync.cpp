@@ -106,6 +106,10 @@ String buildTelemetryStatLine(const CamConfig& cfg, int16_t batteryMv) {
     s += " total_captured=" + String((unsigned)totalCaptured);
     s += " interval_sec=" + String((unsigned)cfg.intervalSec);
     s += " batch_n=" + String((unsigned)cfg.syncBatchSize);
+    s += " frame_size=" + String((unsigned)cfg.frameSize);
+    s += " quality=" + String((unsigned)cfg.jpegQuality);
+    s += " diff=" + String((unsigned)cfg.diffThreshold);
+    s += " stealth=" + String(cfg.ledStealth ? 1 : 0);
     s += " chip=" + ConfigStore::chipIdHex();
     s += " name=" + ConfigStore::btDeviceName();
     return s;
@@ -263,8 +267,53 @@ void runTransferSession(
     String doneLine = "DONE " + String((unsigned)rep.uploaded) + " " + String((int)batteryMv) +
                       " " + ConfigStore::chipIdHex() + " " + ConfigStore::btDeviceName();
     writeLineBt(bt, doneLine);
-    String bye;
-    readBtLine(bt, bye, 1200, isMaster);
+    String tailLine;
+    if (readBtLine(bt, tailLine, 1500, isMaster)) {
+        tailLine.trim();
+        if (tailLine.startsWith("CFG ")) {
+            String args = tailLine.substring(4);
+            bool changed = false;
+            int pos = 0;
+            while (pos < (int)args.length()) {
+                int sp = args.indexOf(' ', pos);
+                String tok = (sp < 0) ? args.substring(pos) : args.substring(pos, sp);
+                pos = (sp < 0) ? args.length() : (sp + 1);
+                int eq = tok.indexOf('=');
+                if (eq <= 0) continue;
+                String k = tok.substring(0, eq);
+                int v = tok.substring(eq + 1).toInt();
+                if (k == "interval_sec" && v >= 30 && v <= 3600) {
+                    cfg.intervalSec = static_cast<uint16_t>(v);
+                    changed = true;
+                } else if (k == "batch_n" && v >= 1 && v <= 40) {
+                    cfg.syncBatchSize = static_cast<uint8_t>(v);
+                    changed = true;
+                } else if (k == "frame_size" && v >= 0 && v <= 2) {
+                    cfg.frameSize = static_cast<uint8_t>(v);
+                    changed = true;
+                } else if (k == "quality" && v >= 10 && v <= 30) {
+                    cfg.jpegQuality = static_cast<uint8_t>(v);
+                    changed = true;
+                } else if (k == "diff" && v >= 0 && v <= 100) {
+                    cfg.diffThreshold = static_cast<uint8_t>(v);
+                    changed = true;
+                } else if (k == "stealth") {
+                    cfg.ledStealth = (v != 0);
+                    changed = true;
+                }
+            }
+            if (changed) {
+                ConfigStore::save(cfg);
+                Serial.printf("[BT] Applied remote CFG: interval=%us batch=%u frame=%u q=%u diff=%u stealth=%d\n",
+                              (unsigned)cfg.intervalSec, (unsigned)cfg.syncBatchSize,
+                              (unsigned)cfg.frameSize, (unsigned)cfg.jpegQuality,
+                              (unsigned)cfg.diffThreshold, cfg.ledStealth ? 1 : 0);
+            }
+            writeLineBt(bt, "CFG_OK");
+            String bye;
+            readBtLine(bt, bye, 800, isMaster);
+        }
+    }
     rep.remaining = PhotoQueue::count();
 }
 

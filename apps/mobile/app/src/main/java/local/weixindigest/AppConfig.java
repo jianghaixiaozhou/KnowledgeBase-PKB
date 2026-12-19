@@ -946,6 +946,19 @@ final class AppConfig {
 
     private static final String KEY_DESKTOP_SUGGESTIONS_JSON = "desktop_todo_suggestions_json";
     private static final String KEY_SUPPRESSED_TODOS_JSON = "suppressed_todos_json";
+    static final String VISION_RETENTION_BURN = "burn";
+    static final String VISION_RETENTION_24H = "24h";
+    static final String VISION_RETENTION_7D = "7d";
+    static final String VISION_RETENTION_MANUAL = "manual";
+    private static final String KEY_VISION_PHOTO_RETENTION = "vision_photo_retention";
+    private static final String KEY_CAM_CFG_INTERVAL_SEC = "cam_cfg_interval_sec";
+    private static final String KEY_CAM_CFG_BATCH_SIZE = "cam_cfg_batch_size";
+    private static final String KEY_CAM_CFG_FRAME_SIZE = "cam_cfg_frame_size";
+    private static final String KEY_CAM_CFG_JPEG_QUALITY = "cam_cfg_jpeg_quality";
+    private static final String KEY_CAM_CFG_DIFF_THRESH = "cam_cfg_diff_thresh";
+    private static final String KEY_CAM_CFG_LED_STEALTH = "cam_cfg_led_stealth";
+    private static final String KEY_CAM_CFG_PENDING_SYNC = "cam_cfg_pending_sync";
+    private static final String KEY_CAM_CFG_SYNCED_MS = "cam_cfg_synced_ms";
     private static final String KEY_HANDLED_SUGGESTIONS_JSON = "handled_suggestions_json";
 
     boolean isAutoDynamicTodoEnabled() {
@@ -1735,5 +1748,95 @@ final class AppConfig {
             schedStr = "仅手动";
         }
         return chStr + " · " + schedStr;
+    }
+
+    String getVisionPhotoRetention() {
+        String v = prefs.getString(KEY_VISION_PHOTO_RETENTION, VISION_RETENTION_24H);
+        if (VISION_RETENTION_BURN.equals(v) || VISION_RETENTION_24H.equals(v)
+                || VISION_RETENTION_7D.equals(v) || VISION_RETENTION_MANUAL.equals(v)) {
+            return v;
+        }
+        return VISION_RETENTION_24H;
+    }
+
+    void setVisionPhotoRetention(String mode) {
+        String safe = (VISION_RETENTION_BURN.equals(mode) || VISION_RETENTION_7D.equals(mode)
+                || VISION_RETENTION_MANUAL.equals(mode)) ? mode : VISION_RETENTION_24H;
+        prefs.edit().putString(KEY_VISION_PHOTO_RETENTION, safe).apply();
+    }
+
+    static String visionRetentionLabel(String mode) {
+        if (VISION_RETENTION_BURN.equals(mode)) return "提炼后即焚";
+        if (VISION_RETENTION_7D.equals(mode)) return "保留 7 天";
+        if (VISION_RETENTION_MANUAL.equals(mode)) return "仅手动清理";
+        return "保留 24 小时";
+    }
+
+    int getCamCfgIntervalSec() {
+        return Math.max(30, Math.min(3600, prefs.getInt(KEY_CAM_CFG_INTERVAL_SEC, 120)));
+    }
+
+    int getCamCfgBatchSize() {
+        return Math.max(1, Math.min(40, prefs.getInt(KEY_CAM_CFG_BATCH_SIZE, 6)));
+    }
+
+    int getCamCfgFrameSize() {
+        return Math.max(0, Math.min(2, prefs.getInt(KEY_CAM_CFG_FRAME_SIZE, 1)));
+    }
+
+    int getCamCfgJpegQuality() {
+        return Math.max(10, Math.min(30, prefs.getInt(KEY_CAM_CFG_JPEG_QUALITY, 14)));
+    }
+
+    int getCamCfgDiffThreshold() {
+        return Math.max(0, Math.min(100, prefs.getInt(KEY_CAM_CFG_DIFF_THRESH, 11)));
+    }
+
+    boolean isCamCfgLedStealth() {
+        return prefs.getBoolean(KEY_CAM_CFG_LED_STEALTH, true);
+    }
+
+    boolean isCamCfgPendingSync() {
+        return prefs.getBoolean(KEY_CAM_CFG_PENDING_SYNC, false);
+    }
+
+    long getCamCfgSyncedMs() {
+        return prefs.getLong(KEY_CAM_CFG_SYNCED_MS, 0L);
+    }
+
+    void saveCamRemoteConfig(
+            int intervalSec,
+            int batchSize,
+            int frameSize,
+            int jpegQuality,
+            int diffThreshold,
+            boolean ledStealth,
+            boolean markPending) {
+        prefs.edit()
+                .putInt(KEY_CAM_CFG_INTERVAL_SEC, Math.max(30, Math.min(3600, intervalSec)))
+                .putInt(KEY_CAM_CFG_BATCH_SIZE, Math.max(1, Math.min(40, batchSize)))
+                .putInt(KEY_CAM_CFG_FRAME_SIZE, Math.max(0, Math.min(2, frameSize)))
+                .putInt(KEY_CAM_CFG_JPEG_QUALITY, Math.max(10, Math.min(30, jpegQuality)))
+                .putInt(KEY_CAM_CFG_DIFF_THRESH, Math.max(0, Math.min(100, diffThreshold)))
+                .putBoolean(KEY_CAM_CFG_LED_STEALTH, ledStealth)
+                .putBoolean(KEY_CAM_CFG_PENDING_SYNC, markPending)
+                .apply();
+    }
+
+    String buildPendingCamConfigCommand() {
+        if (!isCamCfgPendingSync()) return "";
+        return "CFG interval_sec=" + getCamCfgIntervalSec()
+                + " batch_n=" + getCamCfgBatchSize()
+                + " frame_size=" + getCamCfgFrameSize()
+                + " quality=" + getCamCfgJpegQuality()
+                + " diff=" + getCamCfgDiffThreshold()
+                + " stealth=" + (isCamCfgLedStealth() ? 1 : 0);
+    }
+
+    void markCamConfigSynced() {
+        prefs.edit()
+                .putBoolean(KEY_CAM_CFG_PENDING_SYNC, false)
+                .putLong(KEY_CAM_CFG_SYNCED_MS, System.currentTimeMillis())
+                .apply();
     }
 }

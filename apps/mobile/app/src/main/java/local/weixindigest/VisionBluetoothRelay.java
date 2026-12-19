@@ -243,21 +243,27 @@ final class VisionBluetoothRelay {
                         BluetoothDevice dev = socket.getRemoteDevice();
                         String mac = dev != null ? dev.getAddress() : "";
                         String name = safeDeviceName(appCtx, dev);
+                        AppConfig cfgLocal = AppConfig.get(appCtx);
                         VisionBluetoothProtocol.SessionSummary sum =
                                 VisionBluetoothProtocol.handleStreamSession(
                                         socket.getInputStream(),
                                         socket.getOutputStream(),
                                         queueDir,
                                         sharedToken,
-                                        photoListener);
+                                        photoListener,
+                                        cfgLocal.buildPendingCamConfigCommand());
+                        if (sum.configApplied) {
+                            cfgLocal.markCamConfigSynced();
+                        }
                         if (sum.ok || sum.receivedCount > 0) {
                             recordBoundCamera(appCtx, mac, name, sum);
                             int pct = (sum.telemetry != null && sum.telemetry.batteryPct >= 0)
                                     ? sum.telemetry.batteryPct
                                     : VisionBluetoothProtocol.estimateBatteryPercent(sum.batteryMv);
-                            AppConfig.get(appCtx).setVisionRelayLastStatus(
+                            cfgLocal.setVisionRelayLastStatus(
                                     "蓝牙免热点已收 " + sum.receivedCount + " 张"
-                                            + (pct >= 0 ? (" · 电量 " + pct + "%") : ""));
+                                            + (pct >= 0 ? (" · 电量 " + pct + "%") : "")
+                                            + (sum.configApplied ? " · 已下发相机配置" : ""));
                         }
                     } catch (Exception ignored) {
                     } finally {
@@ -473,13 +479,18 @@ final class VisionBluetoothRelay {
         }
 
         try {
+            AppConfig cfgPull = AppConfig.get(ctx);
             VisionBluetoothProtocol.SessionSummary sum =
                     VisionBluetoothProtocol.handleStreamSession(
                             socket.getInputStream(),
                             socket.getOutputStream(),
                             queueDir,
                             sharedToken,
-                            photoListener);
+                            photoListener,
+                            cfgPull.buildPendingCamConfigCommand());
+            if (sum.configApplied) {
+                cfgPull.markCamConfigSynced();
+            }
             String resolvedName = !sum.cameraName.isEmpty()
                     ? sum.cameraName
                     : (!name.isEmpty() ? name : "ArkMind-Cam");

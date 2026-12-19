@@ -83,6 +83,7 @@ final class VisionBluetoothProtocol {
         final String cameraName;
         final CameraTelemetry telemetry;
         final String error;
+        final boolean configApplied;
 
         SessionSummary(
                 boolean ok,
@@ -93,6 +94,19 @@ final class VisionBluetoothProtocol {
                 String cameraName,
                 CameraTelemetry telemetry,
                 String error) {
+            this(ok, receivedCount, reportedCount, batteryMv, chipId, cameraName, telemetry, error, false);
+        }
+
+        SessionSummary(
+                boolean ok,
+                int receivedCount,
+                int reportedCount,
+                int batteryMv,
+                String chipId,
+                String cameraName,
+                CameraTelemetry telemetry,
+                String error,
+                boolean configApplied) {
             this.ok = ok;
             this.receivedCount = receivedCount;
             this.reportedCount = reportedCount;
@@ -101,6 +115,7 @@ final class VisionBluetoothProtocol {
             this.cameraName = cameraName == null ? "" : cameraName;
             this.telemetry = telemetry;
             this.error = error == null ? "" : error;
+            this.configApplied = configApplied;
         }
     }
 
@@ -190,6 +205,16 @@ final class VisionBluetoothProtocol {
             File queueDir,
             String sharedToken,
             VisionRelayManager.OnPhotoReceivedListener listener) {
+        return handleStreamSession(rawIn, rawOut, queueDir, sharedToken, listener, "");
+    }
+
+    static SessionSummary handleStreamSession(
+            InputStream rawIn,
+            OutputStream rawOut,
+            File queueDir,
+            String sharedToken,
+            VisionRelayManager.OnPhotoReceivedListener listener,
+            String pendingConfigLine) {
         BufferedInputStream in = (rawIn instanceof BufferedInputStream)
                 ? (BufferedInputStream) rawIn
                 : new BufferedInputStream(rawIn, 8192);
@@ -242,9 +267,23 @@ final class VisionBluetoothProtocol {
                     }
                     if (parts.length >= 4) chipId = parts[3].trim();
                     if (parts.length >= 5) camName = parts[4].trim();
-                    writeLine(rawOut, "BYE");
+                    boolean cfgApplied = false;
+                    if (pendingConfigLine != null && pendingConfigLine.trim().startsWith("CFG ")) {
+                        try {
+                            writeLine(rawOut, pendingConfigLine.trim());
+                            String cfgResp = readUtf8Line(in, 256);
+                            if (cfgResp != null && cfgResp.trim().startsWith("CFG_OK")) {
+                                cfgApplied = true;
+                            }
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    try {
+                        writeLine(rawOut, "BYE");
+                    } catch (Exception ignored) {
+                    }
                     CameraTelemetry finalTel = ensureTelemetry(latestTelemetry, lastBatteryMv, chipId, camName);
-                    return new SessionSummary(true, received, reported, lastBatteryMv, chipId, camName, finalTel, "");
+                    return new SessionSummary(true, received, reported, lastBatteryMv, chipId, camName, finalTel, "", cfgApplied);
                 }
 
                 if (trimmed.startsWith("PHOTO ")) {

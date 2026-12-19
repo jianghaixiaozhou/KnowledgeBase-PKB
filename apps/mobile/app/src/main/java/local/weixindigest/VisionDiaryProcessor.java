@@ -431,12 +431,12 @@ final class VisionDiaryProcessor {
                         }
                         saveDayState(appCtx, st);
 
-                        // Burn-after-reading: delete raw JPEGs immediately after successful distillation
+                        // Apply user photo retention policy (burn / 24h / 7d / manual)
+                        String retentionMode = cfg.getVisionPhotoRetention();
                         for (VisionRelayManager.QueuedPhotoMeta m : batch) {
-                            deleteQuietly(new File(queueDir, m.id + ".jpg"));
-                            deleteQuietly(new File(queueDir, m.id + ".meta.json"));
-                            deleteQuietly(new File(queueDir, m.id + ".ok"));
+                            VisionRelayManager.archivePhotoAfterDistill(queueDir, m, retentionMode);
                         }
+                        VisionRelayManager.purgeExpiredGalleryPhotos(queueDir, retentionMode);
                         processedFrames += batch.size();
                         idx = end;
                     } catch (Exception ex) {

@@ -241,6 +241,7 @@ void setup() {
     }
 
     // 6. Sleep until next interval.
+    ConfigStore::load(cfg);
     sleepSafely(cfg.intervalSec);
 }
 

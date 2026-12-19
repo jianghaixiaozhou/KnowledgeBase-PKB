@@ -277,6 +277,9 @@ public final class VisionRelayService extends Service {
         NotificationChannel ch = new NotificationChannel(
                 CHANNEL_ID, "随身相机蓝牙与热点接收", NotificationManager.IMPORTANCE_LOW);
         ch.setDescription("免热点蓝牙接收 Timer Camera X 照片并在端侧提炼为每日视觉日记");
+        ch.setSound(null, null);
+        ch.enableVibration(false);
+        ch.setShowBadge(false);
         nm.createNotificationChannel(ch);
     }
 
@@ -303,6 +306,7 @@ public final class VisionRelayService extends Service {
                 .setContentText(detail)
                 .setSmallIcon(android.R.drawable.ic_menu_camera)
                 .setOngoing(true)
+                .setOnlyAlertOnce(true)
                 .setContentIntent(contentPi)
                 .addAction(android.R.drawable.ic_menu_close_clear_cancel, "停止接收", stopPi);
         return b.build();

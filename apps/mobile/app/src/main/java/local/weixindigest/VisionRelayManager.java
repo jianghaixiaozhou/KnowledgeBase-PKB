@@ -52,6 +52,7 @@ final class VisionRelayManager {
     static final int DEFAULT_PORT = 19829;
     static final int MAX_JPEG_BYTES = 4 * 1024 * 1024;
     static final String QUEUE_DIR_NAME = "vision_relay_queue";
+    static final String GALLERY_DIR_NAME = "vision_gallery";
     private static final Object FLUSH_LOCK = new Object();
 
     interface OnPhotoReceivedListener {
@@ -708,5 +709,170 @@ final class VisionRelayManager {
         } finally {
             fos.close();
         }
+    }
+
+    static final class StoredVisionPhoto {
+        final File jpegFile;
+        final File metaFile;
+        final File okFile;
+        final QueuedPhotoMeta meta;
+        final boolean archived;
+
+        StoredVisionPhoto(File jpegFile, File metaFile, File okFile, QueuedPhotoMeta meta, boolean archived) {
+            this.jpegFile = jpegFile;
+            this.metaFile = metaFile;
+            this.okFile = okFile;
+            this.meta = meta;
+            this.archived = archived;
+        }
+
+        long displayTimeMs() {
+            if (meta != null && meta.capturedAtSec > 1600000000L) {
+                return meta.capturedAtSec * 1000L;
+            }
+            if (meta != null && meta.receivedAtMs > 0L) {
+                return meta.receivedAtMs;
+            }
+            return jpegFile != null ? jpegFile.lastModified() : 0L;
+        }
+    }
+
+    static File resolveGalleryDir(File queueDir) {
+        File parent = (queueDir != null && queueDir.getParentFile() != null)
+                ? queueDir.getParentFile()
+                : queueDir;
+        File dir = new File(parent, GALLERY_DIR_NAME);
+        if (!dir.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            dir.mkdirs();
+        }
+        return dir;
+    }
+
+    static void archivePhotoAfterDistill(File queueDir, QueuedPhotoMeta meta, String retentionMode) {
+        if (queueDir == null || meta == null) return;
+        File jpg = new File(queueDir, meta.id + ".jpg");
+        File mf = new File(queueDir, meta.id + ".meta.json");
+        File ok = new File(queueDir, meta.id + ".ok");
+        //noinspection ResultOfMethodCallIgnored
+        if (ok.exists()) ok.delete();
+
+        if ("burn".equals(retentionMode)) {
+            //noinspection ResultOfMethodCallIgnored
+            if (jpg.exists()) jpg.delete();
+            //noinspection ResultOfMethodCallIgnored
+            if (mf.exists()) mf.delete();
+            return;
+        }
+        File galleryDir = resolveGalleryDir(queueDir);
+        File dstJpg = new File(galleryDir, meta.id + ".jpg");
+        File dstMeta = new File(galleryDir, meta.id + ".meta.json");
+        if (jpg.exists()) {
+            if (!jpg.renameTo(dstJpg)) {
+                try {
+                    writeAllBytes(dstJpg, readAllBytes(jpg));
+                } catch (Exception ignored) {
+                }
+                //noinspection ResultOfMethodCallIgnored
+                jpg.delete();
+            }
+        }
+        if (mf.exists()) {
+            if (!mf.renameTo(dstMeta)) {
+                try {
+                    writeAllBytes(dstMeta, readAllBytes(mf));
+                } catch (Exception ignored) {
+                }
+                //noinspection ResultOfMethodCallIgnored
+                mf.delete();
+            }
+        }
+    }
+
+    static int purgeExpiredGalleryPhotos(File queueDir, String retentionMode) {
+        if (queueDir == null || "manual".equals(retentionMode)) return 0;
+        File galleryDir = resolveGalleryDir(queueDir);
+        File[] files = galleryDir.listFiles();
+        if (files == null || files.length == 0) return 0;
+        long maxAgeMs = "burn".equals(retentionMode)
+                ? 0L
+                : ("7d".equals(retentionMode) ? 7L * 86_400_000L : 86_400_000L);
+        long now = System.currentTimeMillis();
+        int deleted = 0;
+        for (File f : files) {
+            if (!f.isFile() || !f.getName().endsWith(".jpg")) continue;
+            long age = Math.max(0L, now - f.lastModified());
+            if ("burn".equals(retentionMode) || age >= maxAgeMs) {
+                String base = f.getName().substring(0, f.getName().length() - 4);
+                //noinspection ResultOfMethodCallIgnored
+                f.delete();
+                File mf = new File(galleryDir, base + ".meta.json");
+                //noinspection ResultOfMethodCallIgnored
+                if (mf.exists()) mf.delete();
+                deleted++;
+            }
+        }
+        return deleted;
+    }
+
+    static List<StoredVisionPhoto> listAllStoredPhotos(File queueDir) {
+        List<StoredVisionPhoto> out = new ArrayList<StoredVisionPhoto>();
+        if (queueDir == null) return out;
+        collectStoredFromDir(queueDir, false, out);
+        collectStoredFromDir(resolveGalleryDir(queueDir), true, out);
+        Collections.sort(out, new Comparator<StoredVisionPhoto>() {
+            @Override
+            public int compare(StoredVisionPhoto a, StoredVisionPhoto b) {
+                return Long.compare(b.displayTimeMs(), a.displayTimeMs());
+            }
+        });
+        return out;
+    }
+
+    private static void collectStoredFromDir(File dir, boolean archived, List<StoredVisionPhoto> out) {
+        if (dir == null || !dir.isDirectory()) return;
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        for (File f : files) {
+            if (!f.isFile() || !f.getName().endsWith(".jpg")) continue;
+            String id = f.getName().substring(0, f.getName().length() - 4);
+            File mf = new File(dir, id + ".meta.json");
+            File ok = new File(dir, id + ".ok");
+            QueuedPhotoMeta meta = null;
+            if (mf.exists()) {
+                try {
+                    String raw = new String(readAllBytes(mf), StandardCharsets.UTF_8);
+                    meta = QueuedPhotoMeta.fromJson(new JSONObject(raw));
+                } catch (Exception ignored) {
+                }
+            }
+            out.add(new StoredVisionPhoto(f, mf, ok, meta, archived));
+        }
+    }
+
+    static boolean deleteStoredPhoto(StoredVisionPhoto photo) {
+        if (photo == null) return false;
+        boolean ok = true;
+        if (photo.jpegFile != null && photo.jpegFile.exists()) {
+            ok = photo.jpegFile.delete();
+        }
+        if (photo.metaFile != null && photo.metaFile.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            photo.metaFile.delete();
+        }
+        if (photo.okFile != null && photo.okFile.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            photo.okFile.delete();
+        }
+        return ok;
+    }
+
+    static int clearAllStoredPhotos(File queueDir) {
+        List<StoredVisionPhoto> all = listAllStoredPhotos(queueDir);
+        int count = 0;
+        for (StoredVisionPhoto p : all) {
+            if (deleteStoredPhoto(p)) count++;
+        }
+        return count;
     }
 }

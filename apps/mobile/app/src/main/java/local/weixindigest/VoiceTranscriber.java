@@ -236,7 +236,11 @@ public final class VoiceTranscriber {
             }
         }
 
-        if (cfg.effectiveAllowCloud(AppConfig.MOD_VOICE)) {
+        boolean shouldCloud = cfg.effectiveAllowCloud(AppConfig.MOD_VOICE)
+                && (!cfg.isModuleFollowGlobal(AppConfig.MOD_VOICE)
+                        || AppConfig.SYNC_CHANNEL_BOTH.equals(cfg.getSyncChannelMode())
+                        || !lanOk);
+        if (shouldCloud) {
             try {
                 String voiceDirUrl = SyncPathResolver.resolveWebDavCategoryUrl(
                         cfg.getWebdavUrl(), SyncPathResolver.CAT_VOICE);

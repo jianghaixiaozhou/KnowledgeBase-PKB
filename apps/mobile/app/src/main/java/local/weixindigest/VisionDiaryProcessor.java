@@ -509,7 +509,11 @@ final class VisionDiaryProcessor {
                 }
             }
 
-            if (cfg.effectiveAllowCloud(AppConfig.MOD_CAMERA)) {
+            boolean shouldCloud = cfg.effectiveAllowCloud(AppConfig.MOD_CAMERA)
+                    && (!cfg.isModuleFollowGlobal(AppConfig.MOD_CAMERA)
+                            || AppConfig.SYNC_CHANNEL_BOTH.equals(cfg.getSyncChannelMode())
+                            || !lanOk);
+            if (shouldCloud) {
                 try {
                     String camDirUrl = SyncPathResolver.resolveWebDavCategoryUrl(
                             cfg.getWebdavUrl(), SyncPathResolver.CAT_CAMERA);

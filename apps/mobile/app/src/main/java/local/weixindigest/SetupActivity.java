@@ -3962,10 +3962,12 @@ public final class SetupActivity extends Activity {
     private void updateWebdavPathPreview() {
         String today = SyncScheduler.todayDay(System.currentTimeMillis());
         String baseRaw = webdavUrlInput.getText().toString().trim();
-        if (baseRaw.isEmpty()) baseRaw = "https://dav.jianguoyun.com/dav/通知日报/";
-        if (!baseRaw.endsWith("/")) baseRaw += "/";
+        if (baseRaw.isEmpty()) baseRaw = "https://dav.jianguoyun.com/dav/ArkMind/";
+        while (baseRaw.endsWith("/")) baseRaw = baseRaw.substring(0, baseRaw.length() - 1);
         String rel = WebDavClient.relativeDayPath(today, organizeByYmSwitch.isChecked());
-        webdavPathPreviewText.setText("今日上传路径：" + baseRaw + rel);
+        webdavPathPreviewText.setText(
+                "今日上传路径：" + baseRaw + "/" + SyncPathResolver.CAT_DAILY + "/" + rel
+                        + "\n（语音日记 / 随身相机 / 随手拍同级自动分目录）");
     }
 
     private void updateTodoLookbackChips() {

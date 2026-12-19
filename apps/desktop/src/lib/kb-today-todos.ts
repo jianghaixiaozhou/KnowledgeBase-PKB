@@ -212,7 +212,7 @@ function extractDeadlineFromLine(line: string, fallbackYear: number): string | u
 }
 
 const PERSONAL_LOG_PATH_HINT =
-  /日报|日迹|日记|待办|计划|周报|daily|diary|journal|todo|plan|weekly/i
+  /日报|日迹|日记|随身相机|待办|计划|周报|daily|diary|journal|todo|plan|weekly/i
 
 const NON_ACTIONABLE_TITLE_PATTERN =
   /^(?:暂无|无待办|无未完成|无已安排|今日无|本周无|可从「|http:\/\/|https:\/\/|#|!\[)/i
@@ -323,7 +323,10 @@ function extractExplicitTodoLines(md: string, isDailyReport: boolean): string[] 
   for (const rawLine of lines) {
     const trimmed = rawLine.trim()
     if (/^#{2,3}\s+/.test(trimmed)) {
-      inTodoSection = /^#{2,3}\s+(?:今日待办|本周待办|待办|待办事项|行动项|TODO)/i.test(trimmed)
+      inTodoSection =
+        /^#{2,3}\s+(?:今日待办|本周待办|待办|待办事项|行动项|今日待跟进线索|待跟进线索|建议跟进事项|待跟进|TODO)/i.test(
+          trimmed,
+        )
       continue
     }
     if (inTodoSection) {
@@ -670,6 +673,7 @@ function detectStatusFromLine(
 function cleanTodoTitle(raw: string): string {
   return raw
     .replace(/^[-*+]\s+\[[ xX/\-?!>]\]\s*/, "")
+    .replace(/^\[\d{1,2}:\d{2}\]\s*/, "")
     .replace(
       /^(?:TODO|todo|待办|下一步|Action|行动项|待确认|待确定|进行中|已延迟|未完成)[:：]\s*/i,
       "",
@@ -682,7 +686,8 @@ function cleanTodoTitle(raw: string): string {
 function scorePersonalFilePriority(file: FlatMdFile): number {
   const lower = file.relPath.toLowerCase()
   let score = 0
-  if (lower.includes("日报") || lower.includes("daily")) score += 50
+  if (lower.includes("日报") || lower.includes("日迹") || lower.includes("daily")) score += 50
+  if (lower.includes("随身相机")) score += 45
   if (lower.includes("todo") || lower.includes("待办") || lower.includes("计划")) score += 45
   if (extractDateFromText(file.name) || extractDateFromText(file.relPath)) score += 30
   return score
@@ -906,7 +911,7 @@ export async function refreshTodosFromKnowledgeBase(params: {
   // 2. Scan recent personal daily/todo logs (explicit todo sections only)
   for (const doc of docs) {
     const label = doc.file.name.replace(/\.md$/i, "")
-    const isDaily = /日报|日迹|daily|^20\d{2}[-_]?\d{2}[-_]?\d{2}/i.test(doc.file.relPath)
+    const isDaily = /日报|日迹|随身相机|daily|^20\d{2}[-_]?\d{2}[-_]?\d{2}/i.test(doc.file.relPath)
     const candidateLines = extractExplicitTodoLines(doc.content, isDaily)
     for (const rawLine of candidateLines) {
       const line = rawLine.trim()

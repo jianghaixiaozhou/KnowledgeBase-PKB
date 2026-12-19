@@ -80,8 +80,10 @@ import {
 } from "@/lib/autonomous-governance"
 import { getCloudSyncStatus, runCloudSyncNow, syncTodosNow, type CloudSyncStatus } from "@/lib/cloud-sync"
 import {
+  findSyncedVisionDiaryMdForDay,
   listVisionPhotosForDay,
   runVisionDailyDigest,
+  syncMobileVisionDiarySuggestions,
   VISION_DIGEST_UPDATED_EVENT,
 } from "@/lib/vision-daily-digest"
 import { normalizePath } from "@/lib/path-utils"
@@ -166,6 +168,7 @@ export function TodayWorkbench() {
   const [sagConfig, setSagConfig] = useState<SagSearchConfig | null>(null)
   const [autoGovStatus, setAutoGovStatus] = useState<AutonomousGovernanceStatus | null>(null)
   const [todayVisionPhotoCount, setTodayVisionPhotoCount] = useState(0)
+  const [todayVisionDiaryAbsPath, setTodayVisionDiaryAbsPath] = useState<string | null>(null)
   const [runningVisionDigest, setRunningVisionDigest] = useState(false)
   const [governanceStep, setGovernanceStep] = useState<string>("")
   const [sagStatus, setSagStatus] = useState<SagIndexStatus | null>(null)
@@ -363,7 +366,12 @@ export function TodayWorkbench() {
     let unlisten: (() => void) | null = null
     void listen("arkmind:todos-updated", () => {
       setLastTodoSyncLabel(`手机实时同步 ${formatClockNow()}`)
-      void runLocalTodoRefresh(true, false, true)
+      void syncMobileVisionDiarySuggestions(project.path)
+        .catch(() => {})
+        .finally(() => {
+          void runLocalTodoRefresh(true, false, true)
+          void loadDashboardMetrics()
+        })
     }).then((fn) => {
       unlisten = fn
     })
@@ -598,10 +606,16 @@ export function TodayWorkbench() {
     if (idxRes.status === "fulfilled") setSagStatus(idxRes.value)
     if (csRes.status === "fulfilled") setCloudStatus(csRes.value)
     try {
-      const visionPhotos = await listVisionPhotosForDay(project.path, getLocalTodayDateStr())
+      const todayStr = getLocalTodayDateStr()
+      const [visionPhotos, syncedDiary] = await Promise.all([
+        listVisionPhotosForDay(project.path, todayStr),
+        findSyncedVisionDiaryMdForDay(project.path, todayStr),
+      ])
       setTodayVisionPhotoCount(visionPhotos.length)
+      setTodayVisionDiaryAbsPath(syncedDiary?.absPath ?? null)
     } catch {
       setTodayVisionPhotoCount(0)
+      setTodayVisionDiaryAbsPath(null)
     }
   }, [project?.path])
 
@@ -641,8 +655,11 @@ export function TodayWorkbench() {
       setSuggestions(freshSuggestions)
       bumpDataVersion()
       await loadDashboardMetrics()
+      if (res.digestRelPath) {
+        openPathInPreview(`${normalizePath(project.path)}/${res.digestRelPath}`)
+      }
     } catch (err) {
-      showNotice(`生成视觉摘要失败：${String(err)}`)
+      showNotice(`打开或生成视觉日记失败：${String(err)}`)
     } finally {
       setRunningVisionDigest(false)
     }
@@ -867,15 +884,17 @@ export function TodayWorkbench() {
               onClick={handleRunVisionDigest}
               disabled={runningVisionDigest}
               className="flex items-center gap-1.5 rounded-xl border border-border px-3 py-2 text-xs font-medium text-foreground/85 hover:border-primary/40 hover:text-primary disabled:opacity-50"
-              title="识别 raw/sources/vision/今日 目录中的随身相机照片，生成《线下视觉摘要》并推送待办建议"
+              title="优先打开手机端同步的《随身相机视觉日记》Markdown 并提取待跟进建议；若相机直连电脑上传了原图，则自动生成《线下视觉摘要》"
             >
               <Camera className={`h-3.5 w-3.5 ${runningVisionDigest ? "animate-pulse" : ""}`} />
               <span>
                 {runningVisionDigest
-                  ? "识别视觉中..."
+                  ? "处理视觉中..."
                   : todayVisionPhotoCount > 0
                     ? `今日视觉 (${todayVisionPhotoCount})`
-                    : "线下视觉摘要"}
+                    : todayVisionDiaryAbsPath
+                      ? "今日视觉日记"
+                      : "随身视觉日记"}
               </span>
             </button>
             <button

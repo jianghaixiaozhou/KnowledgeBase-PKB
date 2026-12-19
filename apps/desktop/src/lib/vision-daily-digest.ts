@@ -82,7 +82,14 @@ export interface VisionDigestRunResult {
   digestRelPath: string | null
   suggestionsAdded: number
   usedFallbackSummary: boolean
+  fromMobileDiary?: boolean
   message: string
+}
+
+export interface SyncedVisionDiaryEntry {
+  day: string
+  relPath: string
+  absPath: string
 }
 
 const DEFAULT_STATE: VisionDigestState = {
@@ -218,6 +225,141 @@ export async function listVisionPhotosForDay(
   }
   photos.sort((a, b) => a.filename.localeCompare(b.filename))
   return photos
+}
+
+/**
+ * Locate the daily Markdown vision diary distilled on Mobile and synced to Desktop
+ * via LAN (`receive_lan_daily_markdown`) or WebDAV (`cloud_sync`).
+ * Supports `随身相机/YYYY/MM月/YYYY-MM-DD.md`, `随身相机/YYYY-MM/YYYY-MM-DD.md`,
+ * `随身相机/YYYY-MM-DD.md` (either directly under `raw/sources/` or under a unified root
+ * such as `raw/sources/社交信息/随身相机/...`), as well as Desktop-generated `线下视觉摘要.md`.
+ */
+export async function findSyncedVisionDiaryMdForDay(
+  projectPath: string,
+  day: string,
+): Promise<SyncedVisionDiaryEntry | null> {
+  const root = normalizePath(projectPath)
+  const sourcesAbs = `${root}/raw/sources`
+  const year = day.slice(0, 4)
+  const month = day.slice(5, 7)
+  const ym = day.slice(0, 7)
+
+  const relCandidates = new Set<string>([
+    `随身相机/${year}/${month}月/${day}.md`,
+    `随身相机/${ym}/${day}.md`,
+    `随身相机/${day}.md`,
+    `随身相机/${ym}/${day}/线下视觉摘要.md`,
+    `随身相机/${day}/线下视觉摘要.md`,
+    `vision/${day}/线下视觉摘要.md`,
+  ])
+
+  try {
+    if (await fileExists(sourcesAbs)) {
+      const tree = await listDirectory(sourcesAbs, { includeHidden: false, maxDepth: 3 })
+      const walk = (nodes: typeof tree, prefix: string) => {
+        for (const node of nodes) {
+          if (!node.is_dir) continue
+          const rel = prefix ? `${prefix}/${node.name}` : node.name
+          if (node.name === "随身相机" || node.name === "vision") {
+            relCandidates.add(`${rel}/${year}/${month}月/${day}.md`)
+            relCandidates.add(`${rel}/${ym}/${day}.md`)
+            relCandidates.add(`${rel}/${day}.md`)
+            relCandidates.add(`${rel}/${ym}/${day}/线下视觉摘要.md`)
+            relCandidates.add(`${rel}/${day}/线下视觉摘要.md`)
+          } else if (node.children && node.children.length > 0) {
+            walk(node.children, rel)
+          }
+        }
+      }
+      walk(tree, "")
+    }
+  } catch {
+    // fall back to direct candidate paths
+  }
+
+  for (const sub of relCandidates) {
+    const absPath = `${sourcesAbs}/${sub}`
+    if (await fileExists(absPath)) {
+      return {
+        day,
+        relPath: `raw/sources/${sub}`,
+        absPath,
+      }
+    }
+  }
+  return null
+}
+
+/**
+ * Parse action clues from Mobile's `VisionDiaryProcessor.renderDailyMarkdown()` section:
+ * `## 今日待跟进线索` -> `- [ ] [14:20] 确认接口联调`
+ */
+export function extractActionItemsFromVisionDiaryMarkdown(markdown: string): VisionActionItem[] {
+  const lines = (markdown || "").split(/\r?\n/)
+  const out: VisionActionItem[] = []
+  let inActionSection = false
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim()
+    if (/^#{2,3}\s+/.test(trimmed)) {
+      inActionSection = /^#{2,3}\s+(?:今日待跟进线索|待跟进线索|建议跟进事项)/.test(trimmed)
+      continue
+    }
+    if (!inActionSection) continue
+
+    const cb = trimmed.match(/^[-*+]\s+\[\s\]\s+(.+)$/)
+    if (!cb) continue
+
+    let rest = cb[1].trim()
+    let timeTag = ""
+    const tm = rest.match(/^\[(\d{1,2}:\d{2})\]\s*(.+)$/)
+    if (tm) {
+      timeTag = tm[1]
+      rest = tm[2].trim()
+    }
+    // Strip optional bold + reason suffix from desktop format (`**title** — reason`)
+    let reason = timeTag ? `来自手机端随身相机视觉日记（${timeTag}）` : "来自手机端随身相机视觉日记"
+    const dashMatch = rest.match(/^\*\*(.+?)\*\*\s*[—-]\s*(.+)$/)
+    if (dashMatch) {
+      rest = dashMatch[1].trim()
+      reason = dashMatch[2].trim() || reason
+    } else {
+      rest = rest.replace(/\*\*/g, "").trim()
+    }
+
+    if (rest.length >= 4 && rest.length <= 48) {
+      out.push({
+        title: rest,
+        reason,
+        bucket: "today",
+      })
+    }
+  }
+  return out
+}
+
+export async function syncMobileVisionDiarySuggestions(
+  projectPath: string,
+  day?: string,
+): Promise<{ diary: SyncedVisionDiaryEntry | null; suggestionsAdded: number }> {
+  const targetDay = day?.trim() || getLocalTodayDateStr()
+  const diary = await findSyncedVisionDiaryMdForDay(projectPath, targetDay)
+  if (!diary) {
+    return { diary: null, suggestionsAdded: 0 }
+  }
+  try {
+    const content = await readFile(diary.absPath)
+    const items = extractActionItemsFromVisionDiaryMarkdown(content)
+    const suggestionsAdded = await pushVisionActionsToSuggestionInbox(
+      projectPath,
+      targetDay,
+      diary.relPath,
+      items,
+    )
+    return { diary, suggestionsAdded }
+  } catch {
+    return { diary, suggestionsAdded: 0 }
+  }
 }
 
 export async function loadVisionDigestState(projectPath: string): Promise<VisionDigestState> {
@@ -563,6 +705,41 @@ export async function runVisionDailyDigest(
     const llmConfig = options?.llmConfig ?? useWikiStore.getState().llmConfig
     const photos = await listVisionPhotosForDay(projectPath, day, options?.subdir)
     if (photos.length === 0) {
+      const { diary, suggestionsAdded } = await syncMobileVisionDiarySuggestions(projectPath, day)
+      if (diary) {
+        try {
+          await refreshProjectFileTree(projectPath)
+        } catch {
+          // ignore in non-UI/test environments
+        }
+        if (typeof window !== "undefined" && suggestionsAdded > 0) {
+          window.dispatchEvent(
+            new CustomEvent(VISION_DIGEST_UPDATED_EVENT, {
+              detail: {
+                day,
+                digestRelPath: diary.relPath,
+                photoCount: 0,
+                validCount: 0,
+                suggestionsAdded,
+              },
+            }),
+          )
+        }
+        return {
+          day,
+          photoCount: 0,
+          newlyCaptioned: 0,
+          validCount: 0,
+          junkCount: 0,
+          digestRelPath: diary.relPath,
+          suggestionsAdded,
+          usedFallbackSummary: false,
+          fromMobileDiary: true,
+          message: `已打开手机端同步的 ${day} 随身相机视觉日记${
+            suggestionsAdded > 0 ? `（新增 ${suggestionsAdded} 条待跟进建议）` : ""
+          }`,
+        }
+      }
       return {
         day,
         photoCount: 0,
@@ -572,7 +749,7 @@ export async function runVisionDailyDigest(
         digestRelPath: null,
         suggestionsAdded: 0,
         usedFallbackSummary: false,
-        message: `${day} 暂无随身相机照片（未在 raw/sources/…/随身相机/ 或 vision/ 下找到）`,
+        message: `${day} 暂无随身相机视觉日记（手机端同步后位于 raw/sources/…/随身相机/）`,
       }
     }
 

@@ -23,16 +23,44 @@ vi.mock("@/commands/fs", () => ({
   }),
   listDirectory: vi.fn(async (dir: string) => {
     const normDir = dir.replace(/\\/g, "/").replace(/\/+$/, "")
-    const out: Array<{ name: string; path: string; is_dir: boolean }> = []
-    for (const key of mockFiles.keys()) {
-      if (key.startsWith(`${normDir}/`)) {
-        const rest = key.slice(normDir.length + 1)
-        if (!rest.includes("/")) {
-          out.push({ name: rest, path: key, is_dir: false })
+    const buildTree = (baseDir: string, depthLeft: number): Array<{
+      name: string
+      path: string
+      is_dir: boolean
+      children?: unknown[]
+    }> => {
+      const seenDirs = new Set<string>()
+      const out: Array<{ name: string; path: string; is_dir: boolean; children?: unknown[] }> = []
+      for (const key of mockFiles.keys()) {
+        if (key.startsWith(`${baseDir}/`)) {
+          const rest = key.slice(baseDir.length + 1)
+          const slashIdx = rest.indexOf("/")
+          if (slashIdx < 0) {
+            out.push({ name: rest, path: key, is_dir: false })
+          } else {
+            seenDirs.add(rest.slice(0, slashIdx))
+          }
         }
       }
+      for (const d of mockDirs) {
+        if (d.startsWith(`${baseDir}/`)) {
+          const rest = d.slice(baseDir.length + 1)
+          const seg = rest.split("/")[0]
+          if (seg) seenDirs.add(seg)
+        }
+      }
+      for (const dirName of seenDirs) {
+        const childPath = `${baseDir}/${dirName}`
+        out.push({
+          name: dirName,
+          path: childPath,
+          is_dir: true,
+          children: depthLeft > 1 ? buildTree(childPath, depthLeft - 1) : [],
+        })
+      }
+      return out
     }
-    return out
+    return buildTree(normDir, 3)
   }),
   readFileAsBase64: vi.fn(async (p: string) => {
     const norm = p.replace(/\\/g, "/")
@@ -56,10 +84,13 @@ vi.mock("@/lib/project-file-tree-refresh", () => ({
 
 import {
   classifyVisionCaption,
+  extractActionItemsFromVisionDiaryMarkdown,
   extractVisionDayFromSubdir,
+  findSyncedVisionDiaryMdForDay,
   parseVisionPhotoTimeLabel,
   runVisionDailyDigest,
 } from "./vision-daily-digest"
+import { isAllowedPersonalSourcePath, refreshTodosFromKnowledgeBase } from "./kb-today-todos"
 
 const TEST_LLM = {
   provider: "openai" as const,
@@ -179,5 +210,83 @@ describe("vision-daily-digest", () => {
     expect(res2.newlyCaptioned).toBe(0)
     expect(captionImageMock).not.toHaveBeenCalled()
     expect(res2.suggestionsAdded).toBe(0) // already suggested, no duplicate
+  })
+
+  it("consumes mobile-synced 随身相机 Markdown diary directly without requiring raw JPEGs on Desktop", async () => {
+    const projectPath = "D:/Vault"
+    const day = "2026-12-19"
+    const diaryRel = `raw/sources/社交信息/随身相机/2026/12月/${day}.md`
+    const diaryAbs = `${projectPath}/${diaryRel}`
+    mockDirs.add(`${projectPath}/raw/sources`)
+    mockFiles.set(
+      diaryAbs,
+      [
+        `# ${day} 随身相机视觉日记`,
+        "",
+        "> 共接收 **12** 张 · 端侧过滤废片 4 张 / 重复帧 3 张 · 提炼高价值记录 **2** 条",
+        "",
+        "## 今日待跟进线索",
+        "",
+        "- [ ] [14:20] 确认网关签名接口联调时间",
+        "- [ ] [16:05] 发送硬件测试报告给产品组",
+        "",
+        "## 高价值视觉记录",
+        "",
+        "### 14:20 · 会议室白板联调评审 `工作` ★",
+        "- **场景**：研发三楼会议室",
+        "- **提炼**：白板上梳理了网关签名与重放校验接口时间表",
+      ].join("\n"),
+    )
+
+    const extracted = extractActionItemsFromVisionDiaryMarkdown(mockFiles.get(diaryAbs) ?? "")
+    expect(extracted).toEqual([
+      {
+        title: "确认网关签名接口联调时间",
+        reason: "来自手机端随身相机视觉日记（14:20）",
+        bucket: "today",
+      },
+      {
+        title: "发送硬件测试报告给产品组",
+        reason: "来自手机端随身相机视觉日记（16:05）",
+        bucket: "today",
+      },
+    ])
+
+    const found = await findSyncedVisionDiaryMdForDay(projectPath, day)
+    expect(found?.relPath).toBe(diaryRel)
+
+    // Desktop runVisionDailyDigest should immediately bind to the mobile-synced .md without calling VLM
+    const res = await runVisionDailyDigest(projectPath, { day })
+    expect(res.fromMobileDiary).toBe(true)
+    expect(res.photoCount).toBe(0)
+    expect(res.digestRelPath).toBe(diaryRel)
+    expect(res.suggestionsAdded).toBe(2)
+    expect(captionImageMock).not.toHaveBeenCalled()
+    expect(streamChatMock).not.toHaveBeenCalled()
+
+    const suggestionsRaw = mockFiles.get(`${projectPath}/.llm-wiki/todo-suggestions.json`) ?? "[]"
+    const suggestions = JSON.parse(suggestionsRaw) as Array<{ title: string; reason: string }>
+    expect(suggestions.map((s) => s.title)).toEqual([
+      "发送硬件测试报告给产品组",
+      "确认网关签名接口联调时间",
+    ])
+
+    // Also verify kb-today-todos allows 随身相机 paths and strips [HH:mm] cleanly
+    expect(isAllowedPersonalSourcePath(diaryRel)).toBe(true)
+    expect(isAllowedPersonalSourcePath("raw/sources/随身相机/2026-12/线下视觉摘要.md")).toBe(true)
+
+    const refreshed = await refreshTodosFromKnowledgeBase({
+      projectPath,
+      fileTree: [
+        {
+          name: `${day}.md`,
+          path: diaryAbs,
+          is_dir: false,
+        },
+      ],
+      existingTodos: [],
+    })
+    expect(refreshed.map((t) => t.title)).toContain("确认网关签名接口联调时间")
+    expect(refreshed.every((t) => !t.title.startsWith("[14:20]"))).toBe(true)
   })
 })

@@ -2850,8 +2850,7 @@ public final class SetupActivity extends Activity {
         StringBuilder meta = new StringBuilder();
         if (!e.target.isEmpty()) meta.append(e.target);
         if (!e.detail.isEmpty()) {
-            if (meta.length() > 0) meta.append("
-");
+            if (meta.length() > 0) meta.append("\n");
             meta.append(e.detail);
         }
         if (meta.length() > 0) {

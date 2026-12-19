@@ -55,16 +55,27 @@ bool readBtLine(BluetoothSerial& bt, String& outLine, uint32_t timeoutMs, bool i
 
 bool writeAllBt(BluetoothSerial& bt, const uint8_t* data, size_t len) {
     size_t offset = 0;
+    size_t chunksSinceFlush = 0;
     while (offset < len) {
-        size_t chunk = (len - offset > 1024) ? 1024 : (len - offset);
-        size_t w = bt.write(data + offset, chunk);
-        if (w == 0) {
-            delay(10);
+        // 990 bytes = 3 * SPP_TX_MAX (330B) in ESP32 BluetoothSerial; flushing every ~8KB keeps
+        // internal DRAM malloc usage under 8KB even when streaming 100KB+ SXGA/UXGA JPEGs.
+        size_t chunk = (len - offset > 990) ? 990 : (len - offset);
+        size_t w = 0;
+        for (int retry = 0; retry < 25; ++retry) {
             w = bt.write(data + offset, chunk);
-            if (w == 0) return false;
+            if (w > 0) break;
+            bt.flush();
+            delay(20);
         }
+        if (w == 0) return false;
         offset += w;
+        chunksSinceFlush++;
+        if (chunksSinceFlush >= 8) {
+            bt.flush();
+            chunksSinceFlush = 0;
+        }
     }
+    bt.flush();
     return true;
 }
 

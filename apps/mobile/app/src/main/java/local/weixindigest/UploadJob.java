@@ -332,8 +332,12 @@ public final class UploadJob extends JobService {
                 try {
                     lanPath = ArkMindSyncBridge.uploadDailyViaLan(
                             cfg, day, cfg.isOrganizeByYearMonth(), markdown);
+                    PushLogStore.record(appCtx, day, PushLogStore.CAT_DAILY, PushLogStore.CH_LAN,
+                            true, lanPath, "消息 " + items.size() + " 条");
                 } catch (Exception lanEx) {
                     lanErr = lanEx;
+                    PushLogStore.record(appCtx, day, PushLogStore.CAT_DAILY, PushLogStore.CH_LAN,
+                            false, "通知日记/" + day + ".md", lanEx.getMessage());
                 }
             }
             boolean shouldCloud = cfg.allowCloudSync() && cfg.hasWebdav()
@@ -349,8 +353,12 @@ public final class UploadJob extends JobService {
                             day,
                             cfg.isOrganizeByYearMonth(),
                             markdown);
+                    PushLogStore.record(appCtx, day, PushLogStore.CAT_DAILY, PushLogStore.CH_WEBDAV,
+                            true, webdavPath, "消息 " + items.size() + " 条");
                 } catch (Exception davEx) {
                     davErr = davEx;
+                    PushLogStore.record(appCtx, day, PushLogStore.CAT_DAILY, PushLogStore.CH_WEBDAV,
+                            false, "通知日记/" + day + ".md", davEx.getMessage());
                 }
             }
             if (lanPath != null || webdavPath != null) {
@@ -372,6 +380,8 @@ public final class UploadJob extends JobService {
                     WebhookPushClient.PushResult wr = WebhookPushClient.pushMarkdown(
                             appCtx, day + " 每日日报",
                             (dailySummaryMd != null && !dailySummaryMd.trim().isEmpty()) ? dailySummaryMd : markdown);
+                    PushLogStore.record(appCtx, day, PushLogStore.CAT_DAILY, PushLogStore.CH_WEBHOOK,
+                            wr.ok, "Webhook", wr.message);
                     if (wr.ok) summary = summary + " · 已推送 Webhook";
                 }
                 if (!AppConfig.VOICE_PUSH_MANUAL.equals(cfg.getVoicePushMode())) {
@@ -482,8 +492,12 @@ public final class UploadJob extends JobService {
                     try {
                         lanPath = ArkMindSyncBridge.uploadDailyViaLan(
                                 cfg, today, cfg.isOrganizeByYearMonth(), markdown);
+                        PushLogStore.record(appCtx, today, PushLogStore.CAT_DAILY, PushLogStore.CH_LAN,
+                                true, lanPath, "实时更新日报");
                     } catch (Exception lanEx) {
                         lanErr = lanEx;
+                        PushLogStore.record(appCtx, today, PushLogStore.CAT_DAILY, PushLogStore.CH_LAN,
+                                false, "通知日记/" + today + ".md", lanEx.getMessage());
                     }
                 }
                 boolean shouldCloud = cfg.allowCloudSync() && cfg.hasWebdav()
@@ -499,8 +513,12 @@ public final class UploadJob extends JobService {
                                 today,
                                 cfg.isOrganizeByYearMonth(),
                                 markdown);
+                        PushLogStore.record(appCtx, today, PushLogStore.CAT_DAILY, PushLogStore.CH_WEBDAV,
+                                true, webdavPath, "实时更新日报");
                     } catch (Exception davEx) {
                         davErr = davEx;
+                        PushLogStore.record(appCtx, today, PushLogStore.CAT_DAILY, PushLogStore.CH_WEBDAV,
+                                false, "通知日记/" + today + ".md", davEx.getMessage());
                     }
                 }
                 if (lanPath != null || webdavPath != null) {
@@ -567,7 +585,8 @@ public final class UploadJob extends JobService {
                 cfg.recordSuccess(lastDetail);
             }
             // Best-effort on-device distillation & daily Markdown sync for wearable camera frames
-            if (VisionRelayService.pendingCount(appCtx) > 0 || VisionDiaryProcessor.hasUnsyncedDays(appCtx)) {
+            if (!AppConfig.CAMERA_PUSH_MANUAL.equals(cfg.getCameraPushMode())
+                    && (VisionRelayService.pendingCount(appCtx) > 0 || VisionDiaryProcessor.hasUnsyncedDays(appCtx))) {
                 VisionRelayService.flushPending(appCtx, true);
             }
             try {

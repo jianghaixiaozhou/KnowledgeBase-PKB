@@ -219,7 +219,7 @@ public final class VoiceTranscriber {
         boolean davOk = false;
         StringBuilder notes = new StringBuilder();
 
-        if (cfg.hasDesktopApi()) {
+        if (cfg.allowLanSync() && cfg.hasDesktopApi()) {
             try {
                 String lanVoiceDir = SyncPathResolver.resolveLanCategoryDir(
                         cfg.getDesktopLanTargetDir(), SyncPathResolver.CAT_VOICE);
@@ -227,12 +227,16 @@ public final class VoiceTranscriber {
                         cfg, day, cfg.isOrganizeByYearMonth(), finalMd, lanVoiceDir);
                 lanOk = true;
                 notes.append("局域网已同步至 ").append(path);
+                PushLogStore.record(ctx, day, PushLogStore.CAT_VOICE, PushLogStore.CH_LAN,
+                        true, path, validCount + " 段语音原话");
             } catch (Exception e) {
                 notes.append("局域网失败(").append(e.getMessage()).append(")");
+                PushLogStore.record(ctx, day, PushLogStore.CAT_VOICE, PushLogStore.CH_LAN,
+                        false, "语音日记/" + day + ".md", e.getMessage());
             }
         }
 
-        if (cfg.hasWebdav()) {
+        if (cfg.allowCloudSync() && cfg.hasWebdav()) {
             try {
                 String voiceDirUrl = SyncPathResolver.resolveWebDavCategoryUrl(
                         cfg.getWebdavUrl(), SyncPathResolver.CAT_VOICE);
@@ -242,9 +246,13 @@ public final class VoiceTranscriber {
                 davOk = true;
                 if (notes.length() > 0) notes.append("；");
                 notes.append("坚果云已同步 语音日记/").append(relPath);
+                PushLogStore.record(ctx, day, PushLogStore.CAT_VOICE, PushLogStore.CH_WEBDAV,
+                        true, "语音日记/" + relPath, validCount + " 段语音原话");
             } catch (Exception e) {
                 if (notes.length() > 0) notes.append("；");
                 notes.append("WebDAV失败(").append(e.getMessage()).append(")");
+                PushLogStore.record(ctx, day, PushLogStore.CAT_VOICE, PushLogStore.CH_WEBDAV,
+                        false, "语音日记/" + day + ".md", e.getMessage());
             }
         }
 
@@ -255,6 +263,8 @@ public final class VoiceTranscriber {
             webhookOk = wr.ok;
             if (notes.length() > 0) notes.append("；");
             notes.append(wr.message);
+            PushLogStore.record(ctx, day, PushLogStore.CAT_VOICE, PushLogStore.CH_WEBHOOK,
+                    wr.ok, "Webhook", wr.message);
         }
 
         if (lanOk || davOk || webhookOk) {

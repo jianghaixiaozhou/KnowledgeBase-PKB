@@ -46,6 +46,14 @@ final class AppConfig {
     private static final String KEY_PUSH_VOICE_MERGE_INTO_DIGEST = "push_voice_merge_into_digest";
     private static final String KEY_PUSH_RAW_PHOTOS = "push_raw_photos";
     private static final String KEY_VOICE_PUSH_MODE = "voice_push_mode";
+    private static final String KEY_PUSH_CAMERA_DIARY = "push_camera_diary";
+    private static final String KEY_PUSH_CAMERA_AUDIO_ALIGN = "push_camera_audio_align";
+    private static final String KEY_PUSH_CAMERA_ACTIONS = "push_camera_actions";
+    private static final String KEY_PUSH_CAMERA_WEBHOOK = "push_camera_webhook";
+    private static final String KEY_CAMERA_PUSH_MODE = "camera_push_mode";
+    static final String CAMERA_PUSH_AUTO = "auto";
+    static final String CAMERA_PUSH_SYNC = "sync";
+    static final String CAMERA_PUSH_MANUAL = "manual";
     private static final String KEY_WEBHOOK_ENABLED = "webhook_enabled";
     private static final String KEY_WEBHOOK_URL = "webhook_url";
     private static final String KEY_WEBHOOK_SECRET = "webhook_secret";
@@ -1329,6 +1337,26 @@ final class AppConfig {
     }
     void setVoicePushMode(String mode) {
         prefs.edit().putString(KEY_VOICE_PUSH_MODE, mode == null ? VOICE_PUSH_AUTO : mode).apply();
+    }
+
+    boolean isPushCameraDiary() { return prefs.getBoolean(KEY_PUSH_CAMERA_DIARY, true); }
+    void setPushCameraDiary(boolean v) { prefs.edit().putBoolean(KEY_PUSH_CAMERA_DIARY, v).apply(); }
+
+    boolean isPushCameraAudioAlign() { return prefs.getBoolean(KEY_PUSH_CAMERA_AUDIO_ALIGN, true); }
+    void setPushCameraAudioAlign(boolean v) { prefs.edit().putBoolean(KEY_PUSH_CAMERA_AUDIO_ALIGN, v).apply(); }
+
+    boolean isPushCameraActions() { return prefs.getBoolean(KEY_PUSH_CAMERA_ACTIONS, true); }
+    void setPushCameraActions(boolean v) { prefs.edit().putBoolean(KEY_PUSH_CAMERA_ACTIONS, v).apply(); }
+
+    boolean isPushCameraWebhook() { return prefs.getBoolean(KEY_PUSH_CAMERA_WEBHOOK, false); }
+    void setPushCameraWebhook(boolean v) { prefs.edit().putBoolean(KEY_PUSH_CAMERA_WEBHOOK, v).apply(); }
+
+    String getCameraPushMode() {
+        String v = prefs.getString(KEY_CAMERA_PUSH_MODE, CAMERA_PUSH_AUTO);
+        return (v == null || v.isEmpty()) ? CAMERA_PUSH_AUTO : v;
+    }
+    void setCameraPushMode(String mode) {
+        prefs.edit().putString(KEY_CAMERA_PUSH_MODE, mode == null ? CAMERA_PUSH_AUTO : mode).apply();
     }
 
     boolean isWebhookEnabled() { return prefs.getBoolean(KEY_WEBHOOK_ENABLED, false); }

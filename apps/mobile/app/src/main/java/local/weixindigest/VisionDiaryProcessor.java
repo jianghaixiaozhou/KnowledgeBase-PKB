@@ -235,7 +235,7 @@ final class VisionDiaryProcessor {
                 tmp.delete();
             }
             File mdFile = new File(dir, state.day + ".md");
-            writeAllBytes(mdFile, renderDailyMarkdown(state).getBytes(StandardCharsets.UTF_8));
+            writeAllBytes(mdFile, renderDailyMarkdown(state, AppConfig.get(ctx).isPushCameraActions()).getBytes(StandardCharsets.UTF_8));
         } catch (Exception ignored) {
         }
     }
@@ -349,6 +349,14 @@ final class VisionDiaryProcessor {
                     return new VisionRelayManager.FlushResult(true, 1, 0, 0, syncNote);
                 }
                 return new VisionRelayManager.FlushResult(true, 0, 0, 0, "暂无待提炼的随身相机关键帧");
+            }
+
+            // Honor camera push mode on auto-arrival (Stage 1 screening already ran above)
+            if (!forceAll && !AppConfig.CAMERA_PUSH_AUTO.equals(cfg.getCameraPushMode())) {
+                String modeLabel = AppConfig.CAMERA_PUSH_SYNC.equals(cfg.getCameraPushMode())
+                        ? "将在定时同步时自动提炼" : "当前为仅手动提炼模式";
+                String msg = "端侧已留存 " + remainingReady + " 张关键帧（" + modeLabel + "）";
+                return new VisionRelayManager.FlushResult(true, 0, 0, remainingReady, msg);
             }
 
             // Check if VLM is configured
@@ -467,13 +475,19 @@ final class VisionDiaryProcessor {
 
         int syncedDays = 0;
         String lastSyncDetail = "";
+        if (!cfg.isPushCameraDiary()) {
+            return "已保存本地视觉日记（推送总开关已关闭）";
+        }
         for (String day : daysToCheck) {
             DailyDiaryState st = getCachedState(ctx, stateCache, day);
             if (!st.dirty || st.entries.isEmpty()) continue;
 
-            String md = renderDailyMarkdown(st);
+            String md = renderDailyMarkdown(st, cfg.isPushCameraActions());
+            String statsDesc = "共 " + st.entries.size() + " 条高价值记录（已过滤 "
+                    + (st.filteredJunkCount + st.filteredDupCount) + " 张）";
             boolean lanOk = false;
             boolean davOk = false;
+            boolean whOk = false;
             StringBuilder detail = new StringBuilder();
 
             if (cfg.allowLanSync() && cfg.hasDesktopApi()) {
@@ -484,8 +498,13 @@ final class VisionDiaryProcessor {
                             cfg, day, cfg.isOrganizeByYearMonth(), md, lanCamDir);
                     lanOk = true;
                     detail.append("已同步 ").append(path);
+                    PushLogStore.record(ctx, day, PushLogStore.CAT_CAMERA, PushLogStore.CH_LAN,
+                            true, path, statsDesc);
                 } catch (Exception e) {
-                    detail.append("局域网同步失败(").append(e.getMessage()).append(")");
+                    String err = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                    detail.append("局域网同步失败(").append(err).append(")");
+                    PushLogStore.record(ctx, day, PushLogStore.CAT_CAMERA, PushLogStore.CH_LAN,
+                            false, "随身相机/" + day + ".md", err);
                 }
             }
 
@@ -499,13 +518,28 @@ final class VisionDiaryProcessor {
                     davOk = true;
                     if (detail.length() > 0) detail.append("；");
                     detail.append("WebDAV 已同步 随身相机/").append(relPath);
+                    PushLogStore.record(ctx, day, PushLogStore.CAT_CAMERA, PushLogStore.CH_WEBDAV,
+                            true, "随身相机/" + relPath, statsDesc);
                 } catch (Exception e) {
+                    String err = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
                     if (detail.length() > 0) detail.append("；");
-                    detail.append("WebDAV 失败(").append(e.getMessage()).append(")");
+                    detail.append("WebDAV 失败(").append(err).append(")");
+                    PushLogStore.record(ctx, day, PushLogStore.CAT_CAMERA, PushLogStore.CH_WEBDAV,
+                            false, "随身相机/" + day + ".md", err);
                 }
             }
 
-            if (lanOk || davOk) {
+            if (cfg.isPushCameraWebhook() && cfg.isWebhookEnabled() && !cfg.getWebhookUrl().isEmpty()) {
+                WebhookPushClient.PushResult wr = WebhookPushClient.pushMarkdown(
+                        ctx, day + " 随身相机视觉日记", md);
+                whOk = wr.ok;
+                if (detail.length() > 0) detail.append("；");
+                detail.append(wr.message);
+                PushLogStore.record(ctx, day, PushLogStore.CAT_CAMERA, PushLogStore.CH_WEBHOOK,
+                        wr.ok, "Webhook", wr.message);
+            }
+
+            if (lanOk || davOk || whOk) {
                 st.dirty = false;
                 saveDayState(ctx, st);
                 syncedDays++;
@@ -644,7 +678,7 @@ final class VisionDiaryProcessor {
             List<VisionRelayManager.QueuedPhotoMeta> batch) throws Exception {
 
         String contactSheetBase64 = buildContactSheetBase64(queueDir, batch);
-        String voiceContext = buildVoiceContextForBatch(ctx, day, batch);
+        String voiceContext = cfg.isPushCameraAudioAlign() ? buildVoiceContextForBatch(ctx, day, batch) : "";
         String userPrompt = buildBatchUserPrompt(day, batch, voiceContext);
         String systemPrompt = buildVisionDiarySystemPrompt();
 
@@ -983,7 +1017,7 @@ final class VisionDiaryProcessor {
     // Stage 4: Render ONE Clean Daily Markdown Document (`YYYY-MM-DD.md`)
     // -------------------------------------------------------------------------
 
-    static String renderDailyMarkdown(DailyDiaryState state) {
+    static String renderDailyMarkdown(DailyDiaryState state, boolean includeActions) {
         StringBuilder sb = new StringBuilder();
         sb.append("# ").append(state.day).append(" 随身相机视觉日记\n\n");
 
@@ -1016,7 +1050,7 @@ final class VisionDiaryProcessor {
         }
         sb.append("\n\n");
 
-        if (!allActions.isEmpty()) {
+        if (includeActions && !allActions.isEmpty()) {
             sb.append("## 今日待跟进线索\n\n");
             for (String act : allActions) {
                 sb.append("- [ ] ").append(act).append('\n');

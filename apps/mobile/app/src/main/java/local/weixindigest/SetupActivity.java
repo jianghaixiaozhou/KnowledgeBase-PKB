@@ -286,8 +286,12 @@ public final class SetupActivity extends Activity {
     private Switch pushCameraActionsSwitch;
     private Switch pushCameraWebhookSwitch;
     private final Map<String, TextView> cameraPushModeBtns = new LinkedHashMap<String, TextView>();
+    private TextView pushGlobalChannelText;
     private TextView pushLogStatsText;
-    private LinearLayout pushLogPreviewBox;
+    private LinearLayout webhookConfigPanel;
+    private final Map<String, TextView> pushModuleBtns = new LinkedHashMap<String, TextView>();
+    private final Map<String, LinearLayout> pushModuleCards = new LinkedHashMap<String, LinearLayout>();
+    private String selectedPushModule = "daily";
     private Switch webhookEnableSwitch;
     private EditText webhookUrlInput;
     private EditText webhookSecretInput;
@@ -2405,44 +2409,259 @@ public final class SetupActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
 
-        // Card 1: Notification Daily Digest Content (YYYY-MM-DD.md)
-        LinearLayout pushCard = UiStyle.createCard(this);
-        pushCard.addView(UiStyle.createCardTitle(this, "通知日报推送内容（YYYY-MM-DD.md）"));
+        // =====================================================================
+        // Tier 1: Global Push Control Card (Channels + Collapsible Webhook + Logs)
+        // =====================================================================
+        LinearLayout globalCard = UiStyle.createCard(this);
+        globalCard.addView(UiStyle.createCardTitle(this, "总体推送设置"));
+
+        // 1A. Active sync channels status row (click -> 同步与云盘)
+        LinearLayout chRow = new LinearLayout(this);
+        chRow.setOrientation(LinearLayout.HORIZONTAL);
+        chRow.setGravity(Gravity.CENTER_VERTICAL);
+        chRow.setPadding(dp(10), dp(10), dp(10), dp(10));
+        chRow.setBackground(UiStyle.rippleRounded(
+                this, UiStyle.BG_SUBTLE, UiStyle.HAIRLINE, 1, 10, UiStyle.PRIMARY_RIPPLE));
+        LinearLayout chTextCol = new LinearLayout(this);
+        chTextCol.setOrientation(LinearLayout.VERTICAL);
+        TextView chLabel = new TextView(this);
+        chLabel.setText("当前生效推送通道");
+        chLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        chLabel.setTextColor(UiStyle.TEXT_MUTED);
+        chTextCol.addView(chLabel);
+        pushGlobalChannelText = new TextView(this);
+        pushGlobalChannelText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        pushGlobalChannelText.setTypeface(Typeface.DEFAULT_BOLD);
+        pushGlobalChannelText.setTextColor(UiStyle.TEXT_PRIMARY);
+        chTextCol.addView(pushGlobalChannelText);
+        chRow.addView(chTextCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView chArrow = new TextView(this);
+        chArrow.setText("配置 ›");
+        chArrow.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        chArrow.setTextColor(UiStyle.PRIMARY_TEXT);
+        chRow.addView(chArrow);
+        chRow.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                switchSettingsSubTab(SUBSET_SYNC);
+            }
+        });
+        LinearLayout.LayoutParams chLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        chLp.setMargins(0, dp(8), 0, dp(6));
+        globalCard.addView(chRow, chLp);
+
+        // 1B. Compact Push Logs entry row (click -> full filterable dialog)
+        LinearLayout logRow = new LinearLayout(this);
+        logRow.setOrientation(LinearLayout.HORIZONTAL);
+        logRow.setGravity(Gravity.CENTER_VERTICAL);
+        logRow.setPadding(dp(10), dp(10), dp(10), dp(10));
+        logRow.setBackground(UiStyle.rippleRounded(
+                this, UiStyle.BG_SUBTLE, UiStyle.HAIRLINE, 1, 10, UiStyle.PRIMARY_RIPPLE));
+        LinearLayout logTextCol = new LinearLayout(this);
+        logTextCol.setOrientation(LinearLayout.VERTICAL);
+        TextView logTitle = new TextView(this);
+        logTitle.setText("推送记录与日志");
+        logTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        logTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        logTitle.setTextColor(UiStyle.TEXT_PRIMARY);
+        logTextCol.addView(logTitle);
+        pushLogStatsText = UiStyle.createSubtleText(this, "");
+        logTextCol.addView(pushLogStatsText);
+        logRow.addView(logTextCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView logArrow = new TextView(this);
+        logArrow.setText("查看日志 ›");
+        logArrow.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        logArrow.setTypeface(Typeface.DEFAULT_BOLD);
+        logArrow.setTextColor(UiStyle.PRIMARY_TEXT);
+        logRow.addView(logArrow);
+        logRow.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showPushLogDialog();
+            }
+        });
+        LinearLayout.LayoutParams logLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        logLp.setMargins(0, 0, 0, dp(6));
+        globalCard.addView(logRow, logLp);
+
+        globalCard.addView(UiStyle.createHairline(this, 4, 4));
+
+        // 1C. External Webhook toggle + collapsible details
+        webhookEnableSwitch = addSwitchRow(
+                globalCard, "启用外部 Webhook 推送",
+                "支持飞书 / 钉钉 / 企业微信群机器人或自定义 JSON（开启后展开配置）");
+
+        webhookConfigPanel = new LinearLayout(this);
+        webhookConfigPanel.setOrientation(LinearLayout.VERTICAL);
+        webhookConfigPanel.setVisibility(View.GONE);
+
+        webhookUrlInput = UiStyle.createStyledInput(
+                this, "Webhook URL（自动识别飞书 / 钉钉 / 企微 / 通用）");
+        webhookUrlInput.setSingleLine(true);
+        LinearLayout.LayoutParams wurlLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        wurlLp.setMargins(0, dp(8), 0, 0);
+        webhookConfigPanel.addView(webhookUrlInput, wurlLp);
+
+        webhookSecretInput = UiStyle.createStyledInput(
+                this, "可选鉴权 Token / Secret（Bearer）");
+        webhookSecretInput.setSingleLine(true);
+        LinearLayout.LayoutParams wsecLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        wsecLp.setMargins(0, dp(8), 0, 0);
+        webhookConfigPanel.addView(webhookSecretInput, wsecLp);
+
+        LinearLayout whBtnRow = new LinearLayout(this);
+        whBtnRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button saveWhBtn = UiStyle.createPrimaryButton(this, "保存 Webhook");
+        saveWhBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                boolean en = webhookEnableSwitch.isChecked();
+                String url = webhookUrlInput.getText().toString().trim();
+                String sec = webhookSecretInput.getText().toString().trim();
+                if (en && url.isEmpty()) {
+                    Toast.makeText(SetupActivity.this, "启用 Webhook 前请先填写推送地址", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                AppConfig.get(SetupActivity.this).saveWebhookConfig(en, url, sec);
+                refreshPushLogPreview();
+                Toast.makeText(SetupActivity.this, "Webhook 推送配置已保存", Toast.LENGTH_SHORT).show();
+            }
+        });
+        LinearLayout.LayoutParams b1lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        b1lp.setMargins(0, 0, dp(8), 0);
+        whBtnRow.addView(saveWhBtn, b1lp);
+
+        Button testWhBtn = UiStyle.createTonalButton(this, "测试推送");
+        UiStyle.setLeadingIcon(this, testWhBtn, "send", 16, UiStyle.PRIMARY_TEXT);
+        testWhBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                final String url = webhookUrlInput.getText().toString().trim();
+                final String sec = webhookSecretInput.getText().toString().trim();
+                if (url.isEmpty()) {
+                    Toast.makeText(SetupActivity.this, "请先填写 Webhook URL", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                Toast.makeText(SetupActivity.this, "正在发送测试推送…", Toast.LENGTH_SHORT).show();
+                new Thread(new Runnable() {
+                    @Override
+                    public void run() {
+                        final WebhookPushClient.PushResult res = WebhookPushClient.pushMarkdownDirect(
+                                url, sec,
+                                "ArkMind 测试推送",
+                                "### ArkMind 推送通道连通测试\n\n- 状态：连接正常\n- 说明：后续日报、语音与视觉日记将按配置推送到此通道。");
+                        PushLogStore.record(SetupActivity.this,
+                                VisionRelayManager.formatLocalDay(System.currentTimeMillis() / 1000L),
+                                PushLogStore.CAT_WEBHOOK, PushLogStore.CH_WEBHOOK,
+                                res.ok, "测试推送", res.message);
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                refreshPushLogPreview();
+                                Toast.makeText(
+                                        SetupActivity.this,
+                                        res.ok ? ("✅ " + res.message) : ("❌ " + res.message),
+                                        Toast.LENGTH_LONG).show();
+                            }
+                        });
+                    }
+                }).start();
+            }
+        });
+        whBtnRow.addView(testWhBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rowLp.setMargins(0, dp(10), 0, 0);
+        webhookConfigPanel.addView(whBtnRow, rowLp);
+        globalCard.addView(webhookConfigPanel);
+
+        webhookEnableSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                if (webhookConfigPanel != null) {
+                    webhookConfigPanel.setVisibility(isChecked ? View.VISIBLE : View.GONE);
+                }
+                if (updatingPushSwitches) return;
+                AppConfig.get(SetupActivity.this).setWebhookEnabled(isChecked);
+                refreshPushLogPreview();
+            }
+        });
+
+        root.addView(globalCard, UiStyle.cardParams(this));
+
+        // =====================================================================
+        // Tier 2: Per-Module Segmented Switcher (1 clean card visible at a time)
+        // =====================================================================
+        TextView secCaption = UiStyle.createSectionCaption(this, "各模块独立同步设置");
+        root.addView(secCaption);
+
+        LinearLayout moduleTrack = createSegmentedTrack();
+        String[][] modules = new String[][]{
+                {"daily", "通知日报"},
+                {"voice", "语音日记"},
+                {"camera", "随身相机"},
+                {"snapshot", "随手拍"}
+        };
+        pushModuleBtns.clear();
+        pushModuleCards.clear();
+        for (final String[] mod : modules) {
+            TextView seg = new TextView(this);
+            seg.setText(mod[1]);
+            seg.setGravity(Gravity.CENTER);
+            seg.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            seg.setPadding(dp(4), dp(8), dp(4), dp(8));
+            seg.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    applyPushModuleSelection(mod[0]);
+                }
+            });
+            pushModuleBtns.put(mod[0], seg);
+            moduleTrack.addView(seg, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        LinearLayout.LayoutParams mtLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mtLp.setMargins(0, dp(2), 0, dp(10));
+        root.addView(moduleTrack, mtLp);
+
+        // Module 1: 通知日报 (通知日记/YYYY-MM-DD.md)
+        LinearLayout dailyCard = UiStyle.createCard(this);
+        dailyCard.addView(UiStyle.createCardTitle(this, "通知日报（通知日记/YYYY-MM-DD.md）"));
         TextView pushSub = UiStyle.createSubtleText(
-                this, "自由勾选生成与推送每日通知日报时包含的模块，改动实时生效");
+                this, "同步时机跟随「同步与云盘」中的自动同步计划；勾选以下需要写入日报的模块");
         LinearLayout.LayoutParams pslp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         pslp.setMargins(0, dp(2), 0, dp(6));
-        pushCard.addView(pushSub, pslp);
+        dailyCard.addView(pushSub, pslp);
 
         pushSummarySwitch = addSwitchRow(
-                pushCard, "每日总结", "按今日进展、未完成和明日安排汇总通知、小计与待办");
-        pushCard.addView(UiStyle.createHairline(this, 4, 4));
+                dailyCard, "每日总结", "按今日进展、未完成和明日安排汇总通知、小计与待办");
+        dailyCard.addView(UiStyle.createHairline(this, 4, 4));
         pushWeatherStepsSwitch = addSwitchRow(
-                pushCard, "天气与身体状况", "记录当日天气实况、睡眠、步数、运动及健康通知");
-        pushCard.addView(UiStyle.createHairline(this, 4, 4));
+                dailyCard, "天气与身体状况", "记录当日天气实况、睡眠、步数、运动及健康通知");
+        dailyCard.addView(UiStyle.createHairline(this, 4, 4));
         pushTodosSwitch = addSwitchRow(
-                pushCard, "今日待办", "包含当日待办与本周进行中待办");
-        pushCard.addView(UiStyle.createHairline(this, 4, 4));
+                dailyCard, "今日待办", "包含当日待办与本周进行中待办");
+        dailyCard.addView(UiStyle.createHairline(this, 4, 4));
         pushPhotosSwitch = addSwitchRow(
-                pushCard, "日常小计", "已识别提炼的日常小计与关键要点");
-        pushCard.addView(UiStyle.createHairline(this, 4, 4));
+                dailyCard, "日常小计", "已识别提炼的日常小计与关键要点");
+        dailyCard.addView(UiStyle.createHairline(this, 4, 4));
         pushMealsSwitch = addSwitchRow(
-                pushCard, "今日饮食", "三餐与额外饮食提炼记录");
-        pushCard.addView(UiStyle.createHairline(this, 4, 4));
+                dailyCard, "今日饮食", "三餐与额外饮食提炼记录");
+        dailyCard.addView(UiStyle.createHairline(this, 4, 4));
         pushRawSwitch = addSwitchRow(
-                pushCard, "原始内容（收发明细）", "在日报末尾保留按会话整理的全部收发原文");
-        pushCard.addView(UiStyle.createHairline(this, 4, 4));
+                dailyCard, "原始内容（收发明细）", "在日报末尾保留按会话整理的全部收发原文");
+        dailyCard.addView(UiStyle.createHairline(this, 4, 4));
         pushStatsSwitch = addSwitchRow(
-                pushCard, "统计摘要", "消息条数、会话数量与每日记录统计");
-        pushCard.addView(UiStyle.createHairline(this, 4, 4));
+                dailyCard, "统计摘要", "消息条数、会话数量与每日记录统计");
+        dailyCard.addView(UiStyle.createHairline(this, 4, 4));
         pushVoiceMergeSwitch = addSwitchRow(
-                pushCard, "合并今日语音摘录进日报",
-                "默认语音与通知分文件同步；开启后将在日报中附带今日语音要点");
-        pushCard.addView(UiStyle.createHairline(this, 4, 4));
-        pushRawPhotosSwitch = addSwitchRow(
-                pushCard, "同步随手拍原图（小计 / 饮食）",
-                "默认仅提炼文字写入日报；开启后自动归档原图至「<根目录>/随手拍/YYYY-MM/YYYY-MM-DD/」");
+                dailyCard, "附带今日语音摘录",
+                "默认语音与通知分目录同步；开启后在日报中额外附带语音要点");
 
         Switch[] pushSwitches = new Switch[]{
                 pushSummarySwitch, pushWeatherStepsSwitch, pushTodosSwitch,
@@ -2463,42 +2682,23 @@ public final class SetupActivity extends Activity {
                 AppConfig.get(SetupActivity.this).setPushVoiceMergeIntoDigest(isChecked);
             }
         });
-        pushRawPhotosSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-            @Override
-            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
-                if (updatingPushSwitches) return;
-                AppConfig.get(SetupActivity.this).setPushRawPhotos(isChecked);
-            }
-        });
-        root.addView(pushCard, UiStyle.cardParams(this));
+        pushModuleCards.put("daily", dailyCard);
+        root.addView(dailyCard, UiStyle.cardParams(this));
 
-        // Card 2: Voice Diary Push Content & Timing (语音日记/YYYY-MM-DD.md)
-        LinearLayout voicePushCard = UiStyle.createCard(this);
-        voicePushCard.addView(UiStyle.createCardTitle(this, "语音日记推送内容（语音日记/YYYY-MM-DD.md）"));
-        TextView voicePushSub = UiStyle.createSubtleText(
-                this, "独立控制全天语音记录同步到电脑端与云盘时包含哪些内容与触发时机");
+        // Module 2: 语音日记 (语音日记/YYYY-MM-DD.md)
+        LinearLayout voiceCard = UiStyle.createCard(this);
+        voiceCard.addView(UiStyle.createCardTitle(this, "语音日记（语音日记/YYYY-MM-DD.md）"));
+        TextView voiceSub = UiStyle.createSubtleText(
+                this, "独立控制全天语音记录的触发时机与写入内容");
         LinearLayout.LayoutParams vplp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        vplp.setMargins(0, dp(2), 0, dp(6));
-        voicePushCard.addView(voicePushSub, vplp);
+        vplp.setMargins(0, dp(2), 0, dp(8));
+        voiceCard.addView(voiceSub, vplp);
 
-        pushVoiceSummarySwitch = addSwitchRow(
-                voicePushCard, "语音 AI 总结", "自动提炼当日谈话主题、关键结论与行动项");
-        voicePushCard.addView(UiStyle.createHairline(this, 4, 4));
-        pushVoiceTranscriptSwitch = addSwitchRow(
-                voicePushCard, "完整语音原话（含说话人）", "保留按时间线与声纹说话人标注的逐句转写记录");
-        voicePushCard.addView(UiStyle.createHairline(this, 4, 4));
-        pushVoiceSleepSwitch = addSwitchRow(
-                voicePushCard, "夜间睡眠声音报告", "包含夜间鼾声、梦话片段与声音分贝分析");
-        voicePushCard.addView(UiStyle.createHairline(this, 4, 4));
-        pushVoiceSkillsSwitch = addSwitchRow(
-                voicePushCard, "技能卡片与专题纪要自动同步", "会议纪要、金句提炼等技能卡片自动写入电脑端");
-        voicePushCard.addView(UiStyle.createHairline(this, 8, 8));
-
-        TextView modeLabel = UiStyle.createSubtleText(this, "语音日记推送时机");
+        TextView modeLabel = UiStyle.createSubtleText(this, "推送时机");
         modeLabel.setTypeface(Typeface.DEFAULT_BOLD);
         modeLabel.setTextColor(UiStyle.TEXT_PRIMARY);
-        voicePushCard.addView(modeLabel);
+        voiceCard.addView(modeLabel);
 
         LinearLayout modeRow = createSegmentedTrack();
         String[][] voiceModes = new String[][]{
@@ -2526,8 +2726,21 @@ public final class SetupActivity extends Activity {
         }
         LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        mlp.setMargins(0, dp(6), 0, 0);
-        voicePushCard.addView(modeRow, mlp);
+        mlp.setMargins(0, dp(6), 0, dp(8));
+        voiceCard.addView(modeRow, mlp);
+        voiceCard.addView(UiStyle.createHairline(this, 4, 4));
+
+        pushVoiceSummarySwitch = addSwitchRow(
+                voiceCard, "语音 AI 总结", "自动提炼当日谈话主题、关键结论与行动项");
+        voiceCard.addView(UiStyle.createHairline(this, 4, 4));
+        pushVoiceTranscriptSwitch = addSwitchRow(
+                voiceCard, "完整语音原话（含说话人）", "保留按时间线与声纹说话人标注的逐句转写记录");
+        voiceCard.addView(UiStyle.createHairline(this, 4, 4));
+        pushVoiceSleepSwitch = addSwitchRow(
+                voiceCard, "夜间睡眠声音报告", "包含夜间鼾声、梦话片段与声音分贝分析");
+        voiceCard.addView(UiStyle.createHairline(this, 4, 4));
+        pushVoiceSkillsSwitch = addSwitchRow(
+                voiceCard, "技能卡片与专题纪要", "会议纪要、金句提炼等技能卡片自动写入电脑端");
 
         pushVoiceSummarySwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
             @Override public void onCheckedChanged(CompoundButton b, boolean c) {
@@ -2549,35 +2762,27 @@ public final class SetupActivity extends Activity {
                 if (!updatingPushSwitches) AppConfig.get(SetupActivity.this).setPushVoiceSkills(c);
             }
         });
-        root.addView(voicePushCard, UiStyle.cardParams(this));
+        pushModuleCards.put("voice", voiceCard);
+        root.addView(voiceCard, UiStyle.cardParams(this));
 
-        // Card 2.5: Wearable Camera Visual Diary Push (随身相机/YYYY-MM-DD.md)
-        LinearLayout camPushCard = UiStyle.createCard(this);
-        camPushCard.addView(UiStyle.createCardTitle(this, "随身相机视觉日记推送（随身相机/YYYY-MM-DD.md）"));
-        TextView camPushSub = UiStyle.createSubtleText(
-                this, "控制随身相机端侧提炼后的每日唯一视觉日记同步范围、声画对齐与触发时机");
+        // Module 3: 随身相机 (随身相机/YYYY-MM-DD.md)
+        LinearLayout camCard = UiStyle.createCard(this);
+        camCard.addView(UiStyle.createCardTitle(this, "随身相机（随身相机/YYYY-MM-DD.md）"));
+        TextView camSub = UiStyle.createSubtleText(
+                this, "端侧自动初筛去重并提炼，每天仅同步 1 个 Markdown 视觉日记，提炼后自动删除原图");
         LinearLayout.LayoutParams cplp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        cplp.setMargins(0, dp(2), 0, dp(6));
-        camPushCard.addView(camPushSub, cplp);
+        cplp.setMargins(0, dp(2), 0, dp(8));
+        camCard.addView(camSub, cplp);
 
         pushCameraDiarySwitch = addSwitchRow(
-                camPushCard, "自动同步视觉日记到电脑与云盘", "提炼完成后覆盖更新当日唯一的 随身相机/YYYY-MM-DD.md");
-        camPushCard.addView(UiStyle.createHairline(this, 4, 4));
-        pushCameraAudioAlignSwitch = addSwitchRow(
-                camPushCard, "声画人物对齐（结合同期声纹录音）", "提炼画面时自动引入 ±3 分钟声纹人名与对话语境");
-        camPushCard.addView(UiStyle.createHairline(this, 4, 4));
-        pushCameraActionsSwitch = addSwitchRow(
-                camPushCard, "保留「今日待跟进线索」板块", "在视觉日记顶部汇总白板/文档/对话中提炼出的待办线索");
-        camPushCard.addView(UiStyle.createHairline(this, 4, 4));
-        pushCameraWebhookSwitch = addSwitchRow(
-                camPushCard, "同步推送到外部 Webhook", "需先启用下方 Webhook 通道，提炼更新后同步发送");
-        camPushCard.addView(UiStyle.createHairline(this, 8, 8));
+                camCard, "自动同步视觉日记到电脑与云盘", "关闭后仅在手机本地保存，不推送到远端");
+        camCard.addView(UiStyle.createHairline(this, 6, 6));
 
-        TextView camModeLabel = UiStyle.createSubtleText(this, "视觉日记提炼与推送时机");
+        TextView camModeLabel = UiStyle.createSubtleText(this, "提炼与推送时机");
         camModeLabel.setTypeface(Typeface.DEFAULT_BOLD);
         camModeLabel.setTextColor(UiStyle.TEXT_PRIMARY);
-        camPushCard.addView(camModeLabel);
+        camCard.addView(camModeLabel);
 
         LinearLayout camModeRow = createSegmentedTrack();
         String[][] camModes = new String[][]{
@@ -2605,8 +2810,18 @@ public final class SetupActivity extends Activity {
         }
         LinearLayout.LayoutParams cmlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        cmlp.setMargins(0, dp(6), 0, 0);
-        camPushCard.addView(camModeRow, cmlp);
+        cmlp.setMargins(0, dp(6), 0, dp(8));
+        camCard.addView(camModeRow, cmlp);
+        camCard.addView(UiStyle.createHairline(this, 4, 4));
+
+        pushCameraAudioAlignSwitch = addSwitchRow(
+                camCard, "声画人物对齐（结合同期声纹）", "自动引入 ±3 分钟内的声纹人名与对话语境");
+        camCard.addView(UiStyle.createHairline(this, 4, 4));
+        pushCameraActionsSwitch = addSwitchRow(
+                camCard, "保留「今日待跟进线索」板块", "在视觉日记顶部汇总白板/文档/对话中的待办线索");
+        camCard.addView(UiStyle.createHairline(this, 4, 4));
+        pushCameraWebhookSwitch = addSwitchRow(
+                camCard, "同步推送到外部 Webhook", "需先在上方总控中启用 Webhook 通道");
 
         pushCameraDiarySwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
             @Override public void onCheckedChanged(CompoundButton b, boolean c) {
@@ -2628,156 +2843,43 @@ public final class SetupActivity extends Activity {
                 if (!updatingPushSwitches) AppConfig.get(SetupActivity.this).setPushCameraWebhook(c);
             }
         });
-        root.addView(camPushCard, UiStyle.cardParams(this));
+        pushModuleCards.put("camera", camCard);
+        root.addView(camCard, UiStyle.cardParams(this));
 
-        // Card 3: External Webhook Push Channel (Feishu / DingTalk / WeCom / Generic)
-        LinearLayout whCard = UiStyle.createCard(this);
-        whCard.addView(UiStyle.createCardTitle(this, "外部 Webhook 推送通道"));
-        TextView whSub = UiStyle.createSubtleText(
-                this, "日报与语音总结生成后，可同步推送到飞书、钉钉、企业微信群机器人或自定义 Webhook（自动识别格式）");
-        LinearLayout.LayoutParams whslp = new LinearLayout.LayoutParams(
+        // Module 4: 随手拍 (随手拍/YYYY-MM/YYYY-MM-DD/)
+        LinearLayout snapCard = UiStyle.createCard(this);
+        snapCard.addView(UiStyle.createCardTitle(this, "随手拍（随手拍/YYYY-MM/YYYY-MM-DD/）"));
+        TextView snapSub = UiStyle.createSubtleText(
+                this, "日常小计与饮食拍照默认仅提炼结构化文字进入通知日报，不额外上传原图");
+        LinearLayout.LayoutParams snlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        whslp.setMargins(0, dp(2), 0, dp(6));
-        whCard.addView(whSub, whslp);
+        snlp.setMargins(0, dp(2), 0, dp(6));
+        snapCard.addView(snapSub, snlp);
 
-        webhookEnableSwitch = addSwitchRow(
-                whCard, "启用 Webhook 自动推送", "每日同步或生成语音总结时自动发送到下方地址");
-        whCard.addView(UiStyle.createHairline(this, 6, 8));
-
-        webhookUrlInput = UiStyle.createStyledInput(
-                this, "Webhook URL（支持飞书 / 钉钉 / 企业微信 / 通用 JSON）");
-        webhookUrlInput.setSingleLine(true);
-        whCard.addView(webhookUrlInput, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        webhookSecretInput = UiStyle.createStyledInput(
-                this, "可选鉴权 Token / Secret（作为 Authorization: Bearer 发送）");
-        webhookSecretInput.setSingleLine(true);
-        LinearLayout.LayoutParams wsecLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        wsecLp.setMargins(0, dp(8), 0, 0);
-        whCard.addView(webhookSecretInput, wsecLp);
-
-        LinearLayout whBtnRow = new LinearLayout(this);
-        whBtnRow.setOrientation(LinearLayout.HORIZONTAL);
-        Button saveWhBtn = UiStyle.createPrimaryButton(this, "保存推送配置");
-        saveWhBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                boolean en = webhookEnableSwitch.isChecked();
-                String url = webhookUrlInput.getText().toString().trim();
-                String sec = webhookSecretInput.getText().toString().trim();
-                if (en && url.isEmpty()) {
-                    Toast.makeText(SetupActivity.this, "启用 Webhook 前请先填写推送地址", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                AppConfig.get(SetupActivity.this).saveWebhookConfig(en, url, sec);
-                Toast.makeText(SetupActivity.this, "Webhook 推送配置已保存", Toast.LENGTH_SHORT).show();
-            }
-        });
-        LinearLayout.LayoutParams b1lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        b1lp.setMargins(0, 0, dp(8), 0);
-        whBtnRow.addView(saveWhBtn, b1lp);
-
-        Button testWhBtn = UiStyle.createTonalButton(this, "发送测试推送");
-        UiStyle.setLeadingIcon(this, testWhBtn, "send", 16, UiStyle.PRIMARY_TEXT);
-        testWhBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                final String url = webhookUrlInput.getText().toString().trim();
-                final String sec = webhookSecretInput.getText().toString().trim();
-                if (url.isEmpty()) {
-                    Toast.makeText(SetupActivity.this, "请先填写 Webhook URL", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                Toast.makeText(SetupActivity.this, "正在发送测试推送…", Toast.LENGTH_SHORT).show();
-                new Thread(new Runnable() {
-                    @Override
-                    public void run() {
-                        final WebhookPushClient.PushResult res = WebhookPushClient.pushMarkdownDirect(
-                                url, sec,
-                                "ArkMind 测试推送",
-                                "### ArkMind 推送通道连通测试\n\n- 状态：连接正常\n- 说明：后续日报与语音日记总结将按你的开关配置推送到此通道。");
-                        PushLogStore.record(SetupActivity.this,
-                                VisionRelayManager.formatLocalDay(System.currentTimeMillis() / 1000L),
-                                PushLogStore.CAT_WEBHOOK, PushLogStore.CH_WEBHOOK,
-                                res.ok, "测试推送", res.message);
-                        runOnUiThread(new Runnable() {
-                            @Override
-                            public void run() {
-                                refreshPushLogPreview();
-                                Toast.makeText(
-                                        SetupActivity.this,
-                                        res.ok ? ("✅ " + res.message) : ("❌ " + res.message),
-                                        Toast.LENGTH_LONG).show();
-                            }
-                        });
-                    }
-                }).start();
-            }
-        });
-        whBtnRow.addView(testWhBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rowLp.setMargins(0, dp(10), 0, 0);
-        whCard.addView(whBtnRow, rowLp);
-
-        webhookEnableSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+        pushRawPhotosSwitch = addSwitchRow(
+                snapCard, "同步随手拍原图到电脑与云盘",
+                "开启后自动按年月归档原图至「<根目录>/随手拍/YYYY-MM/YYYY-MM-DD/」");
+        pushRawPhotosSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
             @Override
             public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
                 if (updatingPushSwitches) return;
-                AppConfig.get(SetupActivity.this).setWebhookEnabled(isChecked);
+                AppConfig.get(SetupActivity.this).setPushRawPhotos(isChecked);
             }
         });
+        pushModuleCards.put("snapshot", snapCard);
+        root.addView(snapCard, UiStyle.cardParams(this));
 
-        root.addView(whCard, UiStyle.cardParams(this));
-
-        // Card 4: Unified Push History & Logs
-        LinearLayout logCard = UiStyle.createCard(this);
-        logCard.addView(UiStyle.createCardTitle(this, "推送记录与日志"));
-        pushLogStatsText = UiStyle.createSubtleText(this, "");
-        LinearLayout.LayoutParams lslp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lslp.setMargins(0, dp(2), 0, dp(8));
-        logCard.addView(pushLogStatsText, lslp);
-
-        pushLogPreviewBox = new LinearLayout(this);
-        pushLogPreviewBox.setOrientation(LinearLayout.VERTICAL);
-        logCard.addView(pushLogPreviewBox, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        LinearLayout logBtnRow = new LinearLayout(this);
-        logBtnRow.setOrientation(LinearLayout.HORIZONTAL);
-        Button viewAllLogBtn = UiStyle.createPrimaryButton(this, "查看全部推送日志");
-        viewAllLogBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                showPushLogDialog();
-            }
-        });
-        LinearLayout.LayoutParams lb1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.5f);
-        lb1.setMargins(0, 0, dp(8), 0);
-        logBtnRow.addView(viewAllLogBtn, lb1);
-
-        Button refreshLogBtn = UiStyle.createTonalButton(this, "刷新");
-        refreshLogBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                refreshPushLogPreview();
-                Toast.makeText(SetupActivity.this, "推送日志已刷新", Toast.LENGTH_SHORT).show();
-            }
-        });
-        logBtnRow.addView(refreshLogBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.8f));
-
-        LinearLayout.LayoutParams lbrLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lbrLp.setMargins(0, dp(10), 0, 0);
-        logCard.addView(logBtnRow, lbrLp);
-        root.addView(logCard, UiStyle.cardParams(this));
-
+        applyPushModuleSelection(selectedPushModule);
         refreshPushLogPreview();
         return root;
+    }
+
+    private void applyPushModuleSelection(String moduleKey) {
+        selectedPushModule = pushModuleCards.containsKey(moduleKey) ? moduleKey : "daily";
+        styleSegmentButtons(pushModuleBtns, selectedPushModule);
+        for (Map.Entry<String, LinearLayout> e : pushModuleCards.entrySet()) {
+            e.getValue().setVisibility(e.getKey().equals(selectedPushModule) ? View.VISIBLE : View.GONE);
+        }
     }
 
     private void applyCameraPushModeSelection(String mode) {
@@ -2786,25 +2888,30 @@ public final class SetupActivity extends Activity {
     }
 
     private void refreshPushLogPreview() {
-        if (pushLogStatsText == null || pushLogPreviewBox == null) return;
-        pushLogStatsText.setText(PushLogStore.formatStatsLine(this));
-        pushLogPreviewBox.removeAllViews();
-        List<PushLogStore.Entry> all = PushLogStore.list(this);
-        if (all.isEmpty()) {
-            TextView empty = UiStyle.createSubtleText(this, "还没有推送历史，执行一次同步或提炼后即可在此查看明细。");
-            empty.setPadding(dp(10), dp(10), dp(10), dp(10));
-            empty.setBackground(UiStyle.rounded(this, UiStyle.BG_SUBTLE, UiStyle.HAIRLINE, 1, 10));
-            pushLogPreviewBox.addView(empty, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            return;
+        AppConfig cfg = AppConfig.get(this);
+        if (pushGlobalChannelText != null) {
+            List<String> active = new ArrayList<String>();
+            if (cfg.allowLanSync() && cfg.hasDesktopApi()) active.add("局域网直连");
+            if (cfg.allowCloudSync() && cfg.hasWebdav()) active.add("坚果云 WebDAV");
+            if (cfg.isWebhookEnabled() && !cfg.getWebhookUrl().isEmpty()) active.add("Webhook");
+            if (active.isEmpty()) {
+                pushGlobalChannelText.setText("尚未连通同步通道（点击前往配置）");
+                pushGlobalChannelText.setTextColor(UiStyle.WARN_TEXT);
+            } else {
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < active.size(); i++) {
+                    if (i > 0) sb.append(" · ");
+                    sb.append(active.get(i));
+                }
+                pushGlobalChannelText.setText(sb.toString());
+                pushGlobalChannelText.setTextColor(UiStyle.OK_TEXT);
+            }
         }
-        int limit = Math.min(3, all.size());
-        for (int i = 0; i < limit; i++) {
-            LinearLayout row = buildPushLogItemView(all.get(i));
-            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            if (i > 0) rlp.setMargins(0, dp(6), 0, 0);
-            pushLogPreviewBox.addView(row, rlp);
+        if (webhookConfigPanel != null && webhookEnableSwitch != null) {
+            webhookConfigPanel.setVisibility(webhookEnableSwitch.isChecked() ? View.VISIBLE : View.GONE);
+        }
+        if (pushLogStatsText != null) {
+            pushLogStatsText.setText(PushLogStore.formatStatsLine(this));
         }
     }
 

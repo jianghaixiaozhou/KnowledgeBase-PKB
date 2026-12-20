@@ -282,7 +282,7 @@ void runTransferSession(
                 if (eq <= 0) continue;
                 String k = tok.substring(0, eq);
                 int v = tok.substring(eq + 1).toInt();
-                if (k == "interval_sec" && v >= 30 && v <= 3600) {
+                if (k == "interval_sec" && v >= 15 && v <= 3600) {
                     cfg.intervalSec = static_cast<uint16_t>(v);
                     changed = true;
                 } else if (k == "batch_n" && v >= 1 && v <= 40) {

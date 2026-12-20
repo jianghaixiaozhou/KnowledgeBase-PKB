@@ -1773,7 +1773,7 @@ final class AppConfig {
     }
 
     int getCamCfgIntervalSec() {
-        return Math.max(30, Math.min(3600, prefs.getInt(KEY_CAM_CFG_INTERVAL_SEC, 120)));
+        return Math.max(15, Math.min(3600, prefs.getInt(KEY_CAM_CFG_INTERVAL_SEC, 120)));
     }
 
     int getCamCfgBatchSize() {
@@ -1813,7 +1813,7 @@ final class AppConfig {
             boolean ledStealth,
             boolean markPending) {
         prefs.edit()
-                .putInt(KEY_CAM_CFG_INTERVAL_SEC, Math.max(30, Math.min(3600, intervalSec)))
+                .putInt(KEY_CAM_CFG_INTERVAL_SEC, Math.max(15, Math.min(3600, intervalSec)))
                 .putInt(KEY_CAM_CFG_BATCH_SIZE, Math.max(1, Math.min(40, batchSize)))
                 .putInt(KEY_CAM_CFG_FRAME_SIZE, Math.max(0, Math.min(2, frameSize)))
                 .putInt(KEY_CAM_CFG_JPEG_QUALITY, Math.max(10, Math.min(30, jpegQuality)))

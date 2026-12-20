@@ -52,8 +52,63 @@ void sleepSafely(uint16_t seconds) {
     TimerCAM.Power.timerSleep(seconds);
 }
 
-bool captureAndMaybeQueue(const CamConfig& cfg, bool forceSave, uint32_t epochUtc, bool& savedOut) {
+bool tryFlushStorageBeforeSave(
+    const CamConfig& cfg,
+    int16_t batMv,
+    bool isRtcWake,
+    bool& btAttempted,
+    bool& wifiAttempted,
+    bool& anyUploaded) {
+    if (PhotoQueue::count() == 0) return false;
+    Serial.printf("[Storage] Queue near full (free=%u KB, used=%u%%) -> flushing before eviction\n",
+                  (unsigned)(PhotoQueue::freeBytes() / 1024), (unsigned)PhotoQueue::usedPercent());
+    bool uploaded = false;
+    if (cfg.btEnabled && ConfigStore::hasBoundPhoneBt(cfg) && !btAttempted) {
+        btAttempted = true;
+        BtSyncReport btRep = BtSync::pushToBoundPhone(cfg, batMv);
+        Serial.printf("[BT-FullFlush] connected=%d mac=%s uploaded=%u failed=%u rem=%u err=%s\n",
+                      btRep.btConnected ? 1 : 0, cfg.phoneBtMac.c_str(),
+                      (unsigned)btRep.uploaded, (unsigned)btRep.failed,
+                      (unsigned)btRep.remaining, btRep.lastError.c_str());
+        if (btRep.uploaded > 0) {
+            uploaded = true;
+            anyUploaded = true;
+            if (!cfg.ledStealth || !isRtcWake) {
+                blinkLed(2, 130, 100, 255);
+            }
+        }
+    }
+    if (PhotoQueue::isNearFull(0) && PhotoQueue::count() > 0 && ConfigStore::hasAnyWifi(cfg) && !wifiAttempted) {
+        wifiAttempted = true;
+        SyncReport rep = SyncClient::syncQueue(cfg, batMv);
+        Serial.printf("[WiFi-FullFlush] wifi=%d ssid=%s uploaded=%u failed=%u rem=%u err=%s\n",
+                      rep.wifiConnected ? 1 : 0, rep.connectedSsid.c_str(),
+                      (unsigned)rep.uploaded, (unsigned)rep.failed,
+                      (unsigned)rep.remaining, rep.lastError.c_str());
+        if (rep.uploaded > 0) {
+            uploaded = true;
+            anyUploaded = true;
+            if (!cfg.ledStealth || !isRtcWake) {
+                blinkLed(2, 120, 90, 255);
+            }
+        }
+    }
+    return uploaded;
+}
+
+bool captureAndMaybeQueue(
+    const CamConfig& cfg,
+    bool forceSave,
+    bool isRtcWake,
+    int16_t batMv,
+    uint32_t epochUtc,
+    bool& savedOut,
+    bool& storagePressureOut,
+    bool& btAttemptedOut,
+    bool& wifiAttemptedOut,
+    bool& anyUploadedOut) {
     savedOut = false;
+    storagePressureOut = false;
     if (!TimerCAM.Camera.begin()) {
         Serial.println("[Cam] Camera init failed");
         return false;
@@ -97,6 +152,37 @@ bool captureAndMaybeQueue(const CamConfig& cfg, bool forceSave, uint32_t epochUt
             uint8_t dist = FrameDiff::distance(curFp, prevFp);
             Serial.printf("[Cam] Frame diff=%u (threshold=%u)\n", (unsigned)dist, (unsigned)cfg.diffThreshold);
             shouldSave = (dist >= cfg.diffThreshold);
+        }
+    }
+
+    if (shouldSave && (PhotoQueue::wouldEvict(jpgLen) || PhotoQueue::isNearFull(jpgLen)) && PhotoQueue::count() > 0) {
+        storagePressureOut = true;
+        // If LittleFS would have to evict older photos, copy the new JPEG into PSRAM, shut down
+        // camera DMA first (prevents DRAM/brownout spikes during BT TX), flush via BT, then save.
+        if (PhotoQueue::wouldEvict(jpgLen)) {
+            uint8_t* heldBuf = static_cast<uint8_t*>(ps_malloc(jpgLen));
+            if (!heldBuf) heldBuf = static_cast<uint8_t*>(malloc(jpgLen));
+            if (heldBuf) {
+                memcpy(heldBuf, jpgData, jpgLen);
+                TimerCAM.Camera.free();
+                TimerCAM.Camera.deinit();
+
+                tryFlushStorageBeforeSave(cfg, batMv, isRtcWake, btAttemptedOut, wifiAttemptedOut, anyUploadedOut);
+
+                uint32_t seq = ConfigStore::bumpSeq();
+                String savedPath;
+                if (PhotoQueue::enqueue(heldBuf, jpgLen, seq, epochUtc, savedPath)) {
+                    savedOut = true;
+                    if (fpOk) FrameDiff::saveLast(curFp);
+                    Serial.printf("[Cam] Saved %s after pre-eviction flush (queued=%u, free=%u KB)\n",
+                                  savedPath.c_str(), (unsigned)PhotoQueue::count(),
+                                  (unsigned)(PhotoQueue::freeBytes() / 1024));
+                } else {
+                    Serial.println("[Cam] Queue enqueue failed after flush");
+                }
+                free(heldBuf);
+                return true;
+            }
         }
     }
 
@@ -177,7 +263,13 @@ void setup() {
     // 4. Capture photo (manual button press forces save; scheduled RTC wake applies frame-diff dedup).
     const uint32_t epochUtc = SyncClient::readRtcEpochUtc();
     bool savedPhoto = false;
-    captureAndMaybeQueue(cfg, !isRtcWake, epochUtc, savedPhoto);
+    bool storagePressure = false;
+    bool btAttempted = false;
+    bool wifiAttempted = false;
+    bool anyUploaded = false;
+    captureAndMaybeQueue(
+        cfg, !isRtcWake, isRtcWake, batMv, epochUtc,
+        savedPhoto, storagePressure, btAttempted, wifiAttempted, anyUploaded);
 
     if (savedPhoto && !cfg.ledStealth && isRtcWake) {
         blinkLed(1, 90, 0, 180);
@@ -186,32 +278,44 @@ void setup() {
     // 5. Zero-Hotspot Bluetooth First -> Optional Wi-Fi Fallback:
     const size_t qCount = PhotoQueue::count();
     const bool isCharging = (batMv >= kUsbChargingMv);
+    const bool storageNearFull = PhotoQueue::isNearFull(0) || storagePressure;
     const bool batchDue =
         (qCount >= cfg.syncBatchSize) && (((qCount - cfg.syncBatchSize) % 3) == 0);
     const bool shouldTrySync =
-        (qCount > 0) && (!isRtcWake || isCharging || batchDue || epochUtc == 0);
+        (qCount > 0) && (!isRtcWake || isCharging || storageNearFull || batchDue || epochUtc == 0);
 
-    if (cfg.btEnabled) {
+    if (cfg.btEnabled && !btAttempted) {
         if (!ConfigStore::hasBoundPhoneBt(cfg)) {
-            // Unbound camera: open 60s discoverable Bluetooth Server window whenever on USB or button-pressed
-            if (!isRtcWake || isCharging) {
-                BtSyncReport btBind = BtSync::waitForPhoneBindingOrPull(cfg, batMv, 60000);
+            // Unbound camera: open 60s discoverable Bluetooth Server window whenever on USB, button-pressed, or storage full
+            if (!isRtcWake || isCharging || storageNearFull) {
+                btAttempted = true;
+                BtSyncReport btBind = BtSync::waitForPhoneBindingOrPull(cfg, batMv, storageNearFull && isRtcWake ? 25000 : 60000);
                 Serial.printf("[BT-Bind] connected=%d newlyBound=%d mac=%s uploaded=%u rem=%u err=%s\n",
                               btBind.btConnected ? 1 : 0, btBind.newlyBound ? 1 : 0,
                               btBind.boundMac.c_str(), (unsigned)btBind.uploaded,
                               (unsigned)btBind.remaining, btBind.lastError.c_str());
                 if (btBind.btConnected) {
+                    if (btBind.uploaded > 0) anyUploaded = true;
                     blinkLed(btBind.newlyBound ? 3 : 2, 130, 100, 255);
                 }
             }
         } else if (shouldTrySync) {
+            btAttempted = true;
+            if (storageNearFull) {
+                Serial.printf("[BT-Sync] Storage near full (queued=%u, free=%u KB, used=%u%%) -> auto syncing via Bluetooth\n",
+                              (unsigned)qCount, (unsigned)(PhotoQueue::freeBytes() / 1024),
+                              (unsigned)PhotoQueue::usedPercent());
+            }
             BtSyncReport btRep = BtSync::pushToBoundPhone(cfg, batMv);
             Serial.printf("[BT-Sync] connected=%d mac=%s uploaded=%u failed=%u rem=%u err=%s\n",
                           btRep.btConnected ? 1 : 0, cfg.phoneBtMac.c_str(),
                           (unsigned)btRep.uploaded, (unsigned)btRep.failed,
                           (unsigned)btRep.remaining, btRep.lastError.c_str());
-            if (btRep.uploaded > 0 && (!cfg.ledStealth || !isRtcWake)) {
-                blinkLed(2, 130, 100, 255);
+            if (btRep.uploaded > 0) {
+                anyUploaded = true;
+                if (!cfg.ledStealth || !isRtcWake) {
+                    blinkLed(2, 130, 100, 255);
+                }
             }
             // If user manually pressed the button and bound phone didn't answer, open 25s discoverable window
             // so user can re-bind a new phone or pull manually from ArkMind App.
@@ -222,6 +326,7 @@ void setup() {
                               (unsigned)btPull.uploaded, (unsigned)btPull.remaining,
                               btPull.lastError.c_str());
                 if (btPull.btConnected) {
+                    if (btPull.uploaded > 0) anyUploaded = true;
                     blinkLed(2, 130, 100, 255);
                 }
             }
@@ -229,19 +334,24 @@ void setup() {
     }
 
     // Fallback to configured Wi-Fi (Home/Office LAN or Hotspot) only if photos remain queued
-    if (shouldTrySync && PhotoQueue::count() > 0 && ConfigStore::hasAnyWifi(cfg)) {
+    if (shouldTrySync && !wifiAttempted && PhotoQueue::count() > 0 && ConfigStore::hasAnyWifi(cfg)) {
+        wifiAttempted = true;
         SyncReport rep = SyncClient::syncQueue(cfg, batMv);
         Serial.printf("[WiFi-Sync] done: wifi=%d ssid=%s relay=%d uploaded=%u failed=%u rem=%u err=%s\n",
                       rep.wifiConnected ? 1 : 0, rep.connectedSsid.c_str(), rep.usedRelay ? 1 : 0,
                       (unsigned)rep.uploaded, (unsigned)rep.failed, (unsigned)rep.remaining,
                       rep.lastError.c_str());
-        if (rep.uploaded > 0 && (!cfg.ledStealth || !isRtcWake)) {
-            blinkLed(2, 120, 90, 255);
+        if (rep.uploaded > 0) {
+            anyUploaded = true;
+            if (!cfg.ledStealth || !isRtcWake) {
+                blinkLed(2, 120, 90, 255);
+            }
         }
     }
 
     // 6. Sleep until next interval.
     ConfigStore::load(cfg);
+    (void)anyUploaded;
     sleepSafely(cfg.intervalSec);
 }
 

@@ -262,6 +262,7 @@ public final class SetupActivity extends Activity {
     private TextView visionRelayStatusText;
     private TextView visionPhotoStatsText;
     private TextView camRemoteCfgStatusText;
+    private TextView camFrameDescText;
     private final java.util.List<Button> visionRetentionButtons = new java.util.ArrayList<Button>();
     private final java.util.List<Button> camIntervalButtons = new java.util.ArrayList<Button>();
     private final java.util.List<Button> camBatchButtons = new java.util.ArrayList<Button>();
@@ -2215,6 +2216,18 @@ public final class SetupActivity extends Activity {
         busyLockButtons.add(visionBtBindBtn);
         dashCard.addView(visionBtBindBtn, btBtnLp);
 
+        Button camGuideBtn = UiStyle.createTonalButton(this, "按钮与指示灯使用说明");
+        LinearLayout.LayoutParams guideBtnLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        guideBtnLp.setMargins(0, dp(8), 0, 0);
+        camGuideBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showCameraUsageGuideDialog();
+            }
+        });
+        dashCard.addView(camGuideBtn, guideBtnLp);
+
         root.addView(dashCard, UiStyle.cardParams(this));
 
         // Card 2: Receiver Controls & Optional Security Token
@@ -2359,18 +2372,41 @@ public final class SetupActivity extends Activity {
         pendingCamQuality = initCfg.getCamCfgJpegQuality();
         pendingCamDiff = initCfg.getCamCfgDiffThreshold();
 
-        addCamOptionRow(hwCard, "定时抓拍间隔", camIntervalButtons,
-                new String[]{"60秒", "2分", "5分", "10分", "30分"},
-                new int[]{60, 120, 300, 600, 1800},
+        addCamOptionGrid(hwCard, "定时抓拍间隔", camIntervalButtons,
+                new String[]{"15秒", "30秒", "45秒", "60秒", "2分", "5分", "10分", "30分"},
+                new int[]{15, 30, 45, 60, 120, 300, 600, 1800},
+                4,
+                false,
                 new Runnable() { @Override public void run() { highlightCamCfgButtons(); } }, 1);
-        addCamOptionRow(hwCard, "攒批蓝牙传图张数（调大更省电、更少打扰）", camBatchButtons,
+        TextView intervalTip = UiStyle.createSubtleText(this,
+                "支持 15/30/45 秒高频抓拍（适合开会、看展）；140mAh 电池日常建议 60秒～2分钟更省电。");
+        LinearLayout.LayoutParams itlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        itlp.setMargins(0, dp(4), 0, 0);
+        hwCard.addView(intervalTip, itlp);
+
+        addCamOptionRow(hwCard, "攒批蓝牙传图张数（机身快存满会自动提前蓝牙传图）", camBatchButtons,
                 new String[]{"3张", "6张", "10张", "20张"},
                 new int[]{3, 6, 10, 20},
                 new Runnable() { @Override public void run() { highlightCamCfgButtons(); } }, 2);
-        addCamOptionRow(hwCard, "拍摄分辨率", camFrameButtons,
-                new String[]{"XGA", "SXGA", "UXGA"},
+
+        addCamOptionGrid(hwCard, "拍摄分辨率（清晰度 / 离线存图数量）", camFrameButtons,
+                new String[]{"省流\n1024×768", "均衡（推荐）\n1280×1024", "高清\n1600×1200"},
                 new int[]{0, 1, 2},
+                3,
+                true,
                 new Runnable() { @Override public void run() { highlightCamCfgButtons(); } }, 3);
+        camFrameDescText = new TextView(this);
+        camFrameDescText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        camFrameDescText.setTextColor(UiStyle.TEXT_SECONDARY);
+        camFrameDescText.setLineSpacing(dp(2), 1f);
+        camFrameDescText.setBackground(UiStyle.rounded(this, UiStyle.BG_SUBTLE, UiStyle.BORDER, 1, 8));
+        camFrameDescText.setPadding(dp(10), dp(8), dp(10), dp(8));
+        LinearLayout.LayoutParams fdlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        fdlp.setMargins(0, dp(6), 0, 0);
+        hwCard.addView(camFrameDescText, fdlp);
+
         addCamOptionRow(hwCard, "JPEG 画质", camQualityButtons,
                 new String[]{"高清", "标准", "省流"},
                 new int[]{12, 14, 20},
@@ -2430,36 +2466,72 @@ public final class SetupActivity extends Activity {
             final int[] values,
             final Runnable onSelect,
             final int fieldKind) {
+        addCamOptionGrid(parent, label, bucket, labels, values, labels.length, false, onSelect, fieldKind);
+    }
+
+    private void addCamOptionGrid(
+            LinearLayout parent,
+            String label,
+            final java.util.List<Button> bucket,
+            String[] labels,
+            final int[] values,
+            int columns,
+            boolean twoLine,
+            final Runnable onSelect,
+            final int fieldKind) {
         TextView tv = UiStyle.createSubtleText(this, label);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         tlp.setMargins(0, dp(8), 0, dp(4));
         parent.addView(tv, tlp);
 
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
         bucket.clear();
-        for (int i = 0; i < labels.length; i++) {
-            final int val = values[i];
-            Button btn = UiStyle.createChipButton(this, labels[i]);
-            btn.setTag(Integer.valueOf(val));
-            btn.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    if (fieldKind == 1) pendingCamIntervalSec = val;
-                    else if (fieldKind == 2) pendingCamBatchSize = val;
-                    else if (fieldKind == 3) pendingCamFrameSize = val;
-                    else if (fieldKind == 4) pendingCamQuality = val;
-                    else if (fieldKind == 5) pendingCamDiff = val;
-                    if (onSelect != null) onSelect.run();
+        int cols = Math.max(1, columns);
+        for (int start = 0; start < labels.length; start += cols) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rlp.setMargins(0, start == 0 ? 0 : dp(5), 0, 0);
+            for (int c = 0; c < cols; c++) {
+                int i = start + c;
+                if (i >= labels.length) {
+                    View spacer = new View(this);
+                    LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, 0, 1f);
+                    slp.setMargins(c == 0 ? 0 : dp(4), 0, 0, 0);
+                    row.addView(spacer, slp);
+                    continue;
                 }
-            });
-            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            blp.setMargins(i == 0 ? 0 : dp(4), 0, 0, 0);
-            row.addView(btn, blp);
-            bucket.add(btn);
+                final int val = values[i];
+                Button btn = UiStyle.createChipButton(this, labels[i]);
+                if (twoLine) {
+                    btn.setSingleLine(false);
+                    btn.setMaxLines(2);
+                    btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+                    btn.setGravity(Gravity.CENTER);
+                    btn.setPadding(dp(4), dp(6), dp(4), dp(6));
+                    btn.setLineSpacing(dp(1), 1f);
+                }
+                btn.setTag(Integer.valueOf(val));
+                btn.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        if (fieldKind == 1) pendingCamIntervalSec = val;
+                        else if (fieldKind == 2) pendingCamBatchSize = val;
+                        else if (fieldKind == 3) pendingCamFrameSize = val;
+                        else if (fieldKind == 4) pendingCamQuality = val;
+                        else if (fieldKind == 5) pendingCamDiff = val;
+                        if (onSelect != null) onSelect.run();
+                    }
+                });
+                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                blp.setMargins(c == 0 ? 0 : dp(4), 0, 0, 0);
+                row.addView(btn, blp);
+                bucket.add(btn);
+            }
+            parent.addView(row, rlp);
         }
-        parent.addView(row);
     }
 
     private void styleOptionChip(Button b, boolean selected) {
@@ -2488,6 +2560,100 @@ public final class SetupActivity extends Activity {
         for (Button b : camDiffButtons) {
             styleOptionChip(b, Integer.valueOf(pendingCamDiff).equals(b.getTag()));
         }
+        if (camFrameDescText != null) {
+            String p0 = (pendingCamFrameSize == 0 ? "▸ " : "  ")
+                    + "省流 (XGA 1024×768 · 约80万像素)：单张约40–65KB，机身离线约存30–48张；传图最快最省电，适合日常随手拍。";
+            String p1 = (pendingCamFrameSize == 1 ? "▸ " : "  ")
+                    + "均衡 (SXGA 1280×1024 · 约130万像素 · 推荐)：单张约70–105KB，离线约存18–28张；文字清晰度与续航最平衡。";
+            String p2 = (pendingCamFrameSize == 2 ? "▸ " : "  ")
+                    + "高清 (UXGA 1600×1200 · 约200万像素)：单张约110–160KB，离线约存12–18张；适合密字白板/PPT/书页，传图与满存触发更频。";
+            camFrameDescText.setText(p0 + "\n" + p1 + "\n" + p2);
+        }
+    }
+
+    private void showCameraUsageGuideDialog() {
+        LinearLayout card = UiStyle.createDialogCard(
+                this,
+                "随身相机 · 按钮与指示灯说明",
+                "M5Stack Timer Camera X 快速上手");
+        ScrollView sv = new ScrollView(this);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+
+        addGuideSection(body, "一、侧面按钮怎么用（整机唯一按键）",
+                "• 按住 1～1.5 秒松开（手动抓拍 + 立即蓝牙传图）\n"
+                        + "  电池休眠时是硬件彻底断电，轻点太短可能来不及上电。按住看到蓝灯亮 1 下后松手，相机会强制拍 1 张（跳过静止去重）并立刻连手机蓝牙传图；未绑定或连不上时会自动进入 25～60 秒慢闪配对窗口。\n\n"
+                        + "• 醒着期间再按第 2 下（进入网页配网）\n"
+                        + "  先按 1 下看到蓝灯闪 1 下醒来，趁 2～3 秒内再按 1 下，蓝灯转为规律慢闪，手机连热点 ArkMind-Cam-Setup 后打开 http://192.168.4.1 可配置 Wi-Fi 备用通道。\n\n"
+                        + "• 不用时怎么关机？\n"
+                        + "  没有传统关机键，拍完自动进入 2µA 断电休眠（几乎不耗电）。摘下扣放桌面或镜头朝下即可，全黑/静止画面会自动去重丢弃。");
+
+        addGuideSection(body, "二、正面蓝灯怎么亮（灯语对照）",
+                "• 平时完全不亮：正常工作中\n"
+                        + "  默认开启了「隐身模式」，定时自动抓拍和后台蓝牙传图时故意不闪灯避免尴尬。如需观察每次抓拍，可关闭下方隐身模式开关。\n\n"
+                        + "• 闪 1 下：收到按键唤醒，已完成抓拍并存入机身闪存。\n"
+                        + "• 连闪 2 下：照片已成功通过蓝牙（或 Wi-Fi）传到手机并清空机身缓存。\n"
+                        + "• 连闪 3 下：首次蓝牙绑定手机成功！\n"
+                        + "• 规律慢闪（约每 0.5 秒）：等待手机蓝牙绑定/手动拉取，或处于 ArkMind-Cam-Setup 网页配网热点模式。\n"
+                        + "• 连闪 5 下：机身存储异常，请插电脑 USB 检查。\n"
+                        + "• 按下去完全不亮：内置 140mAh 电池已没电触发低压保护，插 Type-C 充电即自动恢复并传图。");
+
+        addGuideSection(body, "三、什么时候会自动连手机蓝牙传图？",
+                "只要保持手机系统蓝牙开启（无需开个人热点），满足任一条件相机就会自动回连传图：\n"
+                        + "1. 攒够「攒批蓝牙传图张数」；\n"
+                        + "2. 机身存储接近存满（剩余 < 420KB 或占用 ≥ 75%）会自动提前蓝牙传图腾空间，避免旧图被覆盖；\n"
+                        + "3. 插上 Type-C 充电；\n"
+                        + "4. 手动按住侧键 1～1.5 秒；\n"
+                        + "5. 断电重启后尚未校准时钟。");
+
+        addGuideSection(body, "四、佩戴与小贴士",
+                "• 佩戴方向：镜头圆孔朝上、Type-C 充电口朝下，画面自动正立。\n"
+                        + "• 140mAh 电池续航：日常推荐 60秒～2分钟抓拍间隔；短间隔（15～45秒）适合短时会议/看展记录，建议配合充电宝或及时补电。");
+
+        sv.addView(body);
+        LinearLayout.LayoutParams svLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(400));
+        svLp.setMargins(0, dp(8), 0, dp(10));
+        card.addView(sv, svLp);
+
+        Button closeBtn = UiStyle.createPrimaryButton(this, "我知道了");
+        card.addView(closeBtn);
+        final AlertDialog dlg = UiStyle.showCardDialog(this, card);
+        closeBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dlg.dismiss();
+            }
+        });
+    }
+
+    private void addGuideSection(LinearLayout parent, String title, String content) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(UiStyle.rounded(this, UiStyle.BG_SUBTLE, UiStyle.BORDER, 1, 10));
+        box.setPadding(dp(12), dp(10), dp(12), dp(10));
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.setMargins(0, 0, 0, dp(10));
+
+        TextView tvTitle = new TextView(this);
+        tvTitle.setText(title);
+        tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        tvTitle.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        tvTitle.setTextColor(UiStyle.TEXT_PRIMARY);
+        box.addView(tvTitle);
+
+        TextView tvBody = new TextView(this);
+        tvBody.setText(content);
+        tvBody.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        tvBody.setTextColor(UiStyle.TEXT_SECONDARY);
+        tvBody.setLineSpacing(dp(2), 1.05f);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.setMargins(0, dp(6), 0, 0);
+        box.addView(tvBody, tlp);
+
+        parent.addView(box, blp);
     }
 
     private void refreshVisionPhotoAndCamCfgUi() {

@@ -6,7 +6,9 @@
 namespace {
 
 constexpr const char* kQueueDir = "/q";
-constexpr size_t kMinFreeHeadroom = 160 * 1024;  // Reserve 160KB headroom for LittleFS wear & temp files
+constexpr size_t kMinFreeHeadroom = 160 * 1024;    // Reserve 160KB headroom for LittleFS wear & temp files
+constexpr size_t kNearFullFreeBytes = 420 * 1024;  // Trigger automatic BT flush before storage fills up
+constexpr uint8_t kNearFullUsedPct = 75;
 
 bool parsePhotoMeta(const String& name, uint32_t& seqOut, uint32_t& epochOut) {
     if (!name.endsWith(".jpg")) return false;
@@ -42,6 +44,24 @@ size_t PhotoQueue::freeBytes() {
     size_t t = LittleFS.totalBytes();
     size_t u = LittleFS.usedBytes();
     return t > u ? (t - u) : 0;
+}
+
+uint8_t PhotoQueue::usedPercent() {
+    size_t t = LittleFS.totalBytes();
+    if (t == 0) return 0;
+    size_t u = LittleFS.usedBytes();
+    if (u >= t) return 100;
+    return static_cast<uint8_t>((u * 100ULL) / t);
+}
+
+bool PhotoQueue::wouldEvict(size_t jpgLen) {
+    return freeBytes() < (jpgLen + kMinFreeHeadroom);
+}
+
+bool PhotoQueue::isNearFull(size_t upcomingJpgLen) {
+    if (wouldEvict(upcomingJpgLen)) return true;
+    if (freeBytes() < kNearFullFreeBytes) return true;
+    return usedPercent() >= kNearFullUsedPct;
 }
 
 std::vector<QueuedPhoto> PhotoQueue::list() {

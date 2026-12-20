@@ -21,4 +21,7 @@ class PhotoQueue {
     static size_t freeBytes();
     static size_t totalBytes();
     static size_t usedBytes();
+    static uint8_t usedPercent();
+    static bool wouldEvict(size_t jpgLen);
+    static bool isNearFull(size_t upcomingJpgLen = 0);
 };

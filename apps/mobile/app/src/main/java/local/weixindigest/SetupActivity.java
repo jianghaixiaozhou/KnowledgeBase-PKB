@@ -2884,51 +2884,95 @@ public final class SetupActivity extends Activity {
                 "蓝牙无线升级相机固件",
                 "目标 v" + cfg.getPendingCamOtaVerName());
         final TextView msgTv = UiStyle.createSubtleText(
-                this, "请保持手机蓝牙开启并靠近相机（若相机休眠请按住侧键 1 秒唤醒看到蓝灯）...");
-        card.addView(msgTv);
+                this, "等待相机自动连入蓝牙…\n请按住相机侧键约 1 秒（看到蓝灯亮 1 下后松手），相机会在 2～3 秒内自动连上手机并开始无线升级（全程约 50～70 秒，期间请保持屏幕开启且勿断电）。");
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mlp.setMargins(0, dp(4), 0, dp(12));
+        card.addView(msgTv, mlp);
+
+        Button cancelBtn = UiStyle.createTonalButton(this, "取消等待");
+        card.addView(cancelBtn);
+
         final AlertDialog dlg = UiStyle.showCardDialog(this, card);
         dlg.setCancelable(false);
+        final java.util.concurrent.atomic.AtomicBoolean finished =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        final java.util.concurrent.atomic.AtomicBoolean transferStarted =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
 
-        new Thread(new Runnable() {
+        final Runnable finishUi = new Runnable() {
             @Override
             public void run() {
-                VisionBluetoothProtocol.OtaPayload payload = CameraFirmwareUpdater.loadPendingOtaPayload(
-                        SetupActivity.this,
-                        new VisionBluetoothProtocol.OtaProgressListener() {
+                VisionRelayService.disarmInteractiveOta();
+                if (!isFinishing() && !isDestroyed()) {
+                    try { dlg.dismiss(); } catch (Exception ignored) {}
+                    refreshVisionPhotoAndCamCfgUi();
+                    updateVisionRelayCardUi();
+                }
+            }
+        };
+
+        cancelBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                finished.set(true);
+                finishUi.run();
+                Toast.makeText(SetupActivity.this, "已取消本次升级等待", Toast.LENGTH_SHORT).show();
+            }
+        });
+
+        final VisionBluetoothProtocol.OtaPayload payload = CameraFirmwareUpdater.loadPendingOtaPayload(
+                SetupActivity.this,
+                new VisionBluetoothProtocol.OtaProgressListener() {
+                    @Override
+                    public void onOtaProgress(long written, long total, final String text) {
+                        transferStarted.set(true);
+                        runOnUiThread(new Runnable() {
                             @Override
-                            public void onOtaProgress(long written, long total, final String text) {
-                                runOnUiThread(new Runnable() {
-                                    @Override
-                                    public void run() {
-                                        msgTv.setText(text);
-                                    }
-                                });
+                            public void run() {
+                                if (!finished.get()) {
+                                    msgTv.setText(text);
+                                }
                             }
                         });
-                if (payload == null) {
-                    runOnUiThread(new Runnable() {
-                        @Override
-                        public void run() {
-                            dlg.dismiss();
-                            refreshCamOtaCardUi();
-                            Toast.makeText(SetupActivity.this, "本地缓存固件已失效，请重新下载", Toast.LENGTH_LONG).show();
-                        }
-                    });
-                    return;
-                }
-                final VisionBluetoothRelay.ConnectResult res =
-                        VisionRelayService.pushFirmwareOverBluetooth(SetupActivity.this, payload);
-                runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        dlg.dismiss();
-                        refreshVisionPhotoAndCamCfgUi();
-                        updateVisionRelayCardUi();
-                        Toast.makeText(SetupActivity.this, res.message, Toast.LENGTH_LONG).show();
                     }
                 });
+        if (payload == null) {
+            finished.set(true);
+            finishUi.run();
+            Toast.makeText(SetupActivity.this, "本地缓存固件已失效，请重新下载", Toast.LENGTH_LONG).show();
+            return;
+        }
+
+        // Arm passive Bluetooth receiver so a SINGLE button press (or next wake) upgrades seamlessly!
+        VisionRelayService.armInteractiveOta(
+                SetupActivity.this,
+                payload,
+                new VisionBluetoothRelay.OtaSessionCallback() {
+                    @Override
+                    public void onOtaFinished(final VisionBluetoothRelay.ConnectResult res) {
+                        if (!finished.compareAndSet(false, true)) return;
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                finishUi.run();
+                                Toast.makeText(SetupActivity.this, res.message, Toast.LENGTH_LONG).show();
+                            }
+                        });
+                    }
+                });
+
+        // Idle wait timeout guard (90s only if camera never started connecting/transferring)
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (transferStarted.get() || !finished.compareAndSet(false, true)) return;
+                finishUi.run();
+                Toast.makeText(SetupActivity.this,
+                        "等待超时（90 秒内未检测到相机蓝牙连接）：请确认相机有电并按住侧键 1 秒后再试",
+                        Toast.LENGTH_LONG).show();
             }
-        }, "cam-fw-ota").start();
+        }, 90000L);
     }
 
     private void confirmClearVisionPhotos() {

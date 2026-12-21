@@ -37,6 +37,35 @@ public final class VisionRelayService extends Service {
 
     private VisionRelayManager.RelayServer server;
     private VisionBluetoothRelay.BtAcceptServer btServer;
+    private static volatile VisionBluetoothRelay.ArmedOta sPendingOta;
+
+    static void armInteractiveOta(
+            Context ctx,
+            VisionBluetoothProtocol.OtaPayload payload,
+            VisionBluetoothRelay.OtaSessionCallback callback) {
+        final Context appCtx = ctx.getApplicationContext();
+        VisionBluetoothRelay.ArmedOta armed =
+                new VisionBluetoothRelay.ArmedOta(payload, callback, 95000L);
+        sPendingOta = armed;
+        if (!isRunning()) {
+            startRelay(appCtx);
+        }
+        // BtAcceptServer picks up sPendingOta on startup or immediately via instance ref
+        VisionRelayService inst = sInstance;
+        if (inst != null && inst.btServer != null) {
+            inst.btServer.armOta(armed);
+        }
+    }
+
+    static void disarmInteractiveOta() {
+        sPendingOta = null;
+        VisionRelayService inst = sInstance;
+        if (inst != null && inst.btServer != null) {
+            inst.btServer.disarmOta();
+        }
+    }
+
+    private static volatile VisionRelayService sInstance;
 
     static boolean isRunning() {
         return sRunning;
@@ -228,6 +257,7 @@ public final class VisionRelayService extends Service {
             }
         }
 
+        sInstance = this;
         if (btServer == null) {
             btServer = new VisionBluetoothRelay.BtAcceptServer(
                     appCtx,
@@ -242,6 +272,10 @@ public final class VisionRelayService extends Service {
                             notifyUiChanged();
                         }
                     });
+            VisionBluetoothRelay.ArmedOta waiting = sPendingOta;
+            if (waiting != null) {
+                btServer.armOta(waiting);
+            }
             btServer.start();
         }
 
@@ -270,6 +304,7 @@ public final class VisionRelayService extends Service {
 
     @Override
     public void onDestroy() {
+        sInstance = null;
         sRunning = false;
         sBtListening = false;
         if (btServer != null) {

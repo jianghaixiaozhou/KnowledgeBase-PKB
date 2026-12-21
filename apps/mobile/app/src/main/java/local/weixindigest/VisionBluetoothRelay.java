@@ -64,6 +64,35 @@ final class VisionBluetoothRelay {
         }
     }
 
+    interface OtaSessionCallback {
+        void onOtaFinished(ConnectResult result);
+    }
+
+    static final class ArmedOta {
+        final VisionBluetoothProtocol.OtaPayload payload;
+        final OtaSessionCallback callback;
+        final AtomicBoolean claimed = new AtomicBoolean(false);
+        final long expiresAtMs;
+
+        ArmedOta(
+                VisionBluetoothProtocol.OtaPayload payload,
+                OtaSessionCallback callback,
+                long ttlMs) {
+            this.payload = payload;
+            this.callback = callback;
+            this.expiresAtMs = System.currentTimeMillis() + ttlMs;
+        }
+
+        VisionBluetoothProtocol.OtaPayload tryClaim() {
+            if (System.currentTimeMillis() > expiresAtMs) return null;
+            return claimed.compareAndSet(false, true) ? payload : null;
+        }
+
+        boolean isExpired() {
+            return System.currentTimeMillis() > expiresAtMs;
+        }
+    }
+
     private VisionBluetoothRelay() {}
 
     static boolean hasConnectPermission(Context ctx) {
@@ -137,8 +166,17 @@ final class VisionBluetoothRelay {
         private final VisionRelayManager.OnPhotoReceivedListener photoListener;
         private final Runnable onSessionFinished;
         private final AtomicBoolean running = new AtomicBoolean(false);
+        private final AtomicReference<ArmedOta> armedOtaRef = new AtomicReference<ArmedOta>(null);
         private volatile BluetoothServerSocket serverSocket;
         private Thread acceptThread;
+
+        void armOta(ArmedOta ota) {
+            armedOtaRef.set(ota);
+        }
+
+        void disarmOta() {
+            armedOtaRef.set(null);
+        }
 
         BtAcceptServer(
                 Context ctx,
@@ -244,6 +282,12 @@ final class VisionBluetoothRelay {
                         String mac = dev != null ? dev.getAddress() : "";
                         String name = safeDeviceName(appCtx, dev);
                         AppConfig cfgLocal = AppConfig.get(appCtx);
+                        ArmedOta armed = armedOtaRef.get();
+                        VisionBluetoothProtocol.OtaPayload claimedOta =
+                                (armed != null) ? armed.tryClaim() : null;
+                        if (armed != null && armed.isExpired()) {
+                            armedOtaRef.compareAndSet(armed, null);
+                        }
                         VisionBluetoothProtocol.SessionSummary sum =
                                 VisionBluetoothProtocol.handleStreamSession(
                                         socket.getInputStream(),
@@ -251,11 +295,42 @@ final class VisionBluetoothRelay {
                                         queueDir,
                                         sharedToken,
                                         photoListener,
-                                        cfgLocal.buildPendingCamConfigCommand());
+                                        cfgLocal.buildPendingCamConfigCommand(),
+                                        claimedOta);
                         if (sum.configApplied) {
                             cfgLocal.markCamConfigSynced();
                         }
-                        if (sum.ok || sum.receivedCount > 0) {
+                        if (claimedOta != null) {
+                            armedOtaRef.compareAndSet(armed, null);
+                            if (sum.otaApplied) {
+                                cfgLocal.clearPendingCamOta();
+                            }
+                            if (sum.ok || sum.receivedCount > 0) {
+                                recordBoundCamera(appCtx, mac, name, sum);
+                            }
+                            String otaMsg;
+                            boolean otaOk;
+                            if (sum.otaApplied) {
+                                otaOk = true;
+                                otaMsg = "固件升级成功！相机正在重启切换到新版本 v" + claimedOta.targetVersionName;
+                            } else if (!sum.otaError.isEmpty()) {
+                                otaOk = false;
+                                otaMsg = sum.otaError;
+                            } else {
+                                otaOk = true;
+                                otaMsg = "相机已是目标固件 v" + claimedOta.targetVersionName;
+                            }
+                            cfgLocal.setVisionRelayLastStatus(otaMsg);
+                            if (armed.callback != null) {
+                                armed.callback.onOtaFinished(new ConnectResult(
+                                        otaOk,
+                                        !sum.cameraName.isEmpty() ? sum.cameraName : name,
+                                        mac,
+                                        sum.receivedCount,
+                                        sum.batteryMv,
+                                        otaMsg));
+                            }
+                        } else if (sum.ok || sum.receivedCount > 0) {
                             recordBoundCamera(appCtx, mac, name, sum);
                             int pct = (sum.telemetry != null && sum.telemetry.batteryPct >= 0)
                                     ? sum.telemetry.batteryPct
@@ -485,6 +560,10 @@ final class VisionBluetoothRelay {
 
         if (socket == null) {
             String msg = lastErr != null && lastErr.getMessage() != null ? lastErr.getMessage() : "未响应";
+            if (msg.contains("read failed") || msg.contains("timeout") || msg.contains("closed")) {
+                msg = "未连上相机（相机可能正在深度休眠）：请按 1 下侧键看到蓝灯闪 1 下后等待自动连入，或 2 秒内再按第 2 下进 60 秒慢闪窗口";
+                return new ConnectResult(false, name, mac, 0, 0, msg);
+            }
             return new ConnectResult(false, name, mac, 0, 0, "连接相机失败：" + msg);
         }
 

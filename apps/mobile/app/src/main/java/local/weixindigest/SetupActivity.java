@@ -263,6 +263,9 @@ public final class SetupActivity extends Activity {
     private TextView visionPhotoStatsText;
     private TextView camRemoteCfgStatusText;
     private TextView camFrameDescText;
+    private TextView camOtaStatusText;
+    private Button camOtaCheckBtn;
+    private Button camOtaFlashBtn;
     private final java.util.List<Button> visionRetentionButtons = new java.util.ArrayList<Button>();
     private final java.util.List<Button> camIntervalButtons = new java.util.ArrayList<Button>();
     private final java.util.List<Button> camBatchButtons = new java.util.ArrayList<Button>();
@@ -2454,6 +2457,47 @@ public final class SetupActivity extends Activity {
         hwCard.addView(saveHwBtn);
         root.addView(hwCard, UiStyle.cardParams(this));
 
+        // Card 5: Camera Firmware Bluetooth OTA Upgrade (Scheme B dual-partition)
+        LinearLayout otaCard = UiStyle.createCard(this);
+        otaCard.addView(UiStyle.createCardTitle(this, "相机固件无线升级（蓝牙 OTA）"));
+        TextView otaTip = UiStyle.createSubtleText(this,
+                "纯蓝牙双分区安全升级（升级中断自动保留旧固件，约 50～70 秒）。升级前请确保相机插电或电量 ≥ 40%。");
+        LinearLayout.LayoutParams otlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        otlp.setMargins(0, dp(4), 0, dp(6));
+        otaCard.addView(otaTip, otlp);
+
+        camOtaStatusText = UiStyle.createSubtleText(this, "");
+        LinearLayout.LayoutParams oslp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        oslp.setMargins(0, 0, 0, dp(10));
+        otaCard.addView(camOtaStatusText, oslp);
+
+        LinearLayout otaBtnRow = new LinearLayout(this);
+        otaBtnRow.setOrientation(LinearLayout.HORIZONTAL);
+        camOtaCheckBtn = UiStyle.createTonalButton(this, "检查最新固件");
+        camOtaCheckBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                runCheckCamFirmware();
+            }
+        });
+        camOtaFlashBtn = UiStyle.createPrimaryButton(this, "立即蓝牙升级");
+        camOtaFlashBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                runPushCamFirmwareNow();
+            }
+        });
+        LinearLayout.LayoutParams ob1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        ob1.setMargins(0, 0, dp(6), 0);
+        LinearLayout.LayoutParams ob2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        ob2.setMargins(dp(6), 0, 0, 0);
+        otaBtnRow.addView(camOtaCheckBtn, ob1);
+        otaBtnRow.addView(camOtaFlashBtn, ob2);
+        otaCard.addView(otaBtnRow);
+        root.addView(otaCard, UiStyle.cardParams(this));
+
         refreshVisionPhotoAndCamCfgUi();
         return root;
     }
@@ -2562,11 +2606,11 @@ public final class SetupActivity extends Activity {
         }
         if (camFrameDescText != null) {
             String p0 = (pendingCamFrameSize == 0 ? "▸ " : "  ")
-                    + "省流 (XGA 1024×768 · 约80万像素)：单张约40–65KB，机身离线约存30–48张；传图最快最省电，适合日常随手拍。";
+                    + "省流 (XGA 1024×768 · 约80万像素)：单张约40–65KB，双分区闪存离线约存15–22张；传图最快最省电，适合日常随手拍。";
             String p1 = (pendingCamFrameSize == 1 ? "▸ " : "  ")
-                    + "均衡 (SXGA 1280×1024 · 约130万像素 · 推荐)：单张约70–105KB，离线约存18–28张；文字清晰度与续航最平衡。";
+                    + "均衡 (SXGA 1280×1024 · 约130万像素 · 推荐)：单张约70–105KB，离线约存9–14张；文字清晰度与续航最平衡。";
             String p2 = (pendingCamFrameSize == 2 ? "▸ " : "  ")
-                    + "高清 (UXGA 1600×1200 · 约200万像素)：单张约110–160KB，离线约存12–18张；适合密字白板/PPT/书页，传图与满存触发更频。";
+                    + "高清 (UXGA 1600×1200 · 约200万像素)：单张约110–160KB，离线约存6–9张；适合密字白板/PPT/书页，传图与满存触发更频。";
             camFrameDescText.setText(p0 + "\n" + p1 + "\n" + p2);
         }
     }
@@ -2575,7 +2619,7 @@ public final class SetupActivity extends Activity {
         LinearLayout card = UiStyle.createDialogCard(
                 this,
                 "随身相机 · 按钮与指示灯说明",
-                "M5Stack Timer Camera X 快速上手");
+                "M5Stack Timer Camera X · 纯蓝牙双分区版");
         ScrollView sv = new ScrollView(this);
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
@@ -2583,8 +2627,8 @@ public final class SetupActivity extends Activity {
         addGuideSection(body, "一、侧面按钮怎么用（整机唯一按键）",
                 "• 按住 1～1.5 秒松开（手动抓拍 + 立即蓝牙传图）\n"
                         + "  电池休眠时是硬件彻底断电，轻点太短可能来不及上电。按住看到蓝灯亮 1 下后松手，相机会强制拍 1 张（跳过静止去重）并立刻连手机蓝牙传图；未绑定或连不上时会自动进入 25～60 秒慢闪配对窗口。\n\n"
-                        + "• 醒着期间再按第 2 下（进入网页配网）\n"
-                        + "  先按 1 下看到蓝灯闪 1 下醒来，趁 2～3 秒内再按 1 下，蓝灯转为规律慢闪，手机连热点 ArkMind-Cam-Setup 后打开 http://192.168.4.1 可配置 Wi-Fi 备用通道。\n\n"
+                        + "• 醒着期间再按第 2 下（蓝牙配对 / 固件升级窗口）\n"
+                        + "  先按 1 下看到蓝灯闪 1 下醒来，趁 2～3 秒内再按 1 下，蓝灯转为规律慢闪 60 秒，可在手机 App 一键重新绑定手机或蓝牙升级固件。\n\n"
                         + "• 不用时怎么关机？\n"
                         + "  没有传统关机键，拍完自动进入 2µA 断电休眠（几乎不耗电）。摘下扣放桌面或镜头朝下即可，全黑/静止画面会自动去重丢弃。");
 
@@ -2592,23 +2636,25 @@ public final class SetupActivity extends Activity {
                 "• 平时完全不亮：正常工作中\n"
                         + "  默认开启了「隐身模式」，定时自动抓拍和后台蓝牙传图时故意不闪灯避免尴尬。如需观察每次抓拍，可关闭下方隐身模式开关。\n\n"
                         + "• 闪 1 下：收到按键唤醒，已完成抓拍并存入机身闪存。\n"
-                        + "• 连闪 2 下：照片已成功通过蓝牙（或 Wi-Fi）传到手机并清空机身缓存。\n"
+                        + "• 连闪 2 下：照片已成功通过蓝牙传到手机并清空机身缓存。\n"
                         + "• 连闪 3 下：首次蓝牙绑定手机成功！\n"
-                        + "• 规律慢闪（约每 0.5 秒）：等待手机蓝牙绑定/手动拉取，或处于 ArkMind-Cam-Setup 网页配网热点模式。\n"
+                        + "• 规律慢闪（约每 0.4 秒）：等待手机蓝牙绑定、手动拉取或固件升级。\n"
+                        + "• 快速交替闪烁：正在通过蓝牙无线写入新固件，请勿断电！\n"
+                        + "• 连闪 4 下：固件校验成功，正在自动重启切换到新版本！\n"
                         + "• 连闪 5 下：机身存储异常，请插电脑 USB 检查。\n"
                         + "• 按下去完全不亮：内置 140mAh 电池已没电触发低压保护，插 Type-C 充电即自动恢复并传图。");
 
         addGuideSection(body, "三、什么时候会自动连手机蓝牙传图？",
                 "只要保持手机系统蓝牙开启（无需开个人热点），满足任一条件相机就会自动回连传图：\n"
                         + "1. 攒够「攒批蓝牙传图张数」；\n"
-                        + "2. 机身存储接近存满（剩余 < 420KB 或占用 ≥ 75%）会自动提前蓝牙传图腾空间，避免旧图被覆盖；\n"
+                        + "2. 机身存储接近存满（剩余 < 300KB 或占用 ≥ 72%）会自动提前蓝牙传图腾空间，避免旧图被覆盖；\n"
                         + "3. 插上 Type-C 充电；\n"
                         + "4. 手动按住侧键 1～1.5 秒；\n"
                         + "5. 断电重启后尚未校准时钟。");
 
-        addGuideSection(body, "四、佩戴与小贴士",
+        addGuideSection(body, "四、佩戴与无线升级小贴士",
                 "• 佩戴方向：镜头圆孔朝上、Type-C 充电口朝下，画面自动正立。\n"
-                        + "• 140mAh 电池续航：日常推荐 60秒～2分钟抓拍间隔；短间隔（15～45秒）适合短时会议/看展记录，建议配合充电宝或及时补电。");
+                        + "• 手机蓝牙无线升级：当前为纯蓝牙双分区固件（约 1.1MB 离线存图空间），以后新固件直接在下方「检查最新固件 → 立即蓝牙升级」无线更新即可。");
 
         sv.addView(body);
         LinearLayout.LayoutParams svLp = new LinearLayout.LayoutParams(
@@ -2695,6 +2741,194 @@ public final class SetupActivity extends Activity {
             }
         }
         highlightCamCfgButtons();
+        refreshCamOtaCardUi();
+    }
+
+    private void refreshCamOtaCardUi() {
+        if (camOtaStatusText == null) return;
+        AppConfig cfg = AppConfig.get(this);
+        int fwCode = cfg.getVisionCamFwVerCode();
+        String fwName = cfg.getVisionCamFwVerName();
+        boolean otaOk = cfg.isVisionCamOtaSupported();
+        StringBuilder sb = new StringBuilder();
+        if (fwCode > 0) {
+            sb.append("当前相机固件：v").append(fwName.isEmpty() ? ("#" + fwCode) : fwName)
+                    .append("（Code ").append(fwCode).append("）")
+                    .append(otaOk ? " · 支持蓝牙无线升级" : " · 旧版单分区（需 USB 升一次）");
+        } else {
+            sb.append("当前相机固件：尚未上报版本（连一次蓝牙后自动识别）");
+        }
+        if (cfg.hasPendingCamOta()) {
+            sb.append("\n已缓存新固件：v").append(cfg.getPendingCamOtaVerName())
+                    .append("（Code ").append(cfg.getPendingCamOtaVerCode()).append("）· 可点击「立即蓝牙升级」");
+        }
+        camOtaStatusText.setText(sb.toString());
+        if (camOtaFlashBtn != null) {
+            camOtaFlashBtn.setEnabled(cfg.hasPendingCamOta());
+            camOtaFlashBtn.setAlpha(cfg.hasPendingCamOta() ? 1f : 0.55f);
+        }
+    }
+
+    private void runCheckCamFirmware() {
+        if (camOtaCheckBtn != null) camOtaCheckBtn.setEnabled(false);
+        Toast.makeText(this, "正在检查最新相机固件...", Toast.LENGTH_SHORT).show();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    final CameraFirmwareUpdater.CheckResult cr =
+                            CameraFirmwareUpdater.checkLatestFirmware(SetupActivity.this);
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (camOtaCheckBtn != null) camOtaCheckBtn.setEnabled(true);
+                            if (isFinishing() || isDestroyed()) return;
+                            String sizeStr = VisionBluetoothProtocol.formatBytesCompact(cr.info.sizeBytes);
+                            String body = cr.message
+                                    + "\n固件大小：" + sizeStr
+                                    + (cr.info.changelog.isEmpty() ? "" : ("\n\n说明：\n" + cr.info.changelog));
+                            AlertDialog.Builder b = new AlertDialog.Builder(SetupActivity.this)
+                                    .setTitle("相机固件检查")
+                                    .setMessage(body)
+                                    .setNegativeButton("关闭", null);
+                            b.setPositiveButton(cr.hasUpdate ? "下载新固件" : "仍下载缓存",
+                                    new DialogInterface.OnClickListener() {
+                                        @Override
+                                        public void onClick(DialogInterface dialog, int which) {
+                                            runDownloadCamFirmware(cr.info);
+                                        }
+                                    });
+                            b.show();
+                        }
+                    });
+                } catch (final Exception ex) {
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (camOtaCheckBtn != null) camOtaCheckBtn.setEnabled(true);
+                            if (isFinishing() || isDestroyed()) return;
+                            Toast.makeText(SetupActivity.this,
+                                    "检查失败：" + ex.getMessage(), Toast.LENGTH_LONG).show();
+                        }
+                    });
+                }
+            }
+        }, "cam-fw-check").start();
+    }
+
+    private void runDownloadCamFirmware(final CameraFirmwareUpdater.FirmwareInfo info) {
+        LinearLayout card = UiStyle.createDialogCard(this, "下载相机固件", "v" + info.versionName);
+        final TextView msgTv = UiStyle.createSubtleText(this, "正在从 GitHub 下载并校验 MD5 / SHA-256...");
+        card.addView(msgTv);
+        final AlertDialog dlg = UiStyle.showCardDialog(this, card);
+        dlg.setCancelable(false);
+
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    CameraFirmwareUpdater.downloadAndStageFirmware(
+                            SetupActivity.this,
+                            info,
+                            new WebDavClient.ProgressListener() {
+                                @Override
+                                public void onProgress(final long done, final long total) {
+                                    runOnUiThread(new Runnable() {
+                                        @Override
+                                        public void run() {
+                                            if (total > 0) {
+                                                int pct = (int) Math.min(100, done * 100L / total);
+                                                msgTv.setText("下载中 " + pct + "% ("
+                                                        + VisionBluetoothProtocol.formatBytesCompact(done)
+                                                        + " / " + VisionBluetoothProtocol.formatBytesCompact(total) + ")");
+                                            }
+                                        }
+                                    });
+                                }
+                            });
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            dlg.dismiss();
+                            refreshCamOtaCardUi();
+                            Toast.makeText(SetupActivity.this,
+                                    "固件校验通过！唤醒相机（或插电）后点「立即蓝牙升级」", Toast.LENGTH_LONG).show();
+                        }
+                    });
+                } catch (final Exception ex) {
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            dlg.dismiss();
+                            Toast.makeText(SetupActivity.this,
+                                    "下载失败：" + ex.getMessage(), Toast.LENGTH_LONG).show();
+                        }
+                    });
+                }
+            }
+        }, "cam-fw-dl").start();
+    }
+
+    private void runPushCamFirmwareNow() {
+        if (!VisionBluetoothRelay.hasScanPermission(this)) {
+            requestPermissions(VisionBluetoothRelay.requiredPermissions(), REQ_PERM_VISION_BT);
+            return;
+        }
+        AppConfig cfg = AppConfig.get(this);
+        if (!cfg.hasPendingCamOta()) {
+            Toast.makeText(this, "请先点击「检查最新固件」并下载固件", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        LinearLayout card = UiStyle.createDialogCard(
+                this,
+                "蓝牙无线升级相机固件",
+                "目标 v" + cfg.getPendingCamOtaVerName());
+        final TextView msgTv = UiStyle.createSubtleText(
+                this, "请保持手机蓝牙开启并靠近相机（若相机休眠请按住侧键 1 秒唤醒看到蓝灯）...");
+        card.addView(msgTv);
+        final AlertDialog dlg = UiStyle.showCardDialog(this, card);
+        dlg.setCancelable(false);
+
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                VisionBluetoothProtocol.OtaPayload payload = CameraFirmwareUpdater.loadPendingOtaPayload(
+                        SetupActivity.this,
+                        new VisionBluetoothProtocol.OtaProgressListener() {
+                            @Override
+                            public void onOtaProgress(long written, long total, final String text) {
+                                runOnUiThread(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        msgTv.setText(text);
+                                    }
+                                });
+                            }
+                        });
+                if (payload == null) {
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            dlg.dismiss();
+                            refreshCamOtaCardUi();
+                            Toast.makeText(SetupActivity.this, "本地缓存固件已失效，请重新下载", Toast.LENGTH_LONG).show();
+                        }
+                    });
+                    return;
+                }
+                final VisionBluetoothRelay.ConnectResult res =
+                        VisionRelayService.pushFirmwareOverBluetooth(SetupActivity.this, payload);
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        dlg.dismiss();
+                        refreshVisionPhotoAndCamCfgUi();
+                        updateVisionRelayCardUi();
+                        Toast.makeText(SetupActivity.this, res.message, Toast.LENGTH_LONG).show();
+                    }
+                });
+            }
+        }, "cam-fw-ota").start();
     }
 
     private void confirmClearVisionPhotos() {

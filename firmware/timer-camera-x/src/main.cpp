@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include <LittleFS.h>
 #include <M5TimerCAM.h>
+#include <esp_ota_ops.h>
 #include <esp_sleep.h>
 
 #include "bt_sync.h"
@@ -8,7 +9,6 @@
 #include "frame_diff.h"
 #include "photo_queue.h"
 #include "sync_client.h"
-#include "web_portal.h"
 
 namespace {
 
@@ -79,19 +79,7 @@ bool tryFlushStorageBeforeSave(
         }
     }
     if (PhotoQueue::isNearFull(0) && PhotoQueue::count() > 0 && ConfigStore::hasAnyWifi(cfg) && !wifiAttempted) {
-        wifiAttempted = true;
-        SyncReport rep = SyncClient::syncQueue(cfg, batMv);
-        Serial.printf("[WiFi-FullFlush] wifi=%d ssid=%s uploaded=%u failed=%u rem=%u err=%s\n",
-                      rep.wifiConnected ? 1 : 0, rep.connectedSsid.c_str(),
-                      (unsigned)rep.uploaded, (unsigned)rep.failed,
-                      (unsigned)rep.remaining, rep.lastError.c_str());
-        if (rep.uploaded > 0) {
-            uploaded = true;
-            anyUploaded = true;
-            if (!cfg.ledStealth || !isRtcWake) {
-                blinkLed(2, 120, 90, 255);
-            }
-        }
+        (void)wifiAttempted;
     }
     return uploaded;
 }
@@ -212,6 +200,7 @@ bool captureAndMaybeQueue(
 void setup() {
     // 1. Latch POWER_HOLD_PIN (GPIO33) HIGH immediately and initialize BM8563 RTC.
     TimerCAM.begin(true);
+    esp_ota_mark_app_valid_cancel_rollback();
 
     const bool isRtcWake = TimerCAM.Rtc.getIRQstatus();
     TimerCAM.Rtc.clearIRQ();
@@ -219,7 +208,10 @@ void setup() {
 
     const int16_t batMv = TimerCAM.Power.getBatteryVoltage();
     const int16_t batPct = TimerCAM.Power.getBatteryLevel();
-    Serial.printf("\n[ArkMindCam] Boot (rtcWake=%d, bat=%dmV/%d%%)\n",
+    const esp_partition_t* runningPart = esp_ota_get_running_partition();
+    Serial.printf("\n[ArkMindCam] Boot fw=%s(%d) slot=%s (rtcWake=%d, bat=%dmV/%d%%)\n",
+                  ARKMIND_FW_VER_NAME, ARKMIND_FW_VER_CODE,
+                  runningPart ? runningPart->label : "?",
                   isRtcWake ? 1 : 0, (int)batMv, (int)batPct);
 
     if (!PhotoQueue::begin()) {
@@ -231,14 +223,24 @@ void setup() {
 
     CamConfig cfg;
     ConfigStore::load(cfg);
+    // BT-only OTA build always keeps Bluetooth enabled.
+    cfg.btEnabled = true;
 
-    // 2. Enter Captive Portal if double-pressed side button OR neither BT nor Wi-Fi is enabled.
+    // 2. Double-press side button enters 60s discoverable Bluetooth pairing/OTA window.
     const bool doubleBootDetected = (!isRtcWake && LittleFS.exists(kBootPendingFlag));
-    if ((!cfg.btEnabled && !ConfigStore::hasAnyWifi(cfg)) || doubleBootDetected) {
+    if (doubleBootDetected) {
         if (LittleFS.exists(kBootPendingFlag)) LittleFS.remove(kBootPendingFlag);
-        Serial.println("[ArkMindCam] Entering Web Config Portal (ArkMind-Cam-Setup)...");
-        WebPortal::runBlocking(cfg);
-        ESP.restart();
+        Serial.println("[ArkMindCam] Double-press detected -> opening 60s BT pairing/OTA window...");
+        BtSyncReport btPair = BtSync::waitForPhoneBindingOrPull(cfg, batMv, 60000);
+        Serial.printf("[BT-Pair] connected=%d newlyBound=%d mac=%s uploaded=%u rem=%u err=%s\n",
+                      btPair.btConnected ? 1 : 0, btPair.newlyBound ? 1 : 0,
+                      btPair.boundMac.c_str(), (unsigned)btPair.uploaded,
+                      (unsigned)btPair.remaining, btPair.lastError.c_str());
+        if (btPair.btConnected) {
+            blinkLed(btPair.newlyBound ? 3 : 2, 130, 100, 255);
+        }
+        ConfigStore::load(cfg);
+        sleepSafely(cfg.intervalSec);
         return;
     }
 
@@ -333,24 +335,9 @@ void setup() {
         }
     }
 
-    // Fallback to configured Wi-Fi (Home/Office LAN or Hotspot) only if photos remain queued
-    if (shouldTrySync && !wifiAttempted && PhotoQueue::count() > 0 && ConfigStore::hasAnyWifi(cfg)) {
-        wifiAttempted = true;
-        SyncReport rep = SyncClient::syncQueue(cfg, batMv);
-        Serial.printf("[WiFi-Sync] done: wifi=%d ssid=%s relay=%d uploaded=%u failed=%u rem=%u err=%s\n",
-                      rep.wifiConnected ? 1 : 0, rep.connectedSsid.c_str(), rep.usedRelay ? 1 : 0,
-                      (unsigned)rep.uploaded, (unsigned)rep.failed, (unsigned)rep.remaining,
-                      rep.lastError.c_str());
-        if (rep.uploaded > 0) {
-            anyUploaded = true;
-            if (!cfg.ledStealth || !isRtcWake) {
-                blinkLed(2, 120, 90, 255);
-            }
-        }
-    }
-
     // 6. Sleep until next interval.
     ConfigStore::load(cfg);
+    (void)wifiAttempted;
     (void)anyUploaded;
     sleepSafely(cfg.intervalSec);
 }

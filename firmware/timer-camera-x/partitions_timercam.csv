@@ -1,8 +1,10 @@
-# Custom 4MB partition table for M5Stack Timer Camera X
-# Maximizes LittleFS (~2.1MB) so ~35-55 deduplicated SXGA/XGA JPEGs fit offline.
+# Dual-Partition Bluetooth OTA layout for M5Stack Timer Camera X (4MB Flash)
+# BT-only firmware ~1.23MB fits comfortably inside 1.375MB (0x160000) ota_0 & ota_1 slots,
+# preserving ~1.125MB LittleFS for offline photo buffering and identical NVS offset (0x9000).
 # Name,   Type, SubType, Offset,   Size,     Flags
 nvs,      data, nvs,     0x9000,   0x5000,
 otadata,  data, ota,     0xe000,   0x2000,
-app0,     app,  ota_0,   0x10000,  0x1C0000,
-spiffs,   data, spiffs,  0x1D0000, 0x220000,
+app0,     app,  ota_0,   0x10000,  0x160000,
+app1,     app,  ota_1,   0x170000, 0x160000,
+spiffs,   data, spiffs,  0x2D0000, 0x120000,
 coredump, data, coredump,0x3F0000, 0x10000,

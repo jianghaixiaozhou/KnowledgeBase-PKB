@@ -43,6 +43,9 @@ final class VisionBluetoothProtocol {
         final int totalCapturedCount;
         final int intervalSec;
         final int batchSize;
+        final int fwVerCode;
+        final String fwVerName;
+        final boolean otaSupported;
         final String chipId;
         final String cameraName;
 
@@ -58,6 +61,26 @@ final class VisionBluetoothProtocol {
                 int batchSize,
                 String chipId,
                 String cameraName) {
+            this(batteryMv, batteryPct, charging, fsUsedBytes, fsTotalBytes,
+                    camQueuedCount, totalCapturedCount, intervalSec, batchSize,
+                    0, "", false, chipId, cameraName);
+        }
+
+        CameraTelemetry(
+                int batteryMv,
+                int batteryPct,
+                boolean charging,
+                long fsUsedBytes,
+                long fsTotalBytes,
+                int camQueuedCount,
+                int totalCapturedCount,
+                int intervalSec,
+                int batchSize,
+                int fwVerCode,
+                String fwVerName,
+                boolean otaSupported,
+                String chipId,
+                String cameraName) {
             this.batteryMv = Math.max(0, batteryMv);
             this.batteryPct = (batteryPct >= 0 && batteryPct <= 100)
                     ? batteryPct
@@ -69,8 +92,36 @@ final class VisionBluetoothProtocol {
             this.totalCapturedCount = totalCapturedCount;
             this.intervalSec = intervalSec;
             this.batchSize = batchSize;
+            this.fwVerCode = Math.max(0, fwVerCode);
+            this.fwVerName = fwVerName == null ? "" : fwVerName;
+            this.otaSupported = otaSupported;
             this.chipId = chipId == null ? "" : chipId;
             this.cameraName = cameraName == null ? "" : cameraName;
+        }
+    }
+
+    interface OtaProgressListener {
+        void onOtaProgress(long writtenBytes, long totalBytes, String statusText);
+    }
+
+    static final class OtaPayload {
+        final byte[] firmwareBytes;
+        final String md5Hex;
+        final int targetVersionCode;
+        final String targetVersionName;
+        final OtaProgressListener listener;
+
+        OtaPayload(
+                byte[] firmwareBytes,
+                String md5Hex,
+                int targetVersionCode,
+                String targetVersionName,
+                OtaProgressListener listener) {
+            this.firmwareBytes = firmwareBytes;
+            this.md5Hex = md5Hex == null ? "" : md5Hex.trim().toLowerCase(Locale.ROOT);
+            this.targetVersionCode = targetVersionCode;
+            this.targetVersionName = targetVersionName == null ? "" : targetVersionName;
+            this.listener = listener;
         }
     }
 
@@ -84,6 +135,8 @@ final class VisionBluetoothProtocol {
         final CameraTelemetry telemetry;
         final String error;
         final boolean configApplied;
+        final boolean otaApplied;
+        final String otaError;
 
         SessionSummary(
                 boolean ok,
@@ -94,7 +147,7 @@ final class VisionBluetoothProtocol {
                 String cameraName,
                 CameraTelemetry telemetry,
                 String error) {
-            this(ok, receivedCount, reportedCount, batteryMv, chipId, cameraName, telemetry, error, false);
+            this(ok, receivedCount, reportedCount, batteryMv, chipId, cameraName, telemetry, error, false, false, "");
         }
 
         SessionSummary(
@@ -107,6 +160,21 @@ final class VisionBluetoothProtocol {
                 CameraTelemetry telemetry,
                 String error,
                 boolean configApplied) {
+            this(ok, receivedCount, reportedCount, batteryMv, chipId, cameraName, telemetry, error, configApplied, false, "");
+        }
+
+        SessionSummary(
+                boolean ok,
+                int receivedCount,
+                int reportedCount,
+                int batteryMv,
+                String chipId,
+                String cameraName,
+                CameraTelemetry telemetry,
+                String error,
+                boolean configApplied,
+                boolean otaApplied,
+                String otaError) {
             this.ok = ok;
             this.receivedCount = receivedCount;
             this.reportedCount = reportedCount;
@@ -116,6 +184,8 @@ final class VisionBluetoothProtocol {
             this.telemetry = telemetry;
             this.error = error == null ? "" : error;
             this.configApplied = configApplied;
+            this.otaApplied = otaApplied;
+            this.otaError = otaError == null ? "" : otaError;
         }
     }
 
@@ -172,6 +242,9 @@ final class VisionBluetoothProtocol {
         int totalCap = -1;
         int intervalSec = 0;
         int batchSize = 0;
+        int fwVerCode = 0;
+        String fwVerName = "";
+        boolean otaSupported = false;
         String chip = "";
         String name = "";
 
@@ -191,12 +264,16 @@ final class VisionBluetoothProtocol {
                 else if ("total_captured".equals(k)) totalCap = parseIntSafe(v, -1);
                 else if ("interval_sec".equals(k)) intervalSec = parseIntSafe(v, 0);
                 else if ("batch_n".equals(k)) batchSize = parseIntSafe(v, 0);
+                else if ("fw_ver".equals(k)) fwVerCode = parseIntSafe(v, 0);
+                else if ("fw_name".equals(k)) fwVerName = v;
+                else if ("ota".equals(k)) otaSupported = "1".equals(v) || "true".equalsIgnoreCase(v);
                 else if ("chip".equals(k)) chip = v;
                 else if ("name".equals(k)) name = v;
             }
         }
         return new CameraTelemetry(
-                batMv, batPct, charging, fsUsed, fsTotal, queued, totalCap, intervalSec, batchSize, chip, name);
+                batMv, batPct, charging, fsUsed, fsTotal, queued, totalCap,
+                intervalSec, batchSize, fwVerCode, fwVerName, otaSupported, chip, name);
     }
 
     static SessionSummary handleStreamSession(
@@ -215,6 +292,17 @@ final class VisionBluetoothProtocol {
             String sharedToken,
             VisionRelayManager.OnPhotoReceivedListener listener,
             String pendingConfigLine) {
+        return handleStreamSession(rawIn, rawOut, queueDir, sharedToken, listener, pendingConfigLine, null);
+    }
+
+    static SessionSummary handleStreamSession(
+            InputStream rawIn,
+            OutputStream rawOut,
+            File queueDir,
+            String sharedToken,
+            VisionRelayManager.OnPhotoReceivedListener listener,
+            String pendingConfigLine,
+            OtaPayload otaPayload) {
         BufferedInputStream in = (rawIn instanceof BufferedInputStream)
                 ? (BufferedInputStream) rawIn
                 : new BufferedInputStream(rawIn, 8192);
@@ -278,12 +366,28 @@ final class VisionBluetoothProtocol {
                         } catch (Exception ignored) {
                         }
                     }
-                    try {
-                        writeLine(rawOut, "BYE");
-                    } catch (Exception ignored) {
-                    }
+                    boolean otaApplied = false;
+                    String otaError = "";
                     CameraTelemetry finalTel = ensureTelemetry(latestTelemetry, lastBatteryMv, chipId, camName);
-                    return new SessionSummary(true, received, reported, lastBatteryMv, chipId, camName, finalTel, "", cfgApplied);
+                    if (otaPayload != null && otaPayload.firmwareBytes != null && otaPayload.firmwareBytes.length > 0) {
+                        if (finalTel != null && !finalTel.otaSupported) {
+                            otaError = "相机当前为旧版单分区固件，需先插电脑 USB 刷入一次双分区基础固件";
+                        } else if (finalTel != null && otaPayload.targetVersionCode > 0
+                                && finalTel.fwVerCode == otaPayload.targetVersionCode) {
+                            otaError = "";
+                        } else {
+                            otaError = runOtaPush(in, rawOut, otaPayload);
+                            otaApplied = otaError.isEmpty();
+                        }
+                    }
+                    if (!otaApplied) {
+                        try {
+                            writeLine(rawOut, "BYE");
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    return new SessionSummary(true, received, reported, lastBatteryMv, chipId, camName,
+                            finalTel, "", cfgApplied, otaApplied, otaError);
                 }
 
                 if (trimmed.startsWith("PHOTO ")) {
@@ -335,6 +439,104 @@ final class VisionBluetoothProtocol {
             return new SessionSummary(false, received, 0, lastBatteryMv, chipId, camName,
                     latestTelemetry, ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage());
         }
+    }
+
+    private static String runOtaPush(
+            BufferedInputStream in,
+            OutputStream rawOut,
+            OtaPayload ota) {
+        byte[] fw = ota.firmwareBytes;
+        int total = fw.length;
+        String md5 = ota.md5Hex;
+        if (md5.length() != 32) {
+            return "固件 MD5 校验值无效";
+        }
+        try {
+            if (ota.listener != null) {
+                ota.listener.onOtaProgress(0L, total, "正在初始化相机升级分区...");
+            }
+            writeLine(rawOut, "OTA " + total + " " + md5);
+            String readyLine = readUtf8Line(in, 256);
+            if (readyLine == null) {
+                return "相机未响应升级请求（连接中断）";
+            }
+            String trimmedReady = readyLine.trim();
+            if (trimmedReady.startsWith("OTA_ERR ")) {
+                return explainOtaError(trimmedReady.substring(8).trim());
+            }
+            if (!trimmedReady.startsWith("OTA_READY")) {
+                return "相机返回异常指令：" + trimmedReady;
+            }
+            int chunkSize = 480;
+            String[] rp = trimmedReady.split("\\s+");
+            if (rp.length >= 2) {
+                int negotiated = parseIntSafe(rp[1], 480);
+                if (negotiated >= 128 && negotiated <= 2048) {
+                    chunkSize = negotiated;
+                }
+            }
+
+            int offset = 0;
+            int lastReportedPct = -1;
+            while (offset < total) {
+                int len = Math.min(chunkSize, total - offset);
+                writeLine(rawOut, "CHUNK " + offset + " " + len);
+                rawOut.write(fw, offset, len);
+                rawOut.flush();
+
+                String ack = readUtf8Line(in, 256);
+                if (ack == null) {
+                    return "升级中断（已写入 " + offset + "/" + total + " 字节），旧固件不受影响";
+                }
+                String trimmedAck = ack.trim();
+                if (trimmedAck.startsWith("OTA_ERR ")) {
+                    return explainOtaError(trimmedAck.substring(8).trim());
+                }
+                if (!trimmedAck.startsWith("ACK ")) {
+                    return "相机确认帧异常：" + trimmedAck;
+                }
+                long camWritten = parseLongSafe(trimmedAck.substring(4).trim(), -1L);
+                offset += len;
+                if (camWritten != offset) {
+                    return "写入字节不一致（手机 " + offset + " / 相机 " + camWritten + "）";
+                }
+                int pct = Math.round(offset * 100f / total);
+                if (ota.listener != null && pct != lastReportedPct) {
+                    lastReportedPct = pct;
+                    ota.listener.onOtaProgress(offset, total,
+                            "蓝牙写入固件中 " + pct + "% (" + formatBytesCompact(offset)
+                                    + " / " + formatBytesCompact(total) + ")");
+                }
+            }
+
+            if (ota.listener != null) {
+                ota.listener.onOtaProgress(total, total, "正在校验 MD5 并切换新分区...");
+            }
+            String doneLine = readUtf8Line(in, 256);
+            if (doneLine == null) {
+                return "未收到升级完成确认（请稍候检查相机版本号）";
+            }
+            String trimmedDone = doneLine.trim();
+            if (trimmedDone.startsWith("OTA_OK")) {
+                return "";
+            }
+            if (trimmedDone.startsWith("OTA_ERR ")) {
+                return explainOtaError(trimmedDone.substring(8).trim());
+            }
+            return "未知升级结果：" + trimmedDone;
+        } catch (Exception ex) {
+            return "蓝牙升级异常：" + (ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage());
+        }
+    }
+
+    private static String explainOtaError(String code) {
+        if ("low_battery".equals(code)) return "相机电量偏低（低于 3.55V），请先插电充电后再升级";
+        if ("no_ota_partition".equals(code)) return "相机为旧版单分区，需先插电脑 USB 升级一次解锁无线升级";
+        if ("invalid_size".equals(code)) return "固件文件大小超出分区容量限制";
+        if ("verify_failed".equals(code)) return "相机端 MD5 校验未通过，已安全保留旧固件";
+        if ("begin_failed".equals(code)) return "相机初始化 OTA 分区失败";
+        if ("chunk_timeout".equals(code)) return "蓝牙传输超时，已安全保留旧固件";
+        return "相机升级失败：" + code;
     }
 
     private static CameraTelemetry ensureTelemetry(

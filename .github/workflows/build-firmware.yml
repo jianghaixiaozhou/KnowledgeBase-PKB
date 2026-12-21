@@ -1,0 +1,107 @@
+name: Build ArkMind Camera Firmware (Timer Camera X BT-OTA)
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Publish GitHub Release for in-app Bluetooth OTA update"
+        required: false
+        default: true
+        type: boolean
+      version_name:
+        description: "Semantic firmware version (optional, e.g. 2.0.1)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-firmware:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Cache PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.platformio
+          key: ${{ runner.os }}-pio-${{ hashFiles('firmware/timer-camera-x/platformio.ini') }}
+          restore-keys: |
+            ${{ runner.os }}-pio-
+
+      - name: Install PlatformIO
+        run: pip install --upgrade platformio
+
+      - name: Compute auto-incrementing firmware version
+        id: ver
+        run: |
+          FW_CODE=$((10 + GITHUB_RUN_NUMBER))
+          if [ -n "${{ inputs.version_name }}" ]; then
+            FW_NAME="${{ inputs.version_name }}"
+          else
+            FW_NAME="2.0.${GITHUB_RUN_NUMBER}"
+          fi
+          echo "code=$FW_CODE" >> $GITHUB_OUTPUT
+          echo "name=$FW_NAME" >> $GITHUB_OUTPUT
+          echo "Building Timer Camera X BT-OTA firmware v${FW_NAME} (code=${FW_CODE})"
+
+      - name: Build BT-only dual-partition firmware.bin
+        id: build
+        working-directory: firmware/timer-camera-x
+        run: |
+          sed -i -E "s/-DARKMIND_FW_VER_CODE=[0-9]+/-DARKMIND_FW_VER_CODE=${{ steps.ver.outputs.code }}/" platformio.ini
+          sed -i -E "s/-DARKMIND_FW_VER_NAME=\\\\\"[^\\\"]+\\\\\"/-DARKMIND_FW_VER_NAME=\\\\\"${{ steps.ver.outputs.name }}\\\\\"/" platformio.ini
+          grep "DARKMIND_FW_VER" platformio.ini
+          pio run
+          ls -lh .pio/build/m5stack-timer-cam/firmware.bin
+          MD5=$(md5sum .pio/build/m5stack-timer-cam/firmware.bin | awk '{print $1}')
+          SHA256=$(sha256sum .pio/build/m5stack-timer-cam/firmware.bin | awk '{print $1}')
+          SIZE=$(stat -c%s .pio/build/m5stack-timer-cam/firmware.bin)
+          echo "md5=$MD5" >> $GITHUB_OUTPUT
+          echo "sha256=$SHA256" >> $GITHUB_OUTPUT
+          echo "size=$SIZE" >> $GITHUB_OUTPUT
+          mkdir -p dist
+          cp .pio/build/m5stack-timer-cam/firmware.bin dist/arkmind-cam-bt-ota.bin
+          cat > dist/firmware-latest.json <<EOF
+          {
+            "versionCode": ${{ steps.ver.outputs.code }},
+            "versionName": "${{ steps.ver.outputs.name }}",
+            "file": "arkmind-cam-bt-ota.bin",
+            "size": ${SIZE},
+            "md5": "${MD5}",
+            "sha256": "${SHA256}",
+            "partition": "dual-ota-0x160000",
+            "changelog": "ArkMind Timer Camera X 纯蓝牙双分区 OTA 固件 v${{ steps.ver.outputs.name }}"
+          }
+          EOF
+          cat dist/firmware-latest.json
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: arkmind-cam-firmware-v${{ steps.ver.outputs.name }}
+          path: firmware/timer-camera-x/dist/*
+
+      - name: Publish GitHub Release
+        if: ${{ inputs.publish_release != false }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="cam-fw-v${{ steps.ver.outputs.name }}"
+          gh release create "$TAG" \
+            firmware/timer-camera-x/dist/arkmind-cam-bt-ota.bin \
+            firmware/timer-camera-x/dist/firmware-latest.json \
+            --title "ArkMind Camera Firmware v${{ steps.ver.outputs.name }}" \
+            --notes "Timer Camera X 纯蓝牙双分区 OTA 固件 v${{ steps.ver.outputs.name }} (code=${{ steps.ver.outputs.code }})，可在手机 ArkMind「设置 → 随身相机 → 固件无线升级」直接蓝牙升级。" \
+            --latest=false

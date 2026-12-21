@@ -133,6 +133,25 @@ public final class VisionRelayService extends Service {
         return res;
     }
 
+    static VisionBluetoothRelay.ConnectResult pushFirmwareOverBluetooth(
+            Context ctx,
+            VisionBluetoothProtocol.OtaPayload otaPayload) {
+        final Context appCtx = ctx.getApplicationContext();
+        AppConfig cfg = AppConfig.get(appCtx);
+        cfg.setVisionRelayAutoStart(true);
+        if (!isRunning()) {
+            startRelay(appCtx);
+        }
+        VisionBluetoothRelay.ConnectResult res = VisionBluetoothRelay.scanAndConnectNow(
+                appCtx,
+                getQueueDir(appCtx),
+                cfg.getVisionRelayToken(),
+                createIntakeListener(appCtx, null),
+                otaPayload);
+        notifyUiChanged();
+        return res;
+    }
+
     static void startRelay(Context ctx) {
         AppConfig.get(ctx).setVisionRelayAutoStart(true);
         Intent intent = new Intent(ctx.getApplicationContext(), VisionRelayService.class);

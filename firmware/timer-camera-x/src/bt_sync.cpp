@@ -3,13 +3,26 @@
 #include <BluetoothSerial.h>
 #include <LittleFS.h>
 #include <M5TimerCAM.h>
+#include <Update.h>
 #include <esp_bt.h>
+#include <esp_ota_ops.h>
 #include <esp_spp_api.h>
 
 #include "photo_queue.h"
 #include "sync_client.h"
 
+#ifndef ARKMIND_FW_VER_CODE
+#define ARKMIND_FW_VER_CODE 2
+#endif
+#ifndef ARKMIND_FW_VER_NAME
+#define ARKMIND_FW_VER_NAME "2.0.0"
+#endif
+
 namespace {
+
+constexpr uint32_t kOtaChunkSize = 480;  // Header (~18B) + 480B payload fits inside BluetoothSerial RX_QUEUE_SIZE (512B)
+constexpr size_t kOtaMinBytes = 200 * 1024;
+constexpr int16_t kOtaMinBatteryMv = 3550;
 
 volatile bool sHasPeerBda = false;
 uint8_t sPeerBda[6] = {0};
@@ -110,6 +123,9 @@ String buildTelemetryStatLine(const CamConfig& cfg, int16_t batteryMv) {
     s += " quality=" + String((unsigned)cfg.jpegQuality);
     s += " diff=" + String((unsigned)cfg.diffThreshold);
     s += " stealth=" + String(cfg.ledStealth ? 1 : 0);
+    s += " fw_ver=" + String(ARKMIND_FW_VER_CODE);
+    s += " fw_name=" + String(ARKMIND_FW_VER_NAME);
+    s += " ota=1";
     s += " chip=" + ConfigStore::chipIdHex();
     s += " name=" + ConfigStore::btDeviceName();
     return s;
@@ -124,6 +140,174 @@ void shutdownBt(BluetoothSerial& bt) {
         btStop();
     }
     delay(40);
+}
+
+bool readBtExactBytes(BluetoothSerial& bt, uint8_t* dst, size_t len, uint32_t timeoutMs, bool isMaster) {
+    size_t got = 0;
+    uint32_t lastRxMs = millis();
+    while (got < len) {
+        while (got < len && bt.available() > 0) {
+            int ch = bt.read();
+            if (ch < 0) break;
+            dst[got++] = static_cast<uint8_t>(ch & 0xFF);
+            lastRxMs = millis();
+        }
+        if (got >= len) return true;
+        if (millis() - lastRxMs > timeoutMs) {
+            return false;
+        }
+        bool alive = isMaster ? bt.connected(0) : bt.hasClient();
+        if (!alive && bt.available() == 0 && (millis() - lastRxMs > 500)) {
+            return false;
+        }
+        delay(1);
+    }
+    return true;
+}
+
+bool handleBluetoothOta(
+    BluetoothSerial& bt,
+    const String& otaCmd,
+    int16_t batteryMv,
+    bool isMaster) {
+    // Format: OTA <total_bytes> <md5_hex_32>
+    String args = otaCmd.substring(4);
+    args.trim();
+    int sp = args.indexOf(' ');
+    if (sp <= 0) {
+        writeLineBt(bt, "OTA_ERR bad_header");
+        return false;
+    }
+    size_t totalBytes = static_cast<size_t>(strtoul(args.substring(0, sp).c_str(), nullptr, 10));
+    String md5Hex = args.substring(sp + 1);
+    md5Hex.trim();
+    md5Hex.toLowerCase();
+
+    const esp_partition_t* nextPart = esp_ota_get_next_update_partition(nullptr);
+    if (!nextPart) {
+        writeLineBt(bt, "OTA_ERR no_ota_partition");
+        return false;
+    }
+    if (totalBytes < kOtaMinBytes || totalBytes > nextPart->size) {
+        writeLineBt(bt, "OTA_ERR invalid_size");
+        return false;
+    }
+    if (md5Hex.length() != 32) {
+        writeLineBt(bt, "OTA_ERR invalid_md5");
+        return false;
+    }
+    if (batteryMv > 1500 && batteryMv < kOtaMinBatteryMv) {
+        writeLineBt(bt, "OTA_ERR low_battery");
+        return false;
+    }
+
+    if (!Update.begin(totalBytes, U_FLASH)) {
+        Serial.printf("[OTA] Update.begin failed: %s\n", Update.errorString());
+        writeLineBt(bt, "OTA_ERR begin_failed");
+        return false;
+    }
+    Update.setMD5(md5Hex.c_str());
+
+    Serial.printf("[OTA] Starting BT OTA: %u bytes, target=%s (%u KB), md5=%s\n",
+                  (unsigned)totalBytes, nextPart->label,
+                  (unsigned)(nextPart->size / 1024), md5Hex.c_str());
+    writeLineBt(bt, "OTA_READY " + String(kOtaChunkSize));
+
+    uint8_t* chunkBuf = static_cast<uint8_t*>(malloc(kOtaChunkSize));
+    if (!chunkBuf) {
+        Update.abort();
+        writeLineBt(bt, "OTA_ERR oom");
+        return false;
+    }
+
+    size_t written = 0;
+    bool ledState = false;
+    uint32_t lastBlinkMs = millis();
+
+    while (written < totalBytes) {
+        String hdr;
+        if (!readBtLine(bt, hdr, 10000, isMaster)) {
+            Serial.printf("[OTA] Timeout waiting CHUNK at %u/%u\n", (unsigned)written, (unsigned)totalBytes);
+            free(chunkBuf);
+            Update.abort();
+            return false;
+        }
+        if (hdr.startsWith("OTA_ABORT")) {
+            free(chunkBuf);
+            Update.abort();
+            writeLineBt(bt, "OTA_ABORTED");
+            return false;
+        }
+        if (!hdr.startsWith("CHUNK ")) {
+            free(chunkBuf);
+            Update.abort();
+            writeLineBt(bt, "OTA_ERR expected_chunk");
+            return false;
+        }
+        String cargs = hdr.substring(6);
+        int csp = cargs.indexOf(' ');
+        if (csp <= 0) {
+            free(chunkBuf);
+            Update.abort();
+            writeLineBt(bt, "OTA_ERR bad_chunk_hdr");
+            return false;
+        }
+        size_t offset = static_cast<size_t>(strtoul(cargs.substring(0, csp).c_str(), nullptr, 10));
+        size_t len = static_cast<size_t>(strtoul(cargs.substring(csp + 1).c_str(), nullptr, 10));
+        if (offset != written || len == 0 || len > kOtaChunkSize || (written + len) > totalBytes) {
+            Serial.printf("[OTA] Bad chunk offset=%u expected=%u len=%u\n",
+                          (unsigned)offset, (unsigned)written, (unsigned)len);
+            free(chunkBuf);
+            Update.abort();
+            writeLineBt(bt, "OTA_ERR bad_chunk_bounds");
+            return false;
+        }
+        if (!readBtExactBytes(bt, chunkBuf, len, 10000, isMaster)) {
+            Serial.printf("[OTA] Chunk data timeout at %u/%u\n", (unsigned)written, (unsigned)totalBytes);
+            free(chunkBuf);
+            Update.abort();
+            writeLineBt(bt, "OTA_ERR chunk_timeout");
+            return false;
+        }
+        size_t w = Update.write(chunkBuf, len);
+        if (w != len) {
+            Serial.printf("[OTA] Flash write failed: %s\n", Update.errorString());
+            free(chunkBuf);
+            Update.abort();
+            writeLineBt(bt, "OTA_ERR flash_write_failed");
+            return false;
+        }
+        written += w;
+        writeLineBt(bt, "ACK " + String((unsigned)written));
+
+        if (millis() - lastBlinkMs >= 220) {
+            lastBlinkMs = millis();
+            ledState = !ledState;
+            TimerCAM.Power.setLed(ledState ? 200 : 20);
+        }
+    }
+
+    free(chunkBuf);
+    TimerCAM.Power.setLed(255);
+
+    if (!Update.end(true)) {
+        Serial.printf("[OTA] Update.end verify failed: %s\n", Update.errorString());
+        TimerCAM.Power.setLed(0);
+        writeLineBt(bt, "OTA_ERR verify_failed");
+        return false;
+    }
+
+    Serial.printf("[OTA] SUCCESS! Verified %u bytes -> rebooting into %s\n",
+                  (unsigned)written, nextPart->label);
+    writeLineBt(bt, "OTA_OK");
+    bt.flush();
+    for (int i = 0; i < 4; ++i) {
+        TimerCAM.Power.setLed(255);
+        delay(80);
+        TimerCAM.Power.setLed(0);
+        delay(80);
+    }
+    return true;
 }
 
 void runTransferSession(
@@ -268,7 +452,9 @@ void runTransferSession(
                       " " + ConfigStore::chipIdHex() + " " + ConfigStore::btDeviceName();
     writeLineBt(bt, doneLine);
     String tailLine;
-    if (readBtLine(bt, tailLine, 1500, isMaster)) {
+    bool rebootAfterOta = false;
+    for (int step = 0; step < 3; ++step) {
+        if (!readBtLine(bt, tailLine, 1500, isMaster)) break;
         tailLine.trim();
         if (tailLine.startsWith("CFG ")) {
             String args = tailLine.substring(4);
@@ -310,11 +496,23 @@ void runTransferSession(
                               (unsigned)cfg.diffThreshold, cfg.ledStealth ? 1 : 0);
             }
             writeLineBt(bt, "CFG_OK");
-            String bye;
-            readBtLine(bt, bye, 800, isMaster);
+            continue;
         }
+        if (tailLine.startsWith("OTA ")) {
+            rebootAfterOta = handleBluetoothOta(bt, tailLine, batteryMv, isMaster);
+            break;
+        }
+        if (tailLine.startsWith("BYE")) {
+            break;
+        }
+        break;
     }
     rep.remaining = PhotoQueue::count();
+    if (rebootAfterOta) {
+        shutdownBt(bt);
+        delay(200);
+        ESP.restart();
+    }
 }
 
 }  // namespace

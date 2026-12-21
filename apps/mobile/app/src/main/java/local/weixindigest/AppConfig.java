@@ -37,6 +37,13 @@ final class AppConfig {
     private static final String KEY_VISION_CAM_TOTAL_CAPTURED = "vision_cam_total_captured";
     private static final String KEY_VISION_CAM_INTERVAL_SEC = "vision_cam_interval_sec";
     private static final String KEY_VISION_CAM_BATCH_SIZE = "vision_cam_batch_size";
+    private static final String KEY_VISION_CAM_FW_VER_CODE = "vision_cam_fw_ver_code";
+    private static final String KEY_VISION_CAM_FW_VER_NAME = "vision_cam_fw_ver_name";
+    private static final String KEY_VISION_CAM_OTA_SUPPORTED = "vision_cam_ota_supported";
+    private static final String KEY_VISION_OTA_PENDING_CODE = "vision_ota_pending_code";
+    private static final String KEY_VISION_OTA_PENDING_NAME = "vision_ota_pending_name";
+    private static final String KEY_VISION_OTA_PENDING_MD5 = "vision_ota_pending_md5";
+    private static final String KEY_VISION_OTA_PENDING_PATH = "vision_ota_pending_path";
     private static final String KEY_VISION_BT_LAST_SYNC_MS = "vision_bt_last_sync_ms";
     private static final String KEY_VOICE_ASR_MODE = "voice_asr_mode";
     private static final String KEY_VOICE_CLOUD_URL = "voice_cloud_url";
@@ -341,9 +348,65 @@ final class AppConfig {
             if (tel.totalCapturedCount >= 0) ed.putInt(KEY_VISION_CAM_TOTAL_CAPTURED, tel.totalCapturedCount);
             if (tel.intervalSec > 0) ed.putInt(KEY_VISION_CAM_INTERVAL_SEC, tel.intervalSec);
             if (tel.batchSize > 0) ed.putInt(KEY_VISION_CAM_BATCH_SIZE, tel.batchSize);
+            if (tel.fwVerCode > 0) ed.putInt(KEY_VISION_CAM_FW_VER_CODE, tel.fwVerCode);
+            if (!tel.fwVerName.isEmpty()) ed.putString(KEY_VISION_CAM_FW_VER_NAME, tel.fwVerName);
+            if (tel.fwVerCode > 0 || tel.otaSupported) {
+                ed.putBoolean(KEY_VISION_CAM_OTA_SUPPORTED, tel.otaSupported);
+            }
         }
         ed.putLong(KEY_VISION_BT_LAST_SYNC_MS, System.currentTimeMillis());
         ed.apply();
+    }
+
+    int getVisionCamFwVerCode() {
+        return prefs.getInt(KEY_VISION_CAM_FW_VER_CODE, 0);
+    }
+
+    String getVisionCamFwVerName() {
+        return prefs.getString(KEY_VISION_CAM_FW_VER_NAME, "");
+    }
+
+    boolean isVisionCamOtaSupported() {
+        return prefs.getBoolean(KEY_VISION_CAM_OTA_SUPPORTED, false);
+    }
+
+    int getPendingCamOtaVerCode() {
+        return prefs.getInt(KEY_VISION_OTA_PENDING_CODE, 0);
+    }
+
+    String getPendingCamOtaVerName() {
+        return prefs.getString(KEY_VISION_OTA_PENDING_NAME, "");
+    }
+
+    String getPendingCamOtaMd5() {
+        return prefs.getString(KEY_VISION_OTA_PENDING_MD5, "");
+    }
+
+    String getPendingCamOtaPath() {
+        return prefs.getString(KEY_VISION_OTA_PENDING_PATH, "");
+    }
+
+    boolean hasPendingCamOta() {
+        String p = getPendingCamOtaPath();
+        return getPendingCamOtaVerCode() > 0 && !p.isEmpty() && getPendingCamOtaMd5().length() == 32;
+    }
+
+    void savePendingCamOta(int verCode, String verName, String md5Hex, String filePath) {
+        prefs.edit()
+                .putInt(KEY_VISION_OTA_PENDING_CODE, verCode)
+                .putString(KEY_VISION_OTA_PENDING_NAME, verName == null ? "" : verName.trim())
+                .putString(KEY_VISION_OTA_PENDING_MD5, md5Hex == null ? "" : md5Hex.trim().toLowerCase(Locale.ROOT))
+                .putString(KEY_VISION_OTA_PENDING_PATH, filePath == null ? "" : filePath.trim())
+                .apply();
+    }
+
+    void clearPendingCamOta() {
+        prefs.edit()
+                .remove(KEY_VISION_OTA_PENDING_CODE)
+                .remove(KEY_VISION_OTA_PENDING_NAME)
+                .remove(KEY_VISION_OTA_PENDING_MD5)
+                .remove(KEY_VISION_OTA_PENDING_PATH)
+                .apply();
     }
 
     void setOrganizeByYearMonth(boolean enabled) {

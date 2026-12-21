@@ -6,9 +6,9 @@
 namespace {
 
 constexpr const char* kQueueDir = "/q";
-constexpr size_t kMinFreeHeadroom = 160 * 1024;    // Reserve 160KB headroom for LittleFS wear & temp files
-constexpr size_t kNearFullFreeBytes = 420 * 1024;  // Trigger automatic BT flush before storage fills up
-constexpr uint8_t kNearFullUsedPct = 75;
+constexpr size_t kMinFreeHeadroom = 128 * 1024;    // Reserve 128KB headroom for LittleFS wear & temp files
+constexpr size_t kNearFullFreeBytes = 300 * 1024;  // Trigger automatic BT flush before 1.1MB storage fills up
+constexpr uint8_t kNearFullUsedPct = 72;
 
 bool parsePhotoMeta(const String& name, uint32_t& seqOut, uint32_t& epochOut) {
     if (!name.endsWith(".jpg")) return false;

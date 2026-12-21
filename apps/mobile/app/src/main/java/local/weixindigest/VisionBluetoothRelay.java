@@ -297,6 +297,15 @@ final class VisionBluetoothRelay {
             File queueDir,
             String sharedToken,
             VisionRelayManager.OnPhotoReceivedListener photoListener) {
+        return scanAndConnectNow(ctx, queueDir, sharedToken, photoListener, null);
+    }
+
+    static ConnectResult scanAndConnectNow(
+            Context ctx,
+            File queueDir,
+            String sharedToken,
+            VisionRelayManager.OnPhotoReceivedListener photoListener,
+            VisionBluetoothProtocol.OtaPayload otaPayload) {
         Context appCtx = ctx.getApplicationContext();
         if (!hasScanPermission(appCtx)) {
             return new ConnectResult(false, "", "", 0, 0, "请先授予「附近设备 / 蓝牙」权限");
@@ -337,7 +346,7 @@ final class VisionBluetoothRelay {
 
         // Try quick direct connection to known candidate first (only ~3.5s if camera is awake)
         for (BluetoothDevice known : candidates) {
-            ConnectResult quick = tryConnectAndSyncDevice(appCtx, adapter, known, queueDir, sharedToken, photoListener);
+            ConnectResult quick = tryConnectAndSyncDevice(appCtx, adapter, known, queueDir, sharedToken, photoListener, otaPayload);
             if (quick.ok) {
                 return quick;
             }
@@ -346,7 +355,7 @@ final class VisionBluetoothRelay {
         // 3. Run live 10-second Classic Bluetooth discovery for `ArkMind-Cam-*`
         BluetoothDevice discovered = discoverCameraNearby(appCtx, adapter, 10500L);
         if (discovered != null) {
-            return tryConnectAndSyncDevice(appCtx, adapter, discovered, queueDir, sharedToken, photoListener);
+            return tryConnectAndSyncDevice(appCtx, adapter, discovered, queueDir, sharedToken, photoListener, otaPayload);
         }
 
         return new ConnectResult(
@@ -439,7 +448,8 @@ final class VisionBluetoothRelay {
             BluetoothDevice device,
             File queueDir,
             String sharedToken,
-            VisionRelayManager.OnPhotoReceivedListener photoListener) {
+            VisionRelayManager.OnPhotoReceivedListener photoListener,
+            VisionBluetoothProtocol.OtaPayload otaPayload) {
         String mac = device.getAddress();
         String name = safeDeviceName(appCtx, device);
         try {
@@ -487,9 +497,13 @@ final class VisionBluetoothRelay {
                             queueDir,
                             sharedToken,
                             photoListener,
-                            cfgPull.buildPendingCamConfigCommand());
+                            cfgPull.buildPendingCamConfigCommand(),
+                            otaPayload);
             if (sum.configApplied) {
                 cfgPull.markCamConfigSynced();
+            }
+            if (sum.otaApplied) {
+                cfgPull.clearPendingCamOta();
             }
             String resolvedName = !sum.cameraName.isEmpty()
                     ? sum.cameraName
@@ -502,8 +516,17 @@ final class VisionBluetoothRelay {
             int pct = (sum.telemetry != null && sum.telemetry.batteryPct >= 0)
                     ? sum.telemetry.batteryPct
                     : VisionBluetoothProtocol.estimateBatteryPercent(sum.batteryMv);
-            String statusMsg = "蓝牙已同步 " + resolvedName + "（本次收图 " + sum.receivedCount + " 张"
-                    + (pct >= 0 ? (" · 电量 " + pct + "%") : "") + "）";
+            String statusMsg;
+            if (otaPayload != null && !sum.otaError.isEmpty()) {
+                statusMsg = sum.otaError;
+                AppConfig.get(appCtx).setVisionRelayLastStatus(statusMsg);
+                return new ConnectResult(false, resolvedName, mac, sum.receivedCount, sum.batteryMv, statusMsg);
+            } else if (sum.otaApplied) {
+                statusMsg = "固件升级成功！相机正在重启切换到新版本 v" + otaPayload.targetVersionName;
+            } else {
+                statusMsg = "蓝牙已同步 " + resolvedName + "（本次收图 " + sum.receivedCount + " 张"
+                        + (pct >= 0 ? (" · 电量 " + pct + "%") : "") + "）";
+            }
             AppConfig.get(appCtx).setVisionRelayLastStatus(statusMsg);
             return new ConnectResult(true, resolvedName, mac, sum.receivedCount, sum.batteryMv, statusMsg);
         } catch (Exception ex) {

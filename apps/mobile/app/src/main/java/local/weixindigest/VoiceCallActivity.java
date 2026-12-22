@@ -2,9 +2,9 @@ package local.weixindigest;
 
 import android.Manifest;
 import android.app.Activity;
-import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.Context;
-import android.content.DialogInterface;
+import android.graphics.drawable.ColorDrawable;
 import android.content.pm.PackageManager;
 import android.graphics.Canvas;
 import android.graphics.DashPathEffect;
@@ -186,6 +186,7 @@ public final class VoiceCallActivity extends Activity implements VoiceCallEngine
         uiHandler.removeCallbacks(timerTick);
         uiHandler.removeCallbacks(searchCaptionTicker);
         if (engine != null) {
+            engine.archiveCallAutomatically();
             engine.stop();
             engine = null;
         }
@@ -453,7 +454,7 @@ public final class VoiceCallActivity extends Activity implements VoiceCallEngine
         transcriptList.setPadding(dp(16), dp(6), dp(16), dp(12));
 
         TextView welcomeTip = new TextView(this);
-        welcomeTip.setText("随时开口问你的第二大脑：\n“最近那个项目的进展和待办是什么？”\n“我之前记的那篇笔记里写了哪些要点？”");
+        welcomeTip.setText("你可以直接聊知识库、待办或 AI 小建议：\n“帮我看看今天的待办和 AI 建议”\n“那个方案我做完了，帮我标成已完成并记个新待办”\n（通话结束后自动归档为 Markdown 存入知识库「知识通话」）");
         welcomeTip.setTextColor(TEXT_DIM);
         welcomeTip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
         welcomeTip.setLineSpacing(dp(4), 1f);
@@ -557,29 +558,138 @@ public final class VoiceCallActivity extends Activity implements VoiceCallEngine
 
     private void showVoicePresetDialog() {
         final String cur = engine != null ? engine.getVoicePreset() : VoiceTtsPlayer.loadSavedPreset(this);
-        String[] labels = new String[VoiceTtsPlayer.PRESETS.length];
-        int checked = 0;
+        final Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+        LinearLayout sheet = new LinearLayout(this);
+        sheet.setOrientation(LinearLayout.VERTICAL);
+        sheet.setPadding(dp(18), dp(12), dp(18), dp(22));
+        sheet.setBackground(roundedDark(0xFF131A30, 0xFF32406E, 24));
+
+        // Drag handle pill
+        View handle = new View(this);
+        handle.setBackground(roundedDark(0xFF3E4E7E, 0, 3));
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(dp(40), dp(4));
+        hlp.gravity = Gravity.CENTER_HORIZONTAL;
+        hlp.bottomMargin = dp(14);
+        sheet.addView(handle, hlp);
+
+        TextView title = new TextView(this);
+        title.setText("选择通话音色");
+        title.setTextColor(TEXT_LIGHT);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        sheet.addView(title);
+
+        TextView sub = new TextView(this);
+        sub.setText("点击任意音色立即保存并试听，下次通话自动记住");
+        sub.setTextColor(TEXT_DIM);
+        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = dp(3);
+        slp.bottomMargin = dp(14);
+        sheet.addView(sub, slp);
+
         for (int i = 0; i < VoiceTtsPlayer.PRESETS.length; i++) {
-            labels[i] = VoiceTtsPlayer.PRESETS[i][1] + "  (" + VoiceTtsPlayer.PRESETS[i][2] + ")";
-            if (VoiceTtsPlayer.PRESETS[i][0].equals(cur)) {
-                checked = i;
-            }
-        }
-        new AlertDialog.Builder(this)
-                .setTitle("选择通话音色（点击即刻试听）")
-                .setSingleChoiceItems(labels, checked, new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        String chosenId = VoiceTtsPlayer.PRESETS[which][0];
-                        if (engine != null) {
-                            engine.previewVoicePreset(chosenId);
-                        }
-                        refreshVoicePresetButton();
-                        dialog.dismiss();
+            final String presetId = VoiceTtsPlayer.PRESETS[i][0];
+            final String presetName = VoiceTtsPlayer.PRESETS[i][1];
+            final String presetDesc = VoiceTtsPlayer.PRESETS[i][2];
+            boolean selected = presetId.equals(cur);
+
+            LinearLayout item = new LinearLayout(this);
+            item.setOrientation(LinearLayout.HORIZONTAL);
+            item.setGravity(Gravity.CENTER_VERTICAL);
+            item.setPadding(dp(14), dp(12), dp(14), dp(12));
+            item.setBackground(roundedDark(
+                    selected ? 0xFF1E2B57 : 0xFF19223E,
+                    selected ? COLOR_LISTEN : 0xFF283459,
+                    16));
+
+            TextView avatar = new TextView(this);
+            boolean isMale = presetId.startsWith("male");
+            avatar.setText(isMale ? "男" : "女");
+            avatar.setTextColor(TEXT_LIGHT);
+            avatar.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+            avatar.setTypeface(Typeface.DEFAULT_BOLD);
+            avatar.setGravity(Gravity.CENTER);
+            avatar.setBackground(roundedDark(isMale ? 0xFF2563EB : 0xFF7C3AED, 0, 18));
+            LinearLayout.LayoutParams avLp = new LinearLayout.LayoutParams(dp(34), dp(34));
+            avLp.rightMargin = dp(12);
+            item.addView(avatar, avLp);
+
+            LinearLayout textCol = new LinearLayout(this);
+            textCol.setOrientation(LinearLayout.VERTICAL);
+            TextView nameTv = new TextView(this);
+            nameTv.setText(presetName);
+            nameTv.setTextColor(TEXT_LIGHT);
+            nameTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+            nameTv.setTypeface(Typeface.DEFAULT_BOLD);
+            textCol.addView(nameTv);
+
+            TextView descTv = new TextView(this);
+            descTv.setText(presetDesc);
+            descTv.setTextColor(TEXT_DIM);
+            descTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+            textCol.addView(descTv);
+            item.addView(textCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView checkTv = new TextView(this);
+            checkTv.setText(selected ? "✓ 当前" : "试听");
+            checkTv.setTextColor(selected ? 0xFF7DD3FC : TEXT_DIM);
+            checkTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+            checkTv.setTypeface(selected ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            item.addView(checkTv);
+
+            item.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    if (engine != null) {
+                        engine.previewVoicePreset(presetId);
                     }
-                })
-                .setNegativeButton("取消", null)
-                .show();
+                    refreshVoicePresetButton();
+                    dialog.dismiss();
+                }
+            });
+
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            ilp.bottomMargin = dp(8);
+            sheet.addView(item, ilp);
+        }
+
+        TextView cancelBtn = new TextView(this);
+        cancelBtn.setText("关闭");
+        cancelBtn.setTextColor(TEXT_DIM);
+        cancelBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        cancelBtn.setGravity(Gravity.CENTER);
+        cancelBtn.setPadding(dp(12), dp(11), dp(12), dp(11));
+        cancelBtn.setBackground(roundedDark(0xFF19223E, 0xFF283459, 14));
+        cancelBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dialog.dismiss();
+            }
+        });
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.topMargin = dp(4);
+        sheet.addView(cancelBtn, clp);
+
+        FrameLayout outer = new FrameLayout(this);
+        outer.setPadding(dp(12), dp(12), dp(12), dp(14));
+        outer.addView(sheet, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        dialog.setContentView(outer);
+
+        Window win = dialog.getWindow();
+        if (win != null) {
+            win.setBackgroundDrawable(new ColorDrawable(0x00000000));
+            win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            win.setGravity(Gravity.BOTTOM);
+            win.setDimAmount(0.62f);
+        }
+        dialog.show();
     }
 
     private void refreshVoicePresetButton() {
@@ -654,48 +764,16 @@ public final class VoiceCallActivity extends Activity implements VoiceCallEngine
 
     private void handleHangupClick() {
         if (finishedCleanly) return;
+        finishedCleanly = true;
         int turns = engine != null ? engine.getTurnCount() : 0;
-        if (turns <= 0) {
-            finishedCleanly = true;
-            finish();
-            return;
+        if (turns > 0 && engine != null) {
+            engine.archiveCallAutomatically();
+            Toast.makeText(
+                    VoiceCallActivity.this,
+                    "对话已自动保存为 Markdown 并归档至知识库「" + SyncPathResolver.CAT_VOICE_CALL + "」",
+                    Toast.LENGTH_LONG).show();
         }
-        if (engine != null) {
-            engine.setMuted(true);
-            engine.interruptAndListen();
-        }
-        new AlertDialog.Builder(this)
-                .setTitle("结束本次知识通话")
-                .setMessage("本次共对话 " + turns + " 轮，是否将通话记录保存到今日语音记录（会自动并入今日汇总）？")
-                .setPositiveButton("保存并结束", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        boolean ok = engine != null && engine.saveCallToVoiceStore();
-                        Toast.makeText(
-                                VoiceCallActivity.this,
-                                ok ? "已保存到今日语音记录" : "保存失败",
-                                Toast.LENGTH_SHORT).show();
-                        finishedCleanly = true;
-                        finish();
-                    }
-                })
-                .setNegativeButton("直接结束", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        finishedCleanly = true;
-                        finish();
-                    }
-                })
-                .setNeutralButton("继续通话", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        if (engine != null) {
-                            engine.setMuted(false);
-                            refreshMuteButton();
-                        }
-                    }
-                })
-                .show();
+        finish();
     }
 
     // ---- VoiceCallEngine.Listener callbacks (on UI thread) ----
@@ -855,6 +933,39 @@ public final class VoiceCallActivity extends Activity implements VoiceCallEngine
         body.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
         body.setLineSpacing(dp(4), 1f);
         card.addView(body);
+
+        if (turn.actionBadges != null && !turn.actionBadges.isEmpty()) {
+            LinearLayout actBox = new LinearLayout(this);
+            actBox.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams abLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            abLp.topMargin = dp(8);
+
+            for (int i = 0; i < turn.actionBadges.size(); i++) {
+                TextView badge = new TextView(this);
+                badge.setText(turn.actionBadges.get(i));
+                badge.setTextColor(0xFFA7F3D0);
+                badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+                badge.setTypeface(Typeface.DEFAULT_BOLD);
+                badge.setPadding(dp(10), dp(6), dp(10), dp(6));
+                badge.setBackground(roundedDark(0xFF0E2F26, 0xFF10B981, 10));
+                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                if (i < turn.actionBadges.size() - 1) blp.bottomMargin = dp(5);
+                actBox.addView(badge, blp);
+
+                badge.setAlpha(0f);
+                badge.setTranslationY(dp(8));
+                badge.animate()
+                        .alpha(1f)
+                        .translationY(0f)
+                        .setStartDelay(i * 80L)
+                        .setDuration(280)
+                        .setInterpolator(new OvershootInterpolator(1.1f))
+                        .start();
+            }
+            card.addView(actBox, abLp);
+        }
 
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);

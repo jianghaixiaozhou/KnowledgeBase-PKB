@@ -38,6 +38,7 @@ final class VoiceCallEngine {
         final String channelLabel;
         final boolean isLiveDesktop;
         final List<String> refTitles;
+        final List<String> actionBadges;
         final long timestampMs;
 
         CallTurn(
@@ -46,12 +47,14 @@ final class VoiceCallEngine {
                 String channelLabel,
                 boolean isLiveDesktop,
                 List<String> refTitles,
+                List<String> actionBadges,
                 long timestampMs) {
             this.userText = userText == null ? "" : userText;
             this.assistantText = assistantText == null ? "" : assistantText;
             this.channelLabel = channelLabel == null ? "" : channelLabel;
             this.isLiveDesktop = isLiveDesktop;
             this.refTitles = refTitles == null ? new ArrayList<String>() : refTitles;
+            this.actionBadges = actionBadges == null ? new ArrayList<String>() : actionBadges;
             this.timestampMs = timestampMs;
         }
     }
@@ -80,6 +83,7 @@ final class VoiceCallEngine {
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final AtomicBoolean muted = new AtomicBoolean(false);
     private final AtomicBoolean resetVadRequested = new AtomicBoolean(false);
+    private final AtomicBoolean archived = new AtomicBoolean(false);
     private final AtomicInteger turnToken = new AtomicInteger(0);
 
     private volatile State currentState = State.IDLE;
@@ -213,6 +217,17 @@ final class VoiceCallEngine {
     /**
      * Saves the full voice call Q&A log into today's VoiceStore so it joins today's timeline & nightly digest.
      */
+    boolean archiveCallAutomatically() {
+        List<CallTurn> snapshot;
+        synchronized (turns) {
+            if (turns.isEmpty()) return false;
+            snapshot = new ArrayList<CallTurn>(turns);
+        }
+        if (!archived.compareAndSet(false, true)) return false;
+        VoiceCallActionBridge.archiveCallMarkdownAsync(appCtx, snapshot, callStartMs);
+        return true;
+    }
+
     boolean saveCallToVoiceStore() {
         List<CallTurn> snapshot;
         synchronized (turns) {
@@ -536,9 +551,13 @@ final class VoiceCallEngine {
             if (!running.get() || token != turnToken.get()) return;
 
             String rawAnswer = res != null && res.answer != null ? res.answer.trim() : "";
-            String spokenAnswer = VoiceTtsPlayer.stripMarkdownForSpeech(rawAnswer);
+            VoiceCallActionBridge.ActionParseResult actRes =
+                    VoiceCallActionBridge.parseAndExecuteActions(appCtx, rawAnswer);
+            String spokenAnswer = VoiceTtsPlayer.stripMarkdownForSpeech(actRes.cleanReply);
             if (spokenAnswer.isEmpty()) {
-                spokenAnswer = "抱歉，我暂时没有在知识库里查到相关内容。";
+                spokenAnswer = !actRes.executedBadges.isEmpty()
+                        ? "好的，已经帮你更新好了。"
+                        : "抱歉，我暂时没有在知识库里查到相关内容。";
             }
 
             List<String> refTitles = new ArrayList<String>();
@@ -559,7 +578,7 @@ final class VoiceCallEngine {
             }
 
             final CallTurn turn = new CallTurn(
-                    userText, spokenAnswer, channelLabel, isLive, refTitles, System.currentTimeMillis());
+                    userText, spokenAnswer, channelLabel, isLive, refTitles, actRes.executedBadges, System.currentTimeMillis());
             synchronized (turns) {
                 turns.add(turn);
             }

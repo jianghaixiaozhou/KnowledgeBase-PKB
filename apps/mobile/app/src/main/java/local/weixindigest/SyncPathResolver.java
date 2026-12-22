@@ -14,12 +14,13 @@ import java.nio.charset.StandardCharsets;
 public final class SyncPathResolver {
     public static final String CAT_DAILY = "通知日记";
     public static final String CAT_VOICE = "语音日记";
+    public static final String CAT_VOICE_CALL = "知识通话";
     public static final String CAT_CAMERA = "随身相机";
     public static final String CAT_SNAPSHOT = "随手拍";
 
     private static final String DEFAULT_LAN_ROOT = "raw/sources";
     private static final String[] LEGACY_LEAF_SUFFIXES = new String[]{
-            "/日迹日报", "/日报", "/通知日记", "/语音日记", "/随身相机", "/随手拍", "/vision"
+            "/日迹日报", "/日报", "/通知日记", "/语音日记", "/知识通话", "/随身相机", "/随手拍", "/vision"
     };
 
     private SyncPathResolver() {}
@@ -92,7 +93,7 @@ public final class SyncPathResolver {
         while (base.endsWith("/")) base = base.substring(0, base.length() - 1);
 
         // Avoid double-nesting if user's URL already ends with a legacy category segment
-        String[] legacyRaw = new String[]{"/日迹日报", "/日报", "/通知日记", "/语音日记", "/随身相机", "/随手拍"};
+        String[] legacyRaw = new String[]{"/日迹日报", "/日报", "/通知日记", "/语音日记", "/知识通话", "/随身相机", "/随手拍"};
         for (String seg : legacyRaw) {
             String encSeg = "/" + encodeSegment(seg.substring(1));
             if (base.endsWith(seg)) {

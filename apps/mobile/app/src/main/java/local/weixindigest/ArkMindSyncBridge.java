@@ -1325,9 +1325,18 @@ final class ArkMindSyncBridge {
         }
         AppConfig cfg = AppConfig.get(ctx.getApplicationContext());
 
-        // Tier 0: Direct Desktop Agent Chat with voice-call spoken style instruction + multi-turn history
-        String voiceMessage = "[语音通话模式：用户正在与你实时语音对话。请检索个人知识库后，用自然、温暖、简洁的中文口语直接回答，先说结论再补关键细节，控制在2到4句话以内；绝对不要输出Markdown符号、星号、井号、列表编号或链接] " + q;
-        QaResult desktopRes = tryDirectDesktopAgentChat(cfg, voiceMessage, historyTurns);
+        // Live snapshot of user's active Todos & pending AI Suggestions so voice call can discuss & mutate them
+        String todoSugCtx = VoiceCallActionBridge.buildLiveTodoAndSuggestionContext(ctx);
+        String actionRule = VoiceCallActionBridge.buildActionProtocolInstruction();
+
+        // Tier 0: Direct Desktop Agent Chat with voice-call spoken style + live todos/suggestions + action protocol
+        StringBuilder vmSb = new StringBuilder();
+        vmSb.append("[语音通话模式：用户正在与你实时语音对话。请结合个人知识库与下方当前待办/AI建议，用自然、温暖、简洁的中文口语直接回答，先说结论再补关键细节，控制在2到4句话以内；绝对不要输出Markdown符号、星号、井号、列表编号或链接。]");
+        if (!todoSugCtx.isEmpty()) {
+            vmSb.append("\n").append(todoSugCtx);
+        }
+        vmSb.append("\n").append(actionRule).append("\n用户说：").append(q);
+        QaResult desktopRes = tryDirectDesktopAgentChat(cfg, vmSb.toString(), historyTurns);
         if (desktopRes != null) {
             return desktopRes;
         }
@@ -1416,8 +1425,12 @@ final class ArkMindSyncBridge {
         }
 
         String sysPrompt = "你是 ArkMind 个人知识库实时语音助手，正在和用户进行语音通话。"
-                + "请优先根据提供的个人知识库和今日记录回答；回答必须像真人打电话一样自然简洁，先给结论再补要点，控制在2到4句话以内。"
-                + "严禁输出任何Markdown格式、星号、井号、列表编号或网址。如果知识库里没查到，直接坦诚说没查到即可。";
+                + "请优先根据提供的个人知识库、当前待办/AI建议和今日记录回答；回答必须像真人打电话一样自然简洁，先给结论再补要点，控制在2到4句话以内。"
+                + "严禁输出任何Markdown格式、星号、井号、列表编号或网址。如果知识库里没查到，直接坦诚说没查到即可。\n"
+                + actionRule;
+        if (!todoSugCtx.isEmpty()) {
+            contextSb.insert(0, todoSugCtx + "\n\n");
+        }
         String userPrompt = convSb.toString()
                 + "用户刚才说：" + q + "\n\n<knowledge_context>\n"
                 + (contextSb.length() > 0 ? contextSb.toString() : "（当前未命中特定知识库条目）")

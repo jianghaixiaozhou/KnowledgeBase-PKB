@@ -153,6 +153,25 @@ final class VoiceCallEngine {
         return callStartMs;
     }
 
+    String getVoicePreset() {
+        return ttsPlayer.getCurrentPreset();
+    }
+
+    void previewVoicePreset(String presetId) {
+        if (!running.get()) {
+            ttsPlayer.setVoicePreset(presetId);
+            return;
+        }
+        final int token = turnToken.incrementAndGet();
+        setState(State.SPEAKING, "正在试听「" + VoiceTtsPlayer.presetDisplayName(presetId) + "」…");
+        ttsPlayer.previewPreset(presetId, new Runnable() {
+            @Override
+            public void run() {
+                resumeListeningIfCurrent(token);
+            }
+        });
+    }
+
     int getTurnCount() {
         synchronized (turns) {
             return turns.size();

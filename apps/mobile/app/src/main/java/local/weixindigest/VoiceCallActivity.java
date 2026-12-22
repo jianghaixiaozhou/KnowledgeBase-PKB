@@ -7,7 +7,13 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.content.pm.PackageManager;
 import android.graphics.Canvas;
+import android.graphics.DashPathEffect;
+import android.graphics.Matrix;
 import android.graphics.Paint;
+import android.graphics.RadialGradient;
+import android.graphics.RectF;
+import android.graphics.Shader;
+import android.graphics.SweepGradient;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.media.AudioManager;
@@ -25,9 +31,12 @@ import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.view.animation.DecelerateInterpolator;
+import android.view.animation.OvershootInterpolator;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -36,23 +45,33 @@ import java.util.Locale;
 
 /**
  * Immersive full-screen real-time voice call UI connected to ArkMind's personal knowledge base.
- * Reuses local Silero/Adaptive VAD + SenseVoice offline ASR + Desktop SAG2/Offline RAG + free system TTS.
+ * Features a Neural Knowledge Radar & Spectrum Orb, staggered spring-animated matched-file cards,
+ * live knowledge-scanning pulse banner, and 4 switchable male/female TTS voice presets.
  */
 public final class VoiceCallActivity extends Activity implements VoiceCallEngine.Listener {
 
     private static final int REQ_RECORD_AUDIO = 4201;
 
-    private static final int BG_DARK = 0xFF101424;
-    private static final int BG_PANEL = 0xFF1A2036;
-    private static final int BG_USER_BUBBLE = 0xFF283566;
-    private static final int BORDER_SUBTLE = 0xFF2B3454;
+    private static final int BG_DARK = 0xFF0B0F1E;
+    private static final int BG_PANEL = 0xFF151C33;
+    private static final int BG_USER_BUBBLE = 0xFF233268;
+    private static final int BORDER_SUBTLE = 0xFF273257;
     private static final int TEXT_LIGHT = 0xFFF5F3EC;
-    private static final int TEXT_DIM = 0xFF98A2BE;
-    private static final int COLOR_LISTEN = 0xFF5A70FF;
+    private static final int TEXT_DIM = 0xFF94A3C4;
+    private static final int COLOR_LISTEN = 0xFF5B73FF;
+    private static final int COLOR_LISTEN_ALT = 0xFF38BDF8;
     private static final int COLOR_THINK = 0xFFF59E0B;
-    private static final int COLOR_SPEAK = 0xFF22C55E;
+    private static final int COLOR_THINK_ALT = 0xFF38BDF8;
+    private static final int COLOR_SPEAK = 0xFF10B981;
+    private static final int COLOR_SPEAK_ALT = 0xFF34D399;
     private static final int COLOR_MUTE = 0xFF64748B;
     private static final int COLOR_HANGUP = 0xFFE53E3E;
+
+    private static final String[] SEARCH_STEPS = new String[] {
+            "✦ 正在扫描知识图谱与语义向量…",
+            "✦ 正在检索相关笔记、日记与待办…",
+            "✦ 正在汇聚命中片段并组织口语回答…"
+    };
 
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
     private VoiceCallEngine engine;
@@ -63,15 +82,18 @@ public final class VoiceCallActivity extends Activity implements VoiceCallEngine
     private boolean wasVoiceCaptureRunning = false;
     private boolean callStarted = false;
     private boolean finishedCleanly = false;
+    private int searchStepIdx = 0;
 
     private LinearLayout rootView;
     private LinearLayout topBar;
     private LinearLayout bottomDock;
     private TextView modeBadgeView;
     private TextView timerView;
+    private TextView voicePresetBtn;
     private TextView statusTextView;
+    private TextView searchPulsePill;
     private TextView errorBannerView;
-    private CallOrbView orbView;
+    private NeuralKnowledgeOrbView orbView;
     private ScrollView transcriptScroll;
     private LinearLayout transcriptList;
     private LinearLayout textInputRow;
@@ -93,6 +115,24 @@ public final class VoiceCallActivity extends Activity implements VoiceCallEngine
             }
             if (!isFinishing() && !isDestroyed()) {
                 uiHandler.postDelayed(this, 1000L);
+            }
+        }
+    };
+
+    private final Runnable searchCaptionTicker = new Runnable() {
+        @Override
+        public void run() {
+            if (searchPulsePill != null && searchPulsePill.getVisibility() == View.VISIBLE) {
+                searchStepIdx = (searchStepIdx + 1) % SEARCH_STEPS.length;
+                searchPulsePill.animate().alpha(0.35f).setDuration(180).withEndAction(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (searchPulsePill == null) return;
+                        searchPulsePill.setText(SEARCH_STEPS[searchStepIdx]);
+                        searchPulsePill.animate().alpha(1f).setDuration(220).start();
+                    }
+                }).start();
+                uiHandler.postDelayed(this, 1300L);
             }
         }
     };
@@ -144,6 +184,7 @@ public final class VoiceCallActivity extends Activity implements VoiceCallEngine
     @Override
     protected void onDestroy() {
         uiHandler.removeCallbacks(timerTick);
+        uiHandler.removeCallbacks(searchCaptionTicker);
         if (engine != null) {
             engine.stop();
             engine = null;
@@ -167,7 +208,6 @@ public final class VoiceCallActivity extends Activity implements VoiceCallEngine
         if (callStarted) return;
         callStarted = true;
 
-        // Release background VoiceCaptureService microphone first to avoid dual-AudioRecord conflict
         wasVoiceCaptureRunning = VoiceCaptureService.isRunning();
         if (wasVoiceCaptureRunning) {
             VoiceCaptureService.stop(getApplicationContext());
@@ -175,6 +215,7 @@ public final class VoiceCallActivity extends Activity implements VoiceCallEngine
 
         configureCallAudioRouting();
         engine = new VoiceCallEngine(this, this);
+        refreshVoicePresetButton();
 
         long delayMs = wasVoiceCaptureRunning ? 300L : 50L;
         uiHandler.postDelayed(new Runnable() {
@@ -193,7 +234,6 @@ public final class VoiceCallActivity extends Activity implements VoiceCallEngine
         if (audioManager == null) return;
         try {
             audioManager.setMode(AudioManager.MODE_IN_COMMUNICATION);
-            // Default to speakerphone unless a Bluetooth/wired headset is already connected
             boolean hasHeadset = audioManager.isBluetoothScoOn()
                     || audioManager.isBluetoothA2dpOn()
                     || audioManager.isWiredHeadsetOn();
@@ -241,16 +281,16 @@ public final class VoiceCallActivity extends Activity implements VoiceCallEngine
                     android.graphics.Insets ime = insets.getInsets(WindowInsets.Type.ime());
                     boolean imeVisible = insets.isVisible(WindowInsets.Type.ime());
                     rootView.setPadding(sys.left, 0, sys.right, imeVisible ? ime.bottom : 0);
-                    topBar.setPadding(dp(18), sys.top + dp(12), dp(18), dp(10));
-                    bottomDock.setPadding(dp(24), dp(14), dp(24), imeVisible ? dp(10) : sys.bottom + dp(18));
+                    topBar.setPadding(dp(16), sys.top + dp(12), dp(16), dp(8));
+                    bottomDock.setPadding(dp(24), dp(12), dp(24), imeVisible ? dp(10) : sys.bottom + dp(18));
                     return WindowInsets.CONSUMED;
                 }
                 @SuppressWarnings("deprecation")
                 int top = insets.getSystemWindowInsetTop();
                 @SuppressWarnings("deprecation")
                 int bottom = insets.getSystemWindowInsetBottom();
-                topBar.setPadding(dp(18), top + dp(12), dp(18), dp(10));
-                bottomDock.setPadding(dp(24), dp(14), dp(24), bottom + dp(18));
+                topBar.setPadding(dp(16), top + dp(12), dp(16), dp(8));
+                bottomDock.setPadding(dp(24), dp(12), dp(24), bottom + dp(18));
                 @SuppressWarnings("deprecation")
                 WindowInsets consumed = insets.consumeSystemWindowInsets();
                 return consumed;
@@ -267,7 +307,7 @@ public final class VoiceCallActivity extends Activity implements VoiceCallEngine
         topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setPadding(dp(18), dp(16), dp(18), dp(10));
+        topBar.setPadding(dp(16), dp(14), dp(16), dp(8));
 
         LinearLayout titleCol = new LinearLayout(this);
         titleCol.setOrientation(LinearLayout.VERTICAL);
@@ -275,7 +315,7 @@ public final class VoiceCallActivity extends Activity implements VoiceCallEngine
         TextView titleTv = new TextView(this);
         titleTv.setText("ArkMind 知识通话");
         titleTv.setTextColor(TEXT_LIGHT);
-        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f);
+        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f);
         titleTv.setTypeface(Typeface.DEFAULT_BOLD);
         titleCol.addView(titleTv);
 
@@ -283,7 +323,7 @@ public final class VoiceCallActivity extends Activity implements VoiceCallEngine
         modeBadgeView = new TextView(this);
         modeBadgeView.setText(cfg.hasDesktopApi() ? "● 实时连线桌面知识库" : "● 本地知识库模式");
         modeBadgeView.setTextColor(cfg.hasDesktopApi() ? COLOR_SPEAK : COLOR_THINK);
-        modeBadgeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        modeBadgeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         LinearLayout.LayoutParams mbLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         mbLp.topMargin = dp(2);
@@ -294,18 +334,36 @@ public final class VoiceCallActivity extends Activity implements VoiceCallEngine
         timerView = new TextView(this);
         timerView.setText("00:00");
         timerView.setTextColor(TEXT_DIM);
-        timerView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        timerView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
         timerView.setTypeface(Typeface.MONOSPACE);
         LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tLp.rightMargin = dp(12);
+        tLp.rightMargin = dp(8);
         topBar.addView(timerView, tLp);
+
+        // Voice Preset Switcher Pill
+        voicePresetBtn = new TextView(this);
+        voicePresetBtn.setText(VoiceTtsPlayer.presetDisplayName(VoiceTtsPlayer.loadSavedPreset(this)) + " ▾");
+        voicePresetBtn.setTextColor(0xFFC7D2FE);
+        voicePresetBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        voicePresetBtn.setPadding(dp(10), dp(6), dp(10), dp(6));
+        voicePresetBtn.setBackground(roundedDark(0xFF1D2647, 0xFF3B4D8A, 14));
+        voicePresetBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showVoicePresetDialog();
+            }
+        });
+        LinearLayout.LayoutParams vpLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        vpLp.rightMargin = dp(6);
+        topBar.addView(voicePresetBtn, vpLp);
 
         TextView kbToggle = new TextView(this);
         kbToggle.setText("键盘");
         kbToggle.setTextColor(TEXT_LIGHT);
-        kbToggle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        kbToggle.setPadding(dp(12), dp(6), dp(12), dp(6));
+        kbToggle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        kbToggle.setPadding(dp(10), dp(6), dp(10), dp(6));
         kbToggle.setBackground(roundedDark(BG_PANEL, BORDER_SUBTLE, 14));
         kbToggle.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -327,21 +385,21 @@ public final class VoiceCallActivity extends Activity implements VoiceCallEngine
         errorBannerView = new TextView(this);
         errorBannerView.setVisibility(View.GONE);
         errorBannerView.setTextColor(0xFFFDE68A);
-        errorBannerView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        errorBannerView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         errorBannerView.setPadding(dp(14), dp(8), dp(14), dp(8));
         errorBannerView.setBackground(roundedDark(0xFF332712, 0xFF785219, 12));
         LinearLayout.LayoutParams ebLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        ebLp.setMargins(dp(18), dp(2), dp(18), dp(6));
+        ebLp.setMargins(dp(16), dp(2), dp(16), dp(4));
         rootView.addView(errorBannerView, ebLp);
 
-        // Centerpiece Orb + Status
+        // Centerpiece Neural Knowledge Orb + Live Status + Scanning Pulse Banner
         LinearLayout orbBox = new LinearLayout(this);
         orbBox.setOrientation(LinearLayout.VERTICAL);
         orbBox.setGravity(Gravity.CENTER_HORIZONTAL);
-        orbBox.setPadding(0, dp(8), 0, dp(6));
+        orbBox.setPadding(0, dp(2), 0, dp(4));
 
-        orbView = new CallOrbView(this);
+        orbView = new NeuralKnowledgeOrbView(this);
         orbView.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -353,39 +411,54 @@ public final class VoiceCallActivity extends Activity implements VoiceCallEngine
                     engine.setMuted(false);
                     refreshMuteButton();
                 } else {
-                    Toast.makeText(VoiceCallActivity.this, "直接说话即可，停顿约 1 秒会自动提问", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(VoiceCallActivity.this, "直接说话即可，停顿约 1 秒会自动检索知识库", Toast.LENGTH_SHORT).show();
                 }
             }
         });
-        orbBox.addView(orbView, new LinearLayout.LayoutParams(dp(168), dp(168)));
+        orbBox.addView(orbView, new LinearLayout.LayoutParams(dp(208), dp(208)));
 
         statusTextView = new TextView(this);
         statusTextView.setText("正在连接麦克风…");
         statusTextView.setTextColor(TEXT_LIGHT);
-        statusTextView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        statusTextView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
         statusTextView.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        stLp.setMargins(dp(20), dp(4), dp(20), dp(4));
+        stLp.setMargins(dp(20), dp(2), dp(20), dp(4));
         orbBox.addView(statusTextView, stLp);
+
+        // Dynamic live knowledge-searching pulse pill (visible while scanning KB)
+        searchPulsePill = new TextView(this);
+        searchPulsePill.setVisibility(View.GONE);
+        searchPulsePill.setText(SEARCH_STEPS[0]);
+        searchPulsePill.setTextColor(0xFFFDE68A);
+        searchPulsePill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        searchPulsePill.setGravity(Gravity.CENTER);
+        searchPulsePill.setPadding(dp(14), dp(6), dp(14), dp(6));
+        searchPulsePill.setBackground(roundedDark(0xFF1F223A, 0xFF92600A, 16));
+        LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        spLp.topMargin = dp(2);
+        spLp.bottomMargin = dp(4);
+        orbBox.addView(searchPulsePill, spLp);
 
         rootView.addView(orbBox, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // Scrollable Live Transcript & Knowledge Hits
+        // Scrollable Live Transcript & Animated Matched-File Cards
         transcriptScroll = new ScrollView(this);
         transcriptScroll.setFillViewport(true);
         transcriptList = new LinearLayout(this);
         transcriptList.setOrientation(LinearLayout.VERTICAL);
-        transcriptList.setPadding(dp(16), dp(8), dp(16), dp(12));
+        transcriptList.setPadding(dp(16), dp(6), dp(16), dp(12));
 
         TextView welcomeTip = new TextView(this);
-        welcomeTip.setText("你可以直接问我：\n“我最近关于某项目的进展到哪了？”\n“今天有哪些待办还没完成？”\n“上周记的那条笔记里写了什么？”");
+        welcomeTip.setText("随时开口问你的第二大脑：\n“最近那个项目的进展和待办是什么？”\n“我之前记的那篇笔记里写了哪些要点？”");
         welcomeTip.setTextColor(TEXT_DIM);
         welcomeTip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
         welcomeTip.setLineSpacing(dp(4), 1f);
         welcomeTip.setGravity(Gravity.CENTER);
-        welcomeTip.setPadding(dp(16), dp(18), dp(16), dp(18));
+        welcomeTip.setPadding(dp(16), dp(14), dp(16), dp(14));
         transcriptList.addView(welcomeTip);
 
         transcriptScroll.addView(transcriptList, new FrameLayout.LayoutParams(
@@ -393,7 +466,7 @@ public final class VoiceCallActivity extends Activity implements VoiceCallEngine
         rootView.addView(transcriptScroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        // Optional Keyboard Input Bar (hidden by default)
+        // Optional Keyboard Input Bar
         textInputRow = new LinearLayout(this);
         textInputRow.setOrientation(LinearLayout.HORIZONTAL);
         textInputRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -446,10 +519,9 @@ public final class VoiceCallActivity extends Activity implements VoiceCallEngine
         bottomDock = new LinearLayout(this);
         bottomDock.setOrientation(LinearLayout.HORIZONTAL);
         bottomDock.setGravity(Gravity.CENTER);
-        bottomDock.setPadding(dp(24), dp(14), dp(24), dp(24));
+        bottomDock.setPadding(dp(24), dp(12), dp(24), dp(22));
 
-        // Mute button
-        LinearLayout muteWrap = buildCircleControl("麦", "静音", BG_PANEL, BORDER_SUBTLE, 56, new View.OnClickListener() {
+        LinearLayout muteWrap = buildCircleControl("麦", "静音", BG_PANEL, BORDER_SUBTLE, 54, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 if (engine == null) return;
@@ -461,8 +533,7 @@ public final class VoiceCallActivity extends Activity implements VoiceCallEngine
         muteBtnLabel = (TextView) muteWrap.getChildAt(1);
         bottomDock.addView(muteWrap, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        // Hangup button
-        LinearLayout hangupWrap = buildCircleControl("挂断", "结束通话", COLOR_HANGUP, 0, 68, new View.OnClickListener() {
+        LinearLayout hangupWrap = buildCircleControl("挂断", "结束通话", COLOR_HANGUP, 0, 66, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 handleHangupClick();
@@ -470,8 +541,7 @@ public final class VoiceCallActivity extends Activity implements VoiceCallEngine
         });
         bottomDock.addView(hangupWrap, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        // Speaker toggle button
-        LinearLayout speakerWrap = buildCircleControl("扬声", "扬声器", COLOR_LISTEN, 0, 56, new View.OnClickListener() {
+        LinearLayout speakerWrap = buildCircleControl("扬声", "扬声器", COLOR_LISTEN, 0, 54, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 toggleSpeaker();
@@ -483,6 +553,39 @@ public final class VoiceCallActivity extends Activity implements VoiceCallEngine
 
         rootView.addView(bottomDock, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    private void showVoicePresetDialog() {
+        final String cur = engine != null ? engine.getVoicePreset() : VoiceTtsPlayer.loadSavedPreset(this);
+        String[] labels = new String[VoiceTtsPlayer.PRESETS.length];
+        int checked = 0;
+        for (int i = 0; i < VoiceTtsPlayer.PRESETS.length; i++) {
+            labels[i] = VoiceTtsPlayer.PRESETS[i][1] + "  (" + VoiceTtsPlayer.PRESETS[i][2] + ")";
+            if (VoiceTtsPlayer.PRESETS[i][0].equals(cur)) {
+                checked = i;
+            }
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("选择通话音色（点击即刻试听）")
+                .setSingleChoiceItems(labels, checked, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        String chosenId = VoiceTtsPlayer.PRESETS[which][0];
+                        if (engine != null) {
+                            engine.previewVoicePreset(chosenId);
+                        }
+                        refreshVoicePresetButton();
+                        dialog.dismiss();
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void refreshVoicePresetButton() {
+        if (voicePresetBtn == null) return;
+        String id = engine != null ? engine.getVoicePreset() : VoiceTtsPlayer.loadSavedPreset(this);
+        voicePresetBtn.setText(VoiceTtsPlayer.presetDisplayName(id) + " ▾");
     }
 
     private LinearLayout buildCircleControl(
@@ -526,7 +629,7 @@ public final class VoiceCallActivity extends Activity implements VoiceCallEngine
         if (muteBtnIcon == null || muteBtnLabel == null || engine == null) return;
         boolean m = engine.isMuted();
         muteBtnIcon.setText(m ? "已静" : "麦");
-        muteBtnIcon.setBackground(roundedDark(m ? 0xFF475569 : BG_PANEL, m ? 0 : BORDER_SUBTLE, 28));
+        muteBtnIcon.setBackground(roundedDark(m ? 0xFF475569 : BG_PANEL, m ? 0 : BORDER_SUBTLE, 27));
         muteBtnLabel.setText(m ? "取消静音" : "静音");
     }
 
@@ -545,7 +648,7 @@ public final class VoiceCallActivity extends Activity implements VoiceCallEngine
     private void refreshSpeakerButton() {
         if (speakerBtnIcon == null || speakerBtnLabel == null) return;
         speakerBtnIcon.setText(speakerOn ? "扬声" : "听筒");
-        speakerBtnIcon.setBackground(roundedDark(speakerOn ? COLOR_LISTEN : BG_PANEL, speakerOn ? 0 : BORDER_SUBTLE, 28));
+        speakerBtnIcon.setBackground(roundedDark(speakerOn ? COLOR_LISTEN : BG_PANEL, speakerOn ? 0 : BORDER_SUBTLE, 27));
         speakerBtnLabel.setText(speakerOn ? "扬声器开" : "听筒模式");
     }
 
@@ -595,7 +698,7 @@ public final class VoiceCallActivity extends Activity implements VoiceCallEngine
                 .show();
     }
 
-    // ---- VoiceCallEngine.Listener callbacks (already on UI thread) ----
+    // ---- VoiceCallEngine.Listener callbacks (on UI thread) ----
 
     @Override
     public void onStateChanged(VoiceCallEngine.State state, String statusHint) {
@@ -604,6 +707,25 @@ public final class VoiceCallActivity extends Activity implements VoiceCallEngine
         }
         if (orbView != null) {
             orbView.setEngineState(state);
+        }
+        if (searchPulsePill != null) {
+            uiHandler.removeCallbacks(searchCaptionTicker);
+            if (state == VoiceCallEngine.State.THINKING) {
+                searchStepIdx = 0;
+                searchPulsePill.setText(SEARCH_STEPS[0]);
+                searchPulsePill.setAlpha(0f);
+                searchPulsePill.setTranslationY(dp(6));
+                searchPulsePill.setVisibility(View.VISIBLE);
+                searchPulsePill.animate()
+                        .alpha(1f)
+                        .translationY(0f)
+                        .setDuration(260)
+                        .setInterpolator(new DecelerateInterpolator())
+                        .start();
+                uiHandler.postDelayed(searchCaptionTicker, 1200L);
+            } else {
+                searchPulsePill.setVisibility(View.GONE);
+            }
         }
         if (state == VoiceCallEngine.State.LISTENING || state == VoiceCallEngine.State.SPEAKING) {
             if (errorBannerView != null && errorBannerView.getVisibility() == View.VISIBLE) {
@@ -635,18 +757,25 @@ public final class VoiceCallActivity extends Activity implements VoiceCallEngine
         bubble.setBackground(roundedDark(BG_USER_BUBBLE, 0xFF3E4F8E, 16));
         bubble.setMaxWidth(dp(275));
 
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dp(10);
         row.addView(bubble);
-        transcriptList.addView(row, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.bottomMargin = dp(10);
+        transcriptList.addView(row, rlp);
+
+        row.setAlpha(0f);
+        row.setTranslationY(dp(12));
+        row.animate().alpha(1f).translationY(0f).setDuration(240)
+                .setInterpolator(new DecelerateInterpolator()).start();
         scrollToBottom();
     }
 
     @Override
     public void onAssistantReply(VoiceCallEngine.CallTurn turn) {
         clearWelcomeIfNeeded();
+        if (orbView != null && !turn.refTitles.isEmpty()) {
+            orbView.triggerHitBurst(turn.refTitles.size());
+        }
         if (modeBadgeView != null) {
             if (turn.isLiveDesktop) {
                 modeBadgeView.setText("● 已直连电脑全量知识库");
@@ -662,6 +791,64 @@ public final class VoiceCallActivity extends Activity implements VoiceCallEngine
         card.setPadding(dp(14), dp(11), dp(14), dp(11));
         card.setBackground(roundedDark(BG_PANEL, BORDER_SUBTLE, 16));
 
+        // Animated matched-file rail at top of assistant card so found docs visibly fly in!
+        if (!turn.refTitles.isEmpty()) {
+            TextView hitLbl = new TextView(this);
+            hitLbl.setText("✦ 已命中 " + turn.refTitles.size() + " 份知识文件");
+            hitLbl.setTextColor(0xFF7DD3FC);
+            hitLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            hitLbl.setTypeface(Typeface.DEFAULT_BOLD);
+            LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            hlp.bottomMargin = dp(6);
+            card.addView(hitLbl, hlp);
+
+            HorizontalScrollView railScroll = new HorizontalScrollView(this);
+            railScroll.setHorizontalScrollBarEnabled(false);
+            LinearLayout rail = new LinearLayout(this);
+            rail.setOrientation(LinearLayout.HORIZONTAL);
+            rail.setGravity(Gravity.CENTER_VERTICAL);
+
+            for (int i = 0; i < turn.refTitles.size(); i++) {
+                final String docTitle = turn.refTitles.get(i);
+                TextView chip = new TextView(this);
+                chip.setText("📄 " + docTitle);
+                chip.setTextColor(0xFFE0E7FF);
+                chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+                chip.setMaxLines(1);
+                chip.setEllipsize(TextUtils.TruncateAt.END);
+                chip.setMaxWidth(dp(190));
+                chip.setPadding(dp(10), dp(6), dp(10), dp(6));
+                chip.setBackground(roundedDark(0xFF1E2A4D, 0xFF4F6AD6, 12));
+
+                LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                if (i < turn.refTitles.size() - 1) chipLp.rightMargin = dp(8);
+                rail.addView(chip, chipLp);
+
+                // Staggered spring fly-in animation for each found knowledge file
+                chip.setAlpha(0f);
+                chip.setTranslationX(dp(26));
+                chip.setScaleX(0.86f);
+                chip.setScaleY(0.86f);
+                chip.animate()
+                        .alpha(1f)
+                        .translationX(0f)
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .setStartDelay(i * 100L)
+                        .setDuration(360)
+                        .setInterpolator(new OvershootInterpolator(1.15f))
+                        .start();
+            }
+
+            railScroll.addView(rail);
+            LinearLayout.LayoutParams rslp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rslp.bottomMargin = dp(9);
+            card.addView(railScroll, rslp);
+        }
+
         TextView body = new TextView(this);
         body.setText(turn.assistantText);
         body.setTextColor(TEXT_LIGHT);
@@ -669,29 +856,16 @@ public final class VoiceCallActivity extends Activity implements VoiceCallEngine
         body.setLineSpacing(dp(4), 1f);
         card.addView(body);
 
-        if (!turn.refTitles.isEmpty()) {
-            StringBuilder refSb = new StringBuilder("命中知识库：");
-            for (int i = 0; i < turn.refTitles.size(); i++) {
-                if (i > 0) refSb.append(" · ");
-                refSb.append(turn.refTitles.get(i));
-            }
-            TextView refs = new TextView(this);
-            refs.setText(refSb.toString());
-            refs.setTextColor(0xFFA5B4FC);
-            refs.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-            refs.setMaxLines(2);
-            refs.setEllipsize(TextUtils.TruncateAt.END);
-            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            rlp.topMargin = dp(6);
-            card.addView(refs, rlp);
-        }
-
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        clp.rightMargin = dp(24);
+        clp.rightMargin = dp(18);
         clp.bottomMargin = dp(12);
         transcriptList.addView(card, clp);
+
+        card.setAlpha(0f);
+        card.setTranslationY(dp(14));
+        card.animate().alpha(1f).translationY(0f).setDuration(280)
+                .setInterpolator(new DecelerateInterpolator()).start();
         scrollToBottom();
     }
 
@@ -736,38 +910,86 @@ public final class VoiceCallActivity extends Activity implements VoiceCallEngine
     }
 
     /**
-     * Custom Canvas-drawn animated breathing orb representing live call state and voice energy.
+     * High-craft Canvas-drawn Neural Knowledge Core & Radar Animation:
+     * - LISTENING: Luminous aurora gradient core + 32-bar live circular audio spectrum + floating starlight
+     * - THINKING / TRANSCRIBING: 360-degree rotating knowledge radar sweep + orbiting neural graph nodes
+     *   connected by glowing edges + flying document micro-nodes converging toward the core
+     * - SPEAKING: Expanding emerald-cyan harmonic voice ripples + hit-burst shockwave ring
      */
-    private static final class CallOrbView extends View {
-        private final Paint outerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint midPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private static final class NeuralKnowledgeOrbView extends View {
+        private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint corePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint iconTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint dashRingPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint radarPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint barPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint edgePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint nodePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint docCardPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint subTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        private final Matrix sweepMatrix = new Matrix();
+        private final RectF docRect = new RectF();
+        private final float[] spectrumBars = new float[32];
 
         private VoiceCallEngine.State state = VoiceCallEngine.State.LISTENING;
         private float targetLevel = 0f;
         private float smoothLevel = 0f;
         private float phase = 0f;
+        private float hitBurst = 0f;
         private boolean attached = false;
 
         private final Runnable frameRunnable = new Runnable() {
             @Override
             public void run() {
                 if (!attached) return;
-                phase += 0.08f;
-                smoothLevel = smoothLevel * 0.78f + targetLevel * 0.22f;
+                phase += 0.055f;
+                smoothLevel = smoothLevel * 0.72f + targetLevel * 0.28f;
+                if (hitBurst > 0.01f) {
+                    hitBurst *= 0.92f;
+                } else {
+                    hitBurst = 0f;
+                }
+                for (int i = 0; i < spectrumBars.length; i++) {
+                    float wave = 0.5f + 0.5f * (float) Math.sin(phase * 2.4f + i * 0.58f);
+                    float targetBar = (state == VoiceCallEngine.State.LISTENING)
+                            ? (0.14f + (0.20f + smoothLevel * 0.95f) * wave)
+                            : (state == VoiceCallEngine.State.SPEAKING
+                                    ? (0.20f + 0.55f * (0.5f + 0.5f * (float) Math.sin(phase * 3.6f + i * 0.72f)))
+                                    : 0.08f);
+                    spectrumBars[i] = spectrumBars[i] * 0.75f + targetBar * 0.25f;
+                }
                 invalidate();
                 postOnAnimation(this);
             }
         };
 
-        CallOrbView(Context ctx) {
+        NeuralKnowledgeOrbView(Context ctx) {
             super(ctx);
-            iconTextPaint.setColor(TEXT_LIGHT);
-            iconTextPaint.setTextAlign(Paint.Align.CENTER);
-            iconTextPaint.setTypeface(Typeface.DEFAULT_BOLD);
-            iconTextPaint.setTextSize(TypedValue.applyDimension(
-                    TypedValue.COMPLEX_UNIT_SP, 15f, ctx.getResources().getDisplayMetrics()));
+            ringPaint.setStyle(Paint.Style.STROKE);
+            dashRingPaint.setStyle(Paint.Style.STROKE);
+            dashRingPaint.setStrokeWidth(2.2f);
+            dashRingPaint.setPathEffect(new DashPathEffect(new float[] { 8f, 10f }, 0f));
+
+            barPaint.setStyle(Paint.Style.STROKE);
+            barPaint.setStrokeCap(Paint.Cap.ROUND);
+
+            edgePaint.setStyle(Paint.Style.STROKE);
+            edgePaint.setStrokeWidth(2f);
+
+            docCardPaint.setStyle(Paint.Style.FILL);
+
+            textPaint.setColor(TEXT_LIGHT);
+            textPaint.setTextAlign(Paint.Align.CENTER);
+            textPaint.setTypeface(Typeface.DEFAULT_BOLD);
+            textPaint.setTextSize(TypedValue.applyDimension(
+                    TypedValue.COMPLEX_UNIT_SP, 14.5f, ctx.getResources().getDisplayMetrics()));
+
+            subTextPaint.setColor(0xCCEEF2FF);
+            subTextPaint.setTextAlign(Paint.Align.CENTER);
+            subTextPaint.setTextSize(TypedValue.applyDimension(
+                    TypedValue.COMPLEX_UNIT_SP, 10.5f, ctx.getResources().getDisplayMetrics()));
         }
 
         void setEngineState(VoiceCallEngine.State st) {
@@ -777,6 +999,10 @@ public final class VoiceCallActivity extends Activity implements VoiceCallEngine
 
         void setAudioLevel(float level) {
             this.targetLevel = Math.max(0f, Math.min(1f, level));
+        }
+
+        void triggerHitBurst(int count) {
+            this.hitBurst = Math.min(1f, 0.65f + count * 0.1f);
         }
 
         @Override
@@ -796,47 +1022,227 @@ public final class VoiceCallActivity extends Activity implements VoiceCallEngine
         @Override
         protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
-            float cx = getWidth() * 0.5f;
-            float cy = getHeight() * 0.5f;
-            float maxR = Math.min(cx, cy) * 0.92f;
+            float w = getWidth();
+            float h = getHeight();
+            if (w <= 0 || h <= 0) return;
 
-            int baseColor;
-            String centerLabel;
-            float pulse;
-            if (state == VoiceCallEngine.State.THINKING || state == VoiceCallEngine.State.TRANSCRIBING) {
-                baseColor = COLOR_THINK;
-                centerLabel = state == VoiceCallEngine.State.TRANSCRIBING ? "识别中" : "查知识库";
-                pulse = 0.5f + 0.5f * (float) Math.sin(phase * 2.1f);
-            } else if (state == VoiceCallEngine.State.SPEAKING) {
-                baseColor = COLOR_SPEAK;
-                centerLabel = "轻点打断";
-                pulse = 0.5f + 0.5f * (float) Math.sin(phase * 2.6f);
-            } else if (state == VoiceCallEngine.State.MUTED || state == VoiceCallEngine.State.ERROR) {
-                baseColor = COLOR_MUTE;
-                centerLabel = state == VoiceCallEngine.State.MUTED ? "已静音" : "重试";
-                pulse = 0.1f;
+            float cx = w * 0.5f;
+            float cy = h * 0.5f;
+            float maxR = Math.min(cx, cy) * 0.94f;
+            float coreR = maxR * 0.38f;
+
+            boolean isSearching = (state == VoiceCallEngine.State.THINKING
+                    || state == VoiceCallEngine.State.TRANSCRIBING);
+            boolean isSpeaking = (state == VoiceCallEngine.State.SPEAKING);
+            boolean isMuted = (state == VoiceCallEngine.State.MUTED || state == VoiceCallEngine.State.ERROR);
+
+            int primaryColor;
+            int accentColor;
+            String mainLabel;
+            String subLabel;
+
+            if (isSearching) {
+                primaryColor = COLOR_THINK;
+                accentColor = COLOR_THINK_ALT;
+                mainLabel = state == VoiceCallEngine.State.TRANSCRIBING ? "识别语义" : "检索知识库";
+                subLabel = "SCANNING";
+            } else if (isSpeaking) {
+                primaryColor = COLOR_SPEAK;
+                accentColor = COLOR_SPEAK_ALT;
+                mainLabel = "正在回答";
+                subLabel = "轻点可打断";
+            } else if (isMuted) {
+                primaryColor = COLOR_MUTE;
+                accentColor = 0xFF94A3B8;
+                mainLabel = state == VoiceCallEngine.State.MUTED ? "已静音" : "点此重试";
+                subLabel = "PAUSED";
             } else {
-                baseColor = COLOR_LISTEN;
-                centerLabel = "聆听中";
-                pulse = Math.max(0.18f + 0.12f * (float) Math.sin(phase), smoothLevel);
+                primaryColor = COLOR_LISTEN;
+                accentColor = COLOR_LISTEN_ALT;
+                mainLabel = "聆听中";
+                subLabel = "直接说话";
             }
 
-            int rgb = baseColor & 0x00FFFFFF;
-            outerPaint.setColor((0x24 << 24) | rgb);
-            midPaint.setColor((0x48 << 24) | rgb);
-            corePaint.setColor((0xFF << 24) | rgb);
+            int pRgb = primaryColor & 0x00FFFFFF;
+            int aRgb = accentColor & 0x00FFFFFF;
 
-            float coreR = maxR * 0.54f;
-            float midR = coreR + maxR * (0.14f + 0.16f * pulse);
-            float outerR = coreR + maxR * (0.24f + 0.22f * pulse);
+            // 1. Soft radial aurora glow behind everything
+            float glowRadius = maxR * (0.86f + 0.10f * smoothLevel + 0.04f * (float) Math.sin(phase));
+            glowPaint.setShader(new RadialGradient(
+                    cx, cy, Math.max(1f, glowRadius),
+                    new int[] { (0x55 << 24) | pRgb, (0x22 << 24) | aRgb, 0x00000000 },
+                    new float[] { 0.15f, 0.58f, 1f },
+                    Shader.TileMode.CLAMP));
+            canvas.drawCircle(cx, cy, glowRadius, glowPaint);
 
-            canvas.drawCircle(cx, cy, outerR, outerPaint);
-            canvas.drawCircle(cx, cy, midR, midPaint);
-            canvas.drawCircle(cx, cy, coreR, corePaint);
+            // 2. State-specific dynamic layer
+            if (isSearching) {
+                drawKnowledgeRadarLayer(canvas, cx, cy, coreR, maxR, pRgb, aRgb);
+            } else if (isSpeaking) {
+                drawSpeakingRippleLayer(canvas, cx, cy, coreR, maxR, pRgb, aRgb);
+            } else if (!isMuted) {
+                drawListeningSpectrumLayer(canvas, cx, cy, coreR, maxR, pRgb, aRgb);
+            } else {
+                dashRingPaint.setColor((0x55 << 24) | pRgb);
+                canvas.drawCircle(cx, cy, coreR * 1.45f, dashRingPaint);
+            }
 
-            Paint.FontMetrics fm = iconTextPaint.getFontMetrics();
-            float textY = cy - (fm.ascent + fm.descent) * 0.5f;
-            canvas.drawText(centerLabel, cx, textY, iconTextPaint);
+            // 3. Hit-burst shockwave ring when knowledge files are found
+            if (hitBurst > 0.02f) {
+                float burstR = coreR + (maxR - coreR) * (1f - hitBurst);
+                int alpha = Math.min(255, (int) (hitBurst * 220));
+                ringPaint.setColor((alpha << 24) | 0x38BDF8);
+                ringPaint.setStrokeWidth(4.5f * hitBurst + 1.5f);
+                canvas.drawCircle(cx, cy, burstR, ringPaint);
+            }
+
+            // 4. Luminous gradient core orb
+            float breathe = isMuted ? 1f : (1f + 0.05f * (float) Math.sin(phase * 1.8f) + 0.08f * smoothLevel);
+            float drawnCoreR = coreR * breathe;
+            corePaint.setShader(new RadialGradient(
+                    cx - drawnCoreR * 0.25f, cy - drawnCoreR * 0.28f, Math.max(1f, drawnCoreR * 1.35f),
+                    new int[] { (0xFF << 24) | aRgb, (0xFF << 24) | pRgb, 0xFF141B36 },
+                    new float[] { 0f, 0.62f, 1f },
+                    Shader.TileMode.CLAMP));
+            canvas.drawCircle(cx, cy, drawnCoreR, corePaint);
+
+            // Crisp specular rim on core
+            ringPaint.setColor((0x99 << 24) | aRgb);
+            ringPaint.setStrokeWidth(2.4f);
+            canvas.drawCircle(cx, cy, drawnCoreR, ringPaint);
+
+            // 5. Center typography
+            Paint.FontMetrics fm = textPaint.getFontMetrics();
+            float mainY = cy - (fm.ascent + fm.descent) * 0.5f - dpLocal(6);
+            canvas.drawText(mainLabel, cx, mainY, textPaint);
+            canvas.drawText(subLabel, cx, mainY + dpLocal(17), subTextPaint);
+        }
+
+        private void drawListeningSpectrumLayer(
+                Canvas canvas, float cx, float cy, float coreR, float maxR, int pRgb, int aRgb) {
+            // Subtle outer orbital guide ring
+            dashRingPaint.setColor((0x44 << 24) | aRgb);
+            canvas.save();
+            canvas.rotate(phase * 12f, cx, cy);
+            canvas.drawCircle(cx, cy, maxR * 0.88f, dashRingPaint);
+            canvas.restore();
+
+            // 32-bar radial equalizer dancing with live voice energy
+            barPaint.setStrokeWidth(dpLocal(3));
+            float baseR = coreR * 1.24f;
+            float maxBarLen = (maxR * 0.84f) - baseR;
+            int count = spectrumBars.length;
+            for (int i = 0; i < count; i++) {
+                double angle = (2.0 * Math.PI * i / count) + phase * 0.25;
+                float len = Math.max(dpLocal(4), maxBarLen * spectrumBars[i]);
+                float x1 = cx + (float) Math.cos(angle) * baseR;
+                float y1 = cy + (float) Math.sin(angle) * baseR;
+                float x2 = cx + (float) Math.cos(angle) * (baseR + len);
+                float y2 = cy + (float) Math.sin(angle) * (baseR + len);
+                int alpha = Math.min(255, (int) (110 + 145 * spectrumBars[i]));
+                barPaint.setColor((alpha << 24) | ((i % 2 == 0) ? aRgb : pRgb));
+                canvas.drawLine(x1, y1, x2, y2, barPaint);
+            }
+
+            // 5 drifting ambient particles
+            for (int i = 0; i < 5; i++) {
+                double a = phase * (0.6 + i * 0.14) + i * 1.25;
+                float r = maxR * (0.72f + 0.16f * (float) Math.sin(phase + i));
+                float px = cx + (float) Math.cos(a) * r;
+                float py = cy + (float) Math.sin(a) * r;
+                nodePaint.setColor((0xAA << 24) | aRgb);
+                canvas.drawCircle(px, py, dpLocal(2) + (i % 2), nodePaint);
+            }
+        }
+
+        private void drawKnowledgeRadarLayer(
+                Canvas canvas, float cx, float cy, float coreR, float maxR, int pRgb, int aRgb) {
+            // Concentric radar scan rings
+            dashRingPaint.setColor((0x55 << 24) | aRgb);
+            canvas.drawCircle(cx, cy, maxR * 0.66f, dashRingPaint);
+            dashRingPaint.setColor((0x44 << 24) | pRgb);
+            canvas.drawCircle(cx, cy, maxR * 0.90f, dashRingPaint);
+
+            // Rotating 360-degree radar sweep fan
+            SweepGradient sweep = new SweepGradient(
+                    cx, cy,
+                    new int[] { 0x00000000, 0x00000000, (0x22 << 24) | pRgb, (0x88 << 24) | aRgb, 0x00000000 },
+                    new float[] { 0f, 0.58f, 0.78f, 0.97f, 1f });
+            sweepMatrix.setRotate((phase * 145f) % 360f, cx, cy);
+            sweep.setLocalMatrix(sweepMatrix);
+            radarPaint.setShader(sweep);
+            canvas.drawCircle(cx, cy, maxR * 0.90f, radarPaint);
+
+            // 6 orbiting knowledge graph nodes + glowing neural edges + mini doc cards converging inward
+            int nodeCount = 6;
+            float[] nx = new float[nodeCount];
+            float[] ny = new float[nodeCount];
+            for (int i = 0; i < nodeCount; i++) {
+                double angle = (2.0 * Math.PI * i / nodeCount) + phase * (0.95 + (i % 2) * 0.25);
+                float orbitR = maxR * (0.64f + 0.22f * (float) Math.sin(phase * 1.4f + i * 1.1f));
+                nx[i] = cx + (float) Math.cos(angle) * orbitR;
+                ny[i] = cy + (float) Math.sin(angle) * orbitR;
+            }
+
+            // Connect knowledge nodes to core & neighbors (graph feel)
+            for (int i = 0; i < nodeCount; i++) {
+                edgePaint.setColor((0x55 << 24) | aRgb);
+                canvas.drawLine(cx, cy, nx[i], ny[i], edgePaint);
+                int next = (i + 1) % nodeCount;
+                edgePaint.setColor((0x44 << 24) | pRgb);
+                canvas.drawLine(nx[i], ny[i], nx[next], ny[next], edgePaint);
+            }
+
+            // Draw mini glowing document badges on alternating nodes
+            for (int i = 0; i < nodeCount; i++) {
+                if (i % 2 == 0) {
+                    float dw = dpLocal(9);
+                    float dh = dpLocal(11);
+                    docRect.set(nx[i] - dw * 0.5f, ny[i] - dh * 0.5f, nx[i] + dw * 0.5f, ny[i] + dh * 0.5f);
+                    docCardPaint.setColor((0xDD << 24) | aRgb);
+                    canvas.drawRoundRect(docRect, 3f, 3f, docCardPaint);
+                    ringPaint.setColor(0xFFFFFFFF);
+                    ringPaint.setStrokeWidth(1.4f);
+                    canvas.drawRoundRect(docRect, 3f, 3f, ringPaint);
+                } else {
+                    nodePaint.setColor((0xEE << 24) | pRgb);
+                    canvas.drawCircle(nx[i], ny[i], dpLocal(4), nodePaint);
+                }
+            }
+        }
+
+        private void drawSpeakingRippleLayer(
+                Canvas canvas, float cx, float cy, float coreR, float maxR, int pRgb, int aRgb) {
+            // 3 expanding harmonic wave rings
+            for (int i = 0; i < 3; i++) {
+                float progress = ((phase * 0.42f) + i / 3f) % 1f;
+                float r = coreR * 1.15f + (maxR * 0.92f - coreR * 1.15f) * progress;
+                int alpha = Math.max(0, Math.min(255, (int) ((1f - progress) * 175)));
+                ringPaint.setColor((alpha << 24) | ((i % 2 == 0) ? aRgb : pRgb));
+                ringPaint.setStrokeWidth(dpLocal(2) + (1f - progress) * dpLocal(2));
+                canvas.drawCircle(cx, cy, r, ringPaint);
+            }
+
+            // Gentle outer vocal spectrum dots
+            int count = spectrumBars.length;
+            float baseR = coreR * 1.32f;
+            float maxBarLen = (maxR * 0.78f) - baseR;
+            barPaint.setStrokeWidth(dpLocal(3));
+            for (int i = 0; i < count; i += 2) {
+                double angle = (2.0 * Math.PI * i / count) - phase * 0.35;
+                float len = Math.max(dpLocal(4), maxBarLen * spectrumBars[i]);
+                float x1 = cx + (float) Math.cos(angle) * baseR;
+                float y1 = cy + (float) Math.sin(angle) * baseR;
+                float x2 = cx + (float) Math.cos(angle) * (baseR + len);
+                float y2 = cy + (float) Math.sin(angle) * (baseR + len);
+                barPaint.setColor((0xCC << 24) | aRgb);
+                canvas.drawLine(x1, y1, x2, y2, barPaint);
+            }
+        }
+
+        private float dpLocal(int v) {
+            return TypedValue.applyDimension(
+                    TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics());
         }
     }
 }

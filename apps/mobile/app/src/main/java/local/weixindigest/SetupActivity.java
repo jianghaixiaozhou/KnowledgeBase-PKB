@@ -165,6 +165,8 @@ public final class SetupActivity extends Activity {
     private EditText homeSearchInput;
     private String homeSearchQuery = "";
     private LinearLayout homeCrossSearchBox;
+    private LinearLayout homeInlineQaBox;
+    private LinearLayout homeFeedFilterRow;
     private TextView homeDigestText;
     private TextView homeDigestTogglePill;
     private boolean homeDigestExpanded = false;
@@ -1157,18 +1159,21 @@ public final class SetupActivity extends Activity {
         shlp.setMargins(0, 0, 0, dp(10));
         searchCard.addView(searchHeader, shlp);
 
-        homeSearchInput = UiStyle.createStyledInput(this, "搜今日、近7天日记、待办、语音或 Wiki 词条…");
+        homeSearchInput = UiStyle.createStyledInput(this, "输入问题向知识库提问，或搜今日记录 / Wiki…");
         homeSearchInput.setSingleLine(true);
-        homeSearchInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        homeSearchInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEND);
         homeSearchInput.setOnEditorActionListener(new TextView.OnEditorActionListener() {
             @Override
             public boolean onEditorAction(TextView v, int actionId, android.view.KeyEvent event) {
-                if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) {
+                if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEND
+                        || actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) {
                     homeSearchQuery = v.getText() == null ? "" : v.getText().toString().trim();
-                    refreshHomeDigestAndFeed();
                     android.view.inputmethod.InputMethodManager imm =
                             (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
                     if (imm != null) imm.hideSoftInputFromWindow(v.getWindowToken(), 0);
+                    if (!homeSearchQuery.isEmpty()) {
+                        runHomeInlineKnowledgeQa(homeSearchQuery);
+                    }
                     return true;
                 }
                 return false;
@@ -1184,6 +1189,52 @@ public final class SetupActivity extends Activity {
         });
         searchCard.addView(UiStyle.wrapClearableSearchInput(this, homeSearchInput), new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // Action row: Text Q&A answer + Real-time Voice Call
+        LinearLayout kbActionRow = new LinearLayout(this);
+        kbActionRow.setOrientation(LinearLayout.HORIZONTAL);
+        kbActionRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams kbarLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        kbarLp.setMargins(0, dp(10), 0, 0);
+
+        Button askBtn = UiStyle.createSecondaryButton(this, "文字提问回答");
+        askBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                String q = homeSearchInput.getText() == null ? "" : homeSearchInput.getText().toString().trim();
+                android.view.inputmethod.InputMethodManager imm =
+                        (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+                if (imm != null) imm.hideSoftInputFromWindow(homeSearchInput.getWindowToken(), 0);
+                if (q.isEmpty()) {
+                    Toast.makeText(SetupActivity.this, "请先在上方输入你想问知识库的问题", Toast.LENGTH_SHORT).show();
+                    homeSearchInput.requestFocus();
+                    return;
+                }
+                runHomeInlineKnowledgeQa(q);
+            }
+        });
+        LinearLayout.LayoutParams askLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        askLp.rightMargin = dp(8);
+        kbActionRow.addView(askBtn, askLp);
+
+        Button voiceCallBtn = UiStyle.createPrimaryButton(this, "● 实时语音通话");
+        voiceCallBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(SetupActivity.this, VoiceCallActivity.class));
+            }
+        });
+        kbActionRow.addView(voiceCallBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        searchCard.addView(kbActionRow, kbarLp);
+
+        homeInlineQaBox = new LinearLayout(this);
+        homeInlineQaBox.setOrientation(LinearLayout.VERTICAL);
+        homeInlineQaBox.setVisibility(View.GONE);
+        LinearLayout.LayoutParams qalp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        qalp.setMargins(0, dp(10), 0, 0);
+        searchCard.addView(homeInlineQaBox, qalp);
 
         homeCrossSearchBox = new LinearLayout(this);
         homeCrossSearchBox.setOrientation(LinearLayout.VERTICAL);
@@ -1213,7 +1264,8 @@ public final class SetupActivity extends Activity {
         });
         feedCard.addView(feedHeader);
 
-        LinearLayout feedFilterRow = createSegmentedTrack();
+        homeFeedFilterRow = createSegmentedTrack();
+        LinearLayout feedFilterRow = homeFeedFilterRow;
         String[][] feedFilters = new String[][]{
                 {"all", "全部"},
                 {"notif", "通知"},
@@ -9395,14 +9447,22 @@ public final class SetupActivity extends Activity {
         });
 
         int total = unified.size();
+        boolean showFeedBody = homeFeedExpanded || searching;
         if (homeFeedTogglePill != null) {
             if (searching) {
                 homeFeedTogglePill.setText("匹配 " + total + " 条");
-            } else if (total <= 4) {
-                homeFeedTogglePill.setText("共 " + total + " 条");
+            } else if (homeFeedExpanded) {
+                homeFeedTogglePill.setText("收起 ▴");
             } else {
-                homeFeedTogglePill.setText(homeFeedExpanded ? "收起 ▴" : ("展开全部 (" + total + ") ▾"));
+                homeFeedTogglePill.setText("展开 (" + total + ") ▾");
             }
+        }
+        if (homeFeedFilterRow != null) {
+            homeFeedFilterRow.setVisibility(showFeedBody ? View.VISIBLE : View.GONE);
+        }
+        feedContainer.setVisibility(showFeedBody ? View.VISIBLE : View.GONE);
+        if (!showFeedBody) {
+            return;
         }
 
         if (total == 0) {
@@ -9414,7 +9474,7 @@ public final class SetupActivity extends Activity {
             return;
         }
 
-        int limit = (searching || homeFeedExpanded) ? Math.min(total, 50) : Math.min(total, 4);
+        int limit = Math.min(total, 50);
         SimpleDateFormat hhmm = new SimpleDateFormat("HH:mm", Locale.CHINA);
         for (int i = 0; i < limit; i++) {
             String[] item = unified.get(i);

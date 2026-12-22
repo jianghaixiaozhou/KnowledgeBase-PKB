@@ -1116,6 +1116,10 @@ final class ArkMindSyncBridge {
     }
 
     private static QaResult tryDirectDesktopAgentChat(AppConfig cfg, String question) {
+        return tryDirectDesktopAgentChat(cfg, question, null);
+    }
+
+    private static QaResult tryDirectDesktopAgentChat(AppConfig cfg, String question, List<String[]> historyTurns) {
         String baseUrl = cfg.getDesktopApiUrl();
         if (baseUrl == null || baseUrl.trim().isEmpty()) return null;
         long t0 = System.currentTimeMillis();
@@ -1146,7 +1150,25 @@ final class ArkMindSyncBridge {
                 reqBody.put("mode", "standard");
                 reqBody.put("stream", false);
                 reqBody.put("historyExplicit", true);
-                reqBody.put("history", new JSONArray());
+                JSONArray histArr = new JSONArray();
+                if (historyTurns != null) {
+                    for (String[] turn : historyTurns) {
+                        if (turn == null || turn.length < 2) continue;
+                        if (turn[0] != null && !turn[0].trim().isEmpty()) {
+                            JSONObject u = new JSONObject();
+                            u.put("role", "user");
+                            u.put("content", turn[0].trim());
+                            histArr.put(u);
+                        }
+                        if (turn[1] != null && !turn[1].trim().isEmpty()) {
+                            JSONObject a = new JSONObject();
+                            a.put("role", "assistant");
+                            a.put("content", turn[1].trim());
+                            histArr.put(a);
+                        }
+                    }
+                }
+                reqBody.put("history", histArr);
                 reqBody.put("tools", tools);
                 reqBody.put("topK", 8);
                 reqBody.put("includeContent", true);
@@ -1293,6 +1315,121 @@ final class ArkMindSyncBridge {
                 sysPrompt,
                 userPrompt,
                 1800);
+        return new QaResult(answer, live);
+    }
+
+    static QaResult askKnowledgeBaseForVoiceCall(Context ctx, String question, List<String[]> historyTurns) throws Exception {
+        String q = question == null ? "" : question.trim();
+        if (q.isEmpty()) {
+            throw new IllegalArgumentException("未识别到语音内容");
+        }
+        AppConfig cfg = AppConfig.get(ctx.getApplicationContext());
+
+        // Tier 0: Direct Desktop Agent Chat with voice-call spoken style instruction + multi-turn history
+        String voiceMessage = "[语音通话模式：用户正在与你实时语音对话。请检索个人知识库后，用自然、温暖、简洁的中文口语直接回答，先说结论再补关键细节，控制在2到4句话以内；绝对不要输出Markdown符号、星号、井号、列表编号或链接] " + q;
+        QaResult desktopRes = tryDirectDesktopAgentChat(cfg, voiceMessage, historyTurns);
+        if (desktopRes != null) {
+            return desktopRes;
+        }
+
+        if (!cfg.isLlmEnabled() || !cfg.hasLlmCredentials()) {
+            throw new IllegalStateException(
+                    cfg.hasDesktopApi()
+                            ? "电脑端暂未在线，且手机端未配置回退大模型，请在设置中确认电脑端已开启或填写大模型接口"
+                            : "请先在设置中配对电脑端直连，或配置手机端大模型接口");
+        }
+
+        LiveSearchResult live = searchDesktopLive(ctx, q, 6);
+        StringBuilder contextSb = new StringBuilder();
+        if (!live.hits.isEmpty()) {
+            contextSb.append("## 命中的知识库内容（").append(live.channelLabel).append("）\n");
+            for (int i = 0; i < live.hits.size(); i++) {
+                LiveSearchHit h = live.hits.get(i);
+                contextSb.append("### ").append(h.title).append("\n");
+                String body = !h.content.isEmpty() ? h.content : h.snippet;
+                if (body.length() > 1000) body = body.substring(0, 1000) + "…";
+                contextSb.append(body).append("\n\n");
+            }
+        }
+
+        if (!live.isLiveDesktop) {
+            String digest = loadCachedDigest(ctx);
+            if (digest != null && !digest.trim().isEmpty()) {
+                String d = digest.trim();
+                if (d.length() > 1200) d = d.substring(0, 1200) + "…";
+                contextSb.append("## 桌面端知识库简报\n").append(d).append("\n\n");
+            }
+        }
+
+        // Supplement with today's voice notes & recent daily reports for fresh context
+        try {
+            String today = VoiceStore.todayString();
+            List<VoiceStore.Segment> segs = VoiceStore.loadSegments(ctx.getApplicationContext(), today);
+            if (segs != null && !segs.isEmpty()) {
+                StringBuilder vsb = new StringBuilder();
+                int start = Math.max(0, segs.size() - 8);
+                for (int i = start; i < segs.size(); i++) {
+                    VoiceStore.Segment seg = segs.get(i);
+                    if (seg != null && seg.text != null && !seg.text.trim().isEmpty()) {
+                        vsb.append("- ").append(VoiceStore.formatClockTime(seg.timestampMs))
+                                .append(" ").append(seg.text.trim()).append("\n");
+                    }
+                }
+                if (vsb.length() > 0) {
+                    contextSb.append("## 今日语音记录\n").append(vsb).append("\n");
+                }
+            }
+        } catch (Exception ignored) {
+        }
+
+        try {
+            String todayDay = SyncScheduler.todayDay(System.currentTimeMillis());
+            List<String> days = SyncScheduler.recentPastDays(todayDay, 3);
+            if (!days.isEmpty()) {
+                List<EventQueue.ExportRecord> exports = EventQueue.get(ctx.getApplicationContext())
+                        .exportsInRange(days.get(0), todayDay);
+                if (!exports.isEmpty()) {
+                    contextSb.append("## 手机端近期日报\n");
+                    int added = 0;
+                    for (int i = exports.size() - 1; i >= 0 && added < 2; i--) {
+                        EventQueue.ExportRecord rec = exports.get(i);
+                        if (rec.markdown == null || rec.markdown.trim().isEmpty()) continue;
+                        String snippet = rec.markdown.trim();
+                        if (snippet.length() > 800) snippet = snippet.substring(0, 800) + "…";
+                        contextSb.append("### ").append(rec.day).append("\n").append(snippet).append("\n\n");
+                        added++;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+
+        StringBuilder convSb = new StringBuilder();
+        if (historyTurns != null && !historyTurns.isEmpty()) {
+            convSb.append("## 最近通话上下文\n");
+            for (String[] turn : historyTurns) {
+                if (turn == null || turn.length < 2) continue;
+                convSb.append("用户：").append(turn[0]).append("\n");
+                convSb.append("助手：").append(turn[1]).append("\n");
+            }
+            convSb.append("\n");
+        }
+
+        String sysPrompt = "你是 ArkMind 个人知识库实时语音助手，正在和用户进行语音通话。"
+                + "请优先根据提供的个人知识库和今日记录回答；回答必须像真人打电话一样自然简洁，先给结论再补要点，控制在2到4句话以内。"
+                + "严禁输出任何Markdown格式、星号、井号、列表编号或网址。如果知识库里没查到，直接坦诚说没查到即可。";
+        String userPrompt = convSb.toString()
+                + "用户刚才说：" + q + "\n\n<knowledge_context>\n"
+                + (contextSb.length() > 0 ? contextSb.toString() : "（当前未命中特定知识库条目）")
+                + "</knowledge_context>";
+        String answer = LlmClient.complete(
+                cfg.getLlmBaseUrl(),
+                cfg.getLlmModel(),
+                cfg.getLlmApiKey(),
+                cfg.getLlmApiFormat(),
+                sysPrompt,
+                userPrompt,
+                600);
         return new QaResult(answer, live);
     }
 }

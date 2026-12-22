@@ -126,7 +126,7 @@ final class VoiceCallVisualStage {
 
         LinearLayout outer = new LinearLayout(ctx);
         outer.setOrientation(LinearLayout.VERTICAL);
-        outer.setPadding(dp(ctx, 14), dp(12), dp(14), dp(12));
+        outer.setPadding(dp(ctx, 14), dp(ctx, 12), dp(ctx, 14), dp(ctx, 12));
         outer.setBackground(rounded(ctx, BG_CARD, BORDER, 20));
 
         // Top slide header bar: type badge + page badge + question snippet
@@ -140,7 +140,7 @@ final class VoiceCallVisualStage {
         typePill.setTextColor(ACCENT_CYAN);
         typePill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
         typePill.setTypeface(Typeface.DEFAULT_BOLD);
-        typePill.setPadding(dp(ctx, 9), dp(4), dp(9), dp(4));
+        typePill.setPadding(dp(ctx, 9), dp(ctx, 4), dp(ctx, 9), dp(ctx, 4));
         typePill.setBackground(rounded(ctx, 0xFF152A4A, 0xFF2F5E94, 10));
         hdr.addView(typePill);
 

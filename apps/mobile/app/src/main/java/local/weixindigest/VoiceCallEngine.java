@@ -289,7 +289,7 @@ final class VoiceCallEngine {
                     preRollPos = 0;
                     preRollFilled = false;
                     fallbackVad.reset();
-                    if (sileroVad != null) sileroVad.reset();
+                    if (sileroVad != null) sileroVad.flushAndPopSegments();
                 }
 
                 // Only actively listen when in LISTENING state and not muted
@@ -315,32 +315,27 @@ final class VoiceCallEngine {
                     emitAudioLevel(computeNormalizedLevel(frame, read));
                 }
 
-                boolean frameSpeechNow;
                 if (sileroVad != null) {
                     for (int i = 0; i < read; i++) {
                         floatFrame[i] = frame[i] / 32768.0f;
                     }
-                    boolean detected = sileroVad.isSpeech(floatFrame);
-                    if (detected) {
-                        sileroSpeechStreak++;
-                        sileroSilenceStreak = 0;
-                        if (sileroSpeechStreak >= 2) {
-                            frameSpeechNow = true;
-                        } else {
-                            frameSpeechNow = inSpeech;
-                        }
-                    } else {
-                        sileroSilenceStreak++;
-                        if (sileroSilenceStreak >= 2) sileroSpeechStreak = 0;
-                        if (inSpeech && sileroSilenceStreak >= SILERO_END_SILENCE_FRAMES) {
-                            frameSpeechNow = false;
-                        } else {
-                            frameSpeechNow = inSpeech;
+                    List<float[]> popped = sileroVad.acceptAndPopSegments(floatFrame);
+                    if (popped != null && !popped.isEmpty()) {
+                        final float[] segSamples = popped.get(popped.size() - 1);
+                        if (segSamples != null && segSamples.length >= MIN_SPEECH_SAMPLES) {
+                            final int token = turnToken.incrementAndGet();
+                            setState(State.TRANSCRIBING, "正在识别你的话…");
+                            workerExecutor.execute(new Runnable() {
+                                @Override
+                                public void run() {
+                                    handleCapturedFloatUtterance(segSamples, token);
+                                }
+                            });
                         }
                     }
-                } else {
-                    frameSpeechNow = fallbackVad.processFrame(frame, read);
+                    continue;
                 }
+                boolean frameSpeechNow = fallbackVad.processFrame(frame, read);
 
                 if (!inSpeech && frameSpeechNow) {
                     // Utterance started: flush pre-roll buffer
@@ -383,7 +378,7 @@ final class VoiceCallEngine {
                         preRollPos = 0;
                         preRollFilled = false;
                         fallbackVad.reset();
-                        if (sileroVad != null) sileroVad.reset();
+                        if (sileroVad != null) sileroVad.flushAndPopSegments();
                     }
                 } else {
                     // Write into pre-roll ring buffer
@@ -404,7 +399,7 @@ final class VoiceCallEngine {
             }
         } finally {
             if (sileroVad != null) {
-                try { sileroVad.close(); } catch (Throwable ignored) {}
+                try { sileroVad.release(); } catch (Throwable ignored) {}
             }
             if (aec != null) {
                 try { aec.release(); } catch (Throwable ignored) {}
@@ -441,6 +436,34 @@ final class VoiceCallEngine {
             }
         }
         return null;
+    }
+
+    private void handleCapturedFloatUtterance(float[] samples, final int token) {
+        if (!running.get() || token != turnToken.get()) return;
+        try {
+            if (!VoiceModelManager.isSenseVoiceReady(appCtx)) {
+                notifyError("本地 SenseVoice 语音识别模型尚未下载，请先在「记录 → 语音」下载离线模型，或直接用下方输入框提问");
+                resumeListeningIfCurrent(token);
+                return;
+            }
+            String text = SherpaOnnxEngine.transcribeFloat16kLocally(appCtx, samples);
+            AppConfig cfg = AppConfig.get(appCtx);
+            String hotwords = cfg.getVoiceHotwords();
+            if (hotwords != null && !hotwords.trim().isEmpty()) {
+                text = VoiceStore.applyHotwords(text, hotwords);
+            }
+            text = text == null ? "" : text.trim();
+            if (text.isEmpty() || text.length() <= 1) {
+                resumeListeningIfCurrent(token);
+                return;
+            }
+            handleUserText(text, token);
+        } catch (Throwable t) {
+            if (running.get() && token == turnToken.get()) {
+                notifyError("语音识别失败：" + t.getMessage());
+                resumeListeningIfCurrent(token);
+            }
+        }
     }
 
     private void handleCapturedUtterance(short[] pcm, int len, final int token) {
@@ -502,12 +525,12 @@ final class VoiceCallEngine {
             List<String> refTitles = new ArrayList<String>();
             String channelLabel = "";
             boolean isLive = false;
-            if (res != null && res.searchInfo != null) {
-                channelLabel = res.searchInfo.channelLabel;
-                isLive = res.searchInfo.isLiveDesktop;
-                if (res.searchInfo.hits != null) {
-                    for (int i = 0; i < res.searchInfo.hits.size() && refTitles.size() < 4; i++) {
-                        ArkMindSyncBridge.LiveSearchHit h = res.searchInfo.hits.get(i);
+            if (res != null && res.search != null) {
+                channelLabel = res.search.channelLabel;
+                isLive = res.search.isLiveDesktop;
+                if (res.search.hits != null) {
+                    for (int i = 0; i < res.search.hits.size() && refTitles.size() < 4; i++) {
+                        ArkMindSyncBridge.LiveSearchHit h = res.search.hits.get(i);
                         if (h != null && h.title != null && !h.title.trim().isEmpty()) {
                             String title = h.title.trim();
                             if (!refTitles.contains(title)) refTitles.add(title);

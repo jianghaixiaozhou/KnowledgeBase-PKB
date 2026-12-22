@@ -115,6 +115,31 @@ public final class SherpaOnnxEngine {
         return transcribeWavLocallyDetailed(ctx, wavFile).text;
     }
 
+    static String transcribeFloat16kLocally(Context ctx, float[] samples) throws Exception {
+        if (!VoiceModelManager.isSenseVoiceReady(ctx)) {
+            throw new IllegalStateException("本地 SenseVoice 语音模型尚未下载，请先在「记录 → 语音」下载本地模型");
+        }
+        if (samples == null || samples.length < 1600) {
+            return "";
+        }
+        synchronized (REC_LOCK) {
+            OfflineRecognizer rec = ensureRecognizerLocked(ctx);
+            OfflineStream stream = rec.createStream();
+            try {
+                stream.acceptWaveform(samples, 16000);
+                rec.decode(stream);
+                OfflineRecognizerResult res = rec.getResult(stream);
+                String raw = res == null ? "" : res.getText();
+                return cleanSenseVoiceOutput(raw);
+            } finally {
+                try {
+                    stream.release();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
     static String transcribePcm16kLocally(Context ctx, short[] pcm, int count) throws Exception {
         if (!VoiceModelManager.isSenseVoiceReady(ctx)) {
             throw new IllegalStateException("本地 SenseVoice 语音模型尚未下载，请先在「记录 → 语音」下载本地模型");

@@ -9313,6 +9313,121 @@ public final class SetupActivity extends Activity {
         homeCrossSearchBox.addView(liveBtn, lblp);
     }
 
+    private void runHomeInlineKnowledgeQa(final String question) {
+        if (homeInlineQaBox == null) return;
+        final String q = question == null ? "" : question.trim();
+        if (q.isEmpty()) return;
+
+        homeInlineQaBox.removeAllViews();
+        homeInlineQaBox.setVisibility(View.VISIBLE);
+
+        LinearLayout loadingBox = new LinearLayout(this);
+        loadingBox.setOrientation(LinearLayout.VERTICAL);
+        loadingBox.setBackground(UiStyle.rounded(this, UiStyle.PRIMARY_SOFT, UiStyle.PRIMARY_BORDER, 1, 14));
+        loadingBox.setPadding(dp(12), dp(10), dp(12), dp(10));
+        loadingBox.addView(UiStyle.createSubtleText(this, "正在检索知识库并生成回答…"));
+        homeInlineQaBox.addView(loadingBox);
+
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                ArkMindSyncBridge.QaResult res = null;
+                String err = null;
+                try {
+                    res = ArkMindSyncBridge.askKnowledgeBaseLive(SetupActivity.this, q);
+                } catch (Exception ex) {
+                    err = ex.getMessage() != null ? ex.getMessage() : "知识库问答失败";
+                }
+                final ArkMindSyncBridge.QaResult finalRes = res;
+                final String finalErr = err;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (isFinishing() || isDestroyed() || homeInlineQaBox == null) return;
+                        homeInlineQaBox.removeAllViews();
+                        homeInlineQaBox.setVisibility(View.VISIBLE);
+
+                        LinearLayout box = new LinearLayout(SetupActivity.this);
+                        box.setOrientation(LinearLayout.VERTICAL);
+                        box.setPadding(dp(12), dp(11), dp(12), dp(11));
+
+                        if (finalErr != null || finalRes == null) {
+                            box.setBackground(UiStyle.rounded(
+                                    SetupActivity.this, UiStyle.ERR_BG, UiStyle.ERR_BORDER, 1, 14));
+                            TextView errTv = new TextView(SetupActivity.this);
+                            errTv.setText(finalErr != null ? finalErr : "未能获取知识库回答");
+                            errTv.setTextColor(UiStyle.ERR_TEXT);
+                            errTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+                            box.addView(errTv);
+                            homeInlineQaBox.addView(box);
+                            return;
+                        }
+
+                        box.setBackground(UiStyle.rounded(
+                                SetupActivity.this, UiStyle.BG_SUBTLE, UiStyle.PRIMARY_BORDER, 1, 14));
+
+                        LinearLayout hdr = new LinearLayout(SetupActivity.this);
+                        hdr.setOrientation(LinearLayout.HORIZONTAL);
+                        hdr.setGravity(Gravity.CENTER_VERTICAL);
+                        String ch = (finalRes.search != null && finalRes.search.isLiveDesktop)
+                                ? "知识库直连回答" : "本地知识库回答";
+                        TextView badge = UiStyle.createPillBadge(
+                                SetupActivity.this, ch, UiStyle.PRIMARY_SOFT, UiStyle.PRIMARY_TEXT);
+                        hdr.addView(badge);
+                        View spacer = new View(SetupActivity.this);
+                        hdr.addView(spacer, new LinearLayout.LayoutParams(0, dp(1), 1f));
+                        TextView closeBtn = UiStyle.createPillBadge(
+                                SetupActivity.this, "收起", UiStyle.BG_CARD, UiStyle.TEXT_MUTED);
+                        closeBtn.setOnClickListener(new View.OnClickListener() {
+                            @Override
+                            public void onClick(View v) {
+                                homeInlineQaBox.setVisibility(View.GONE);
+                                homeInlineQaBox.removeAllViews();
+                            }
+                        });
+                        hdr.addView(closeBtn);
+                        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                        hlp.bottomMargin = dp(8);
+                        box.addView(hdr, hlp);
+
+                        TextView ansTv = new TextView(SetupActivity.this);
+                        ansTv.setText(MarkdownFormatter.renderMarkdown(
+                                finalRes.answer == null ? "" : finalRes.answer.trim(), false, 0, ""));
+                        ansTv.setTextColor(UiStyle.TEXT_PRIMARY);
+                        ansTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+                        ansTv.setLineSpacing(dp(3), 1f);
+                        ansTv.setTextIsSelectable(true);
+                        box.addView(ansTv);
+
+                        if (finalRes.search != null && finalRes.search.hits != null
+                                && !finalRes.search.hits.isEmpty()) {
+                            StringBuilder srcSb = new StringBuilder("参考来源：");
+                            int added = 0;
+                            for (int i = 0; i < finalRes.search.hits.size() && added < 4; i++) {
+                                ArkMindSyncBridge.LiveSearchHit h = finalRes.search.hits.get(i);
+                                if (h == null || h.title == null || h.title.trim().isEmpty()) continue;
+                                if (added > 0) srcSb.append(" · ");
+                                srcSb.append(h.title.trim());
+                                added++;
+                            }
+                            if (added > 0) {
+                                TextView srcTv = UiStyle.createSubtleText(SetupActivity.this, srcSb.toString());
+                                srcTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+                                LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                                slp.topMargin = dp(8);
+                                box.addView(srcTv, slp);
+                            }
+                        }
+
+                        homeInlineQaBox.addView(box);
+                    }
+                });
+            }
+        }, "ArkMindHomeInlineQa").start();
+    }
+
     private void refreshHomeDigestAndFeed() {
         EventQueue queue = EventQueue.get(this);
         String today = SyncScheduler.todayDay(System.currentTimeMillis());

@@ -39,6 +39,7 @@ final class VoiceCallEngine {
         final boolean isLiveDesktop;
         final List<String> refTitles;
         final List<String> actionBadges;
+        final VoiceCallVisualStage.VisualSpec visualSpec;
         final long timestampMs;
 
         CallTurn(
@@ -48,6 +49,7 @@ final class VoiceCallEngine {
                 boolean isLiveDesktop,
                 List<String> refTitles,
                 List<String> actionBadges,
+                VoiceCallVisualStage.VisualSpec visualSpec,
                 long timestampMs) {
             this.userText = userText == null ? "" : userText;
             this.assistantText = assistantText == null ? "" : assistantText;
@@ -55,6 +57,7 @@ final class VoiceCallEngine {
             this.isLiveDesktop = isLiveDesktop;
             this.refTitles = refTitles == null ? new ArrayList<String>() : refTitles;
             this.actionBadges = actionBadges == null ? new ArrayList<String>() : actionBadges;
+            this.visualSpec = visualSpec;
             this.timestampMs = timestampMs;
         }
     }
@@ -578,7 +581,7 @@ final class VoiceCallEngine {
             }
 
             final CallTurn turn = new CallTurn(
-                    userText, spokenAnswer, channelLabel, isLive, refTitles, actRes.executedBadges, System.currentTimeMillis());
+                    userText, spokenAnswer, channelLabel, isLive, refTitles, actRes.executedBadges, actRes.visualSpec, System.currentTimeMillis());
             synchronized (turns) {
                 turns.add(turn);
             }

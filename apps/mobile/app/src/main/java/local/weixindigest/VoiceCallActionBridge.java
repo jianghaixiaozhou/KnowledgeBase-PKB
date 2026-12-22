@@ -24,10 +24,15 @@ final class VoiceCallActionBridge {
     static final class ActionParseResult {
         final String cleanReply;
         final List<String> executedBadges;
+        final VoiceCallVisualStage.VisualSpec visualSpec;
 
-        ActionParseResult(String cleanReply, List<String> executedBadges) {
+        ActionParseResult(
+                String cleanReply,
+                List<String> executedBadges,
+                VoiceCallVisualStage.VisualSpec visualSpec) {
             this.cleanReply = cleanReply == null ? "" : cleanReply;
             this.executedBadges = executedBadges == null ? new ArrayList<String>() : executedBadges;
+            this.visualSpec = visualSpec;
         }
     }
 
@@ -109,6 +114,17 @@ final class VoiceCallActionBridge {
         return sb.toString().trim();
     }
 
+    static String buildVisualProtocolInstruction() {
+        return "【可视化动画卡片指令】在口语回答末尾，请尽量附带一个简短的静默JSON卡片块（系统会渲染成动态PPT/流程图/图表/星图，不会念出来），"
+                + "按最适合当前内容的方式从以下5种type中选1种：\n"
+                + "<ARK_VISUAL>{\"type\":\"slide\",\"title\":\"精炼标题\",\"points\":[{\"label\":\"关键点\",\"detail\":\"一句话说明\"}]}</ARK_VISUAL>\n"
+                + "或 type=\"timeline\"（steps:[{title,detail,state:\"done|active|todo\"}]）\n"
+                + "或 type=\"metrics\"（items:[{label,value,percent:0-100}]）\n"
+                + "或 type=\"compare\"（leftTitle,rightTitle,rows:[{topic,left,right}]）\n"
+                + "或 type=\"graph\"（center,nodes:[{label,detail}]）\n"
+                + "确保 JSON 合法、文字简短清晰（每项不超过22字）。";
+    }
+
     static String buildActionProtocolInstruction() {
         return "【可执行待办与AI建议指令】如果用户在对话中明确告知了某件待办的真实进展（如已完成、正在做、延期、不需要做了）、"
                 + "要求新增或修改待办、或者明确采纳/拒绝/暂缓某条 AI 小建议，请在你的口语回答末尾额外附带一个静默指令块"
@@ -121,37 +137,54 @@ final class VoiceCallActionBridge {
     }
 
     static ActionParseResult parseAndExecuteActions(Context ctx, String rawReply) {
-        if (rawReply == null) return new ActionParseResult("", new ArrayList<String>());
-        int start = rawReply.indexOf("<ARK_ACTIONS>");
-        if (start < 0) {
-            return new ActionParseResult(rawReply.trim(), new ArrayList<String>());
+        if (rawReply == null) {
+            return new ActionParseResult("", new ArrayList<String>(), null);
         }
-        int end = rawReply.indexOf("</ARK_ACTIONS>", start);
-        String jsonStr;
-        String cleanReply;
-        if (end > start) {
-            jsonStr = rawReply.substring(start + "<ARK_ACTIONS>".length(), end).trim();
-            cleanReply = (rawReply.substring(0, start) + " " + rawReply.substring(end + "</ARK_ACTIONS>".length())).trim();
-        } else {
-            jsonStr = rawReply.substring(start + "<ARK_ACTIONS>".length()).trim();
-            cleanReply = rawReply.substring(0, start).trim();
+        String working = rawReply;
+        VoiceCallVisualStage.VisualSpec visualSpec = null;
+
+        // 1. Extract & strip <ARK_VISUAL>...</ARK_VISUAL>
+        int vStart = working.indexOf("<ARK_VISUAL>");
+        if (vStart >= 0) {
+            int vEnd = working.indexOf("</ARK_VISUAL>", vStart);
+            String vJson;
+            if (vEnd > vStart) {
+                vJson = working.substring(vStart + "<ARK_VISUAL>".length(), vEnd).trim();
+                working = (working.substring(0, vStart) + " " + working.substring(vEnd + "</ARK_VISUAL>".length())).trim();
+            } else {
+                vJson = working.substring(vStart + "<ARK_VISUAL>".length()).trim();
+                working = working.substring(0, vStart).trim();
+            }
+            visualSpec = VoiceCallVisualStage.parseVisualJson(vJson);
         }
 
+        // 2. Extract & execute <ARK_ACTIONS>...</ARK_ACTIONS>
         List<String> badges = new ArrayList<String>();
-        try {
-            // Strip optional markdown code fences inside the action tag
-            if (jsonStr.startsWith("```")) {
-                int nl = jsonStr.indexOf('\n');
-                if (nl > 0) jsonStr = jsonStr.substring(nl + 1).trim();
-                if (jsonStr.endsWith("```")) jsonStr = jsonStr.substring(0, jsonStr.length() - 3).trim();
+        int start = working.indexOf("<ARK_ACTIONS>");
+        if (start >= 0) {
+            int end = working.indexOf("</ARK_ACTIONS>", start);
+            String jsonStr;
+            if (end > start) {
+                jsonStr = working.substring(start + "<ARK_ACTIONS>".length(), end).trim();
+                working = (working.substring(0, start) + " " + working.substring(end + "</ARK_ACTIONS>".length())).trim();
+            } else {
+                jsonStr = working.substring(start + "<ARK_ACTIONS>".length()).trim();
+                working = working.substring(0, start).trim();
             }
-            JSONArray arr = new JSONArray(jsonStr);
-            if (arr.length() > 0) {
-                executeActionArray(ctx.getApplicationContext(), arr, badges);
+            try {
+                if (jsonStr.startsWith("```")) {
+                    int nl = jsonStr.indexOf('\n');
+                    if (nl > 0) jsonStr = jsonStr.substring(nl + 1).trim();
+                    if (jsonStr.endsWith("```")) jsonStr = jsonStr.substring(0, jsonStr.length() - 3).trim();
+                }
+                JSONArray arr = new JSONArray(jsonStr);
+                if (arr.length() > 0) {
+                    executeActionArray(ctx.getApplicationContext(), arr, badges);
+                }
+            } catch (Throwable ignored) {
             }
-        } catch (Throwable ignored) {
         }
-        return new ActionParseResult(cleanReply, badges);
+        return new ActionParseResult(working.trim(), badges, visualSpec);
     }
 
     private static void executeActionArray(final Context appCtx, JSONArray arr, List<String> badges) {

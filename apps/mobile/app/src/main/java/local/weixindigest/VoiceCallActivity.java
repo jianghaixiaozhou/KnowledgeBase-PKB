@@ -94,6 +94,17 @@ public final class VoiceCallActivity extends Activity implements VoiceCallEngine
     private TextView searchPulsePill;
     private TextView errorBannerView;
     private NeuralKnowledgeOrbView orbView;
+    private FrameLayout visualDeckFrame;
+    private LinearLayout visualDeckWrap;
+    private LinearLayout deckNavRow;
+    private TextView deckPrevBtn;
+    private TextView deckNextBtn;
+    private TextView deckPageLabel;
+    private TextView viewModeToggleBtn;
+    private boolean showStageMode = true;
+    private int currentDeckIndex = -1;
+    private final java.util.List<VoiceCallEngine.CallTurn> deckTurns =
+            new java.util.ArrayList<VoiceCallEngine.CallTurn>();
     private ScrollView transcriptScroll;
     private LinearLayout transcriptList;
     private LinearLayout textInputRow;
@@ -445,6 +456,84 @@ public final class VoiceCallActivity extends Activity implements VoiceCallEngine
 
         rootView.addView(orbBox, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // Dynamic Visual Stage Deck (Keynote slides / Timelines / KPI Bars / Knowledge Star-Graph)
+        visualDeckWrap = new LinearLayout(this);
+        visualDeckWrap.setOrientation(LinearLayout.VERTICAL);
+        visualDeckWrap.setVisibility(View.GONE);
+        visualDeckWrap.setPadding(dp(14), dp(2), dp(14), dp(6));
+
+        visualDeckFrame = new FrameLayout(this);
+        visualDeckWrap.addView(visualDeckFrame, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        deckNavRow = new LinearLayout(this);
+        deckNavRow.setOrientation(LinearLayout.HORIZONTAL);
+        deckNavRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams dnrLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dnrLp.topMargin = dp(6);
+
+        deckPrevBtn = new TextView(this);
+        deckPrevBtn.setText("‹ 上一页");
+        deckPrevBtn.setTextColor(TEXT_LIGHT);
+        deckPrevBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        deckPrevBtn.setPadding(dp(12), dp(6), dp(12), dp(6));
+        deckPrevBtn.setBackground(roundedDark(BG_PANEL, BORDER_SUBTLE, 12));
+        deckPrevBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (currentDeckIndex > 0) {
+                    showDeckPage(currentDeckIndex - 1);
+                }
+            }
+        });
+        deckNavRow.addView(deckPrevBtn);
+
+        deckPageLabel = new TextView(this);
+        deckPageLabel.setText("1 / 1");
+        deckPageLabel.setTextColor(TEXT_DIM);
+        deckPageLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        deckPageLabel.setGravity(Gravity.CENTER);
+        deckNavRow.addView(deckPageLabel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        viewModeToggleBtn = new TextView(this);
+        viewModeToggleBtn.setText("全部字幕");
+        viewModeToggleBtn.setTextColor(0xFFA5B4FC);
+        viewModeToggleBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        viewModeToggleBtn.setPadding(dp(10), dp(6), dp(10), dp(6));
+        viewModeToggleBtn.setBackground(roundedDark(0xFF1A2344, 0xFF394B87, 12));
+        viewModeToggleBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showStageMode = !showStageMode;
+                applyStageOrTranscriptMode();
+            }
+        });
+        LinearLayout.LayoutParams vmLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        vmLp.rightMargin = dp(8);
+        deckNavRow.addView(viewModeToggleBtn, vmLp);
+
+        deckNextBtn = new TextView(this);
+        deckNextBtn.setText("下一页 ›");
+        deckNextBtn.setTextColor(TEXT_LIGHT);
+        deckNextBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        deckNextBtn.setPadding(dp(12), dp(6), dp(12), dp(6));
+        deckNextBtn.setBackground(roundedDark(BG_PANEL, BORDER_SUBTLE, 12));
+        deckNextBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (currentDeckIndex + 1 < deckTurns.size()) {
+                    showDeckPage(currentDeckIndex + 1);
+                }
+            }
+        });
+        deckNavRow.addView(deckNextBtn);
+        visualDeckWrap.addView(deckNavRow, dnrLp);
+
+        rootView.addView(visualDeckWrap, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         // Scrollable Live Transcript & Animated Matched-File Cards
         transcriptScroll = new ScrollView(this);
@@ -854,6 +943,14 @@ public final class VoiceCallActivity extends Activity implements VoiceCallEngine
         if (orbView != null && !turn.refTitles.isEmpty()) {
             orbView.triggerHitBurst(turn.refTitles.size());
         }
+        deckTurns.add(turn);
+        compactOrbForVisualStage();
+        if (showStageMode) {
+            showDeckPage(deckTurns.size() - 1);
+            applyStageOrTranscriptMode();
+        } else {
+            refreshDeckNavButtons();
+        }
         if (modeBadgeView != null) {
             if (turn.isLiveDesktop) {
                 modeBadgeView.setText("● 已直连电脑全量知识库");
@@ -985,6 +1082,59 @@ public final class VoiceCallActivity extends Activity implements VoiceCallEngine
         if (errorBannerView != null) {
             errorBannerView.setText(message);
             errorBannerView.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private void compactOrbForVisualStage() {
+        if (orbView == null) return;
+        ViewGroup.LayoutParams lp = orbView.getLayoutParams();
+        int targetSize = dp(126);
+        if (lp != null && lp.height != targetSize) {
+            lp.width = targetSize;
+            lp.height = targetSize;
+            orbView.setLayoutParams(lp);
+        }
+    }
+
+    private void showDeckPage(int index) {
+        if (visualDeckFrame == null || deckTurns.isEmpty()) return;
+        int safe = Math.max(0, Math.min(deckTurns.size() - 1, index));
+        currentDeckIndex = safe;
+        visualDeckFrame.removeAllViews();
+        View slide = VoiceCallVisualStage.buildAnimatedStageCard(
+                this, deckTurns.get(safe), safe, deckTurns.size());
+        visualDeckFrame.addView(slide, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        refreshDeckNavButtons();
+    }
+
+    private void refreshDeckNavButtons() {
+        int total = deckTurns.size();
+        if (deckPageLabel != null) {
+            deckPageLabel.setText(total > 0 ? ((currentDeckIndex + 1) + " / " + total) : "0 / 0");
+        }
+        if (deckPrevBtn != null) {
+            boolean canPrev = currentDeckIndex > 0;
+            deckPrevBtn.setAlpha(canPrev ? 1f : 0.38f);
+            deckPrevBtn.setEnabled(canPrev);
+        }
+        if (deckNextBtn != null) {
+            boolean canNext = currentDeckIndex + 1 < total;
+            deckNextBtn.setAlpha(canNext ? 1f : 0.38f);
+            deckNextBtn.setEnabled(canNext);
+        }
+    }
+
+    private void applyStageOrTranscriptMode() {
+        boolean hasTurns = !deckTurns.isEmpty();
+        if (visualDeckWrap != null) {
+            visualDeckWrap.setVisibility(hasTurns && showStageMode ? View.VISIBLE : View.GONE);
+        }
+        if (transcriptScroll != null) {
+            transcriptScroll.setVisibility(!hasTurns || !showStageMode ? View.VISIBLE : View.GONE);
+        }
+        if (viewModeToggleBtn != null) {
+            viewModeToggleBtn.setText(showStageMode ? "全部字幕" : "返回幻灯片");
         }
     }
 

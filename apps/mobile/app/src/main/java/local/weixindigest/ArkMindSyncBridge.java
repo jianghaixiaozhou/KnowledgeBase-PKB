@@ -1327,7 +1327,7 @@ final class ArkMindSyncBridge {
 
         // Live snapshot of user's active Todos & pending AI Suggestions so voice call can discuss & mutate them
         String todoSugCtx = VoiceCallActionBridge.buildLiveTodoAndSuggestionContext(ctx);
-        String actionRule = VoiceCallActionBridge.buildActionProtocolInstruction();
+        String actionRule = VoiceCallActionBridge.buildActionProtocolInstruction() + "\n" + VoiceCallActionBridge.buildVisualProtocolInstruction();
 
         // Tier 0: Direct Desktop Agent Chat with voice-call spoken style + live todos/suggestions + action protocol
         StringBuilder vmSb = new StringBuilder();
@@ -1442,7 +1442,7 @@ final class ArkMindSyncBridge {
                 cfg.getLlmApiFormat(),
                 sysPrompt,
                 userPrompt,
-                600);
+                1100);
         return new QaResult(answer, live);
     }
 }

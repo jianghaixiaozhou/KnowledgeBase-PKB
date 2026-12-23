@@ -12,7 +12,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.animation.DecelerateInterpolator;
-import android.view.animation.OvershootInterpolator;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -23,23 +23,28 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * Native 60fps animated visual presentation builder for ArkMind voice calls.
- * Turns silent <ARK_VISUAL>{...}</ARK_VISUAL> JSON payloads (or reply fallback text) into
- * Keynote-style slides, animated timelines, growing KPI bars, side-by-side comparisons,
- * or interactive radiating knowledge star-graphs inside the call stage.
+ * Warm editorial Keynote-style visual presentation builder for ArkMind voice calls.
+ * Matches ArkMind's tactile papercraft design system (#FAF8F4 canvas, #FFFFFF cards,
+ * warm stone borders, refined indigo/sage/amber accents) with gentle, high-craft motion.
  */
 final class VoiceCallVisualStage {
 
-    private static final int BG_CARD = 0xFF141C35;
-    private static final int BG_ITEM = 0xFF1B2547;
-    private static final int BORDER = 0xFF2E3D6B;
-    private static final int TEXT_MAIN = 0xFFF5F3EC;
-    private static final int TEXT_SUB = 0xFFA3B1D1;
-    private static final int ACCENT_BLUE = 0xFF60A5FA;
-    private static final int ACCENT_INDIGO = 0xFF818CF8;
-    private static final int ACCENT_EMERALD = 0xFF34D399;
-    private static final int ACCENT_AMBER = 0xFFFBBF24;
-    private static final int ACCENT_CYAN = 0xFF38BDF8;
+    private static final int BG_CARD = 0xFFFFFFFF;
+    private static final int BG_ITEM = 0xFFFAF8F4;
+    private static final int BORDER = 0xFFE6E0D4;
+    private static final int BORDER_SOFT = 0xFFEDE8DF;
+    private static final int TEXT_MAIN = 0xFF1E2028;
+    private static final int TEXT_SUB = 0xFF5C5F6E;
+    private static final int TEXT_MUTED = 0xFF8B8E9B;
+
+    private static final int ACCENT_INDIGO = 0xFF3B4FE4;
+    private static final int ACCENT_INDIGO_BG = 0xFFEEF0FD;
+    private static final int ACCENT_EMERALD = 0xFF1A7F54;
+    private static final int ACCENT_EMERALD_BG = 0xFFECF8F2;
+    private static final int ACCENT_AMBER = 0xFFB86318;
+    private static final int ACCENT_AMBER_BG = 0xFFFEF6E9;
+    private static final int ACCENT_CYAN = 0xFF0E7490;
+    private static final int ACCENT_CYAN_BG = 0xFFECFAFD;
 
     private VoiceCallVisualStage() {}
 
@@ -59,9 +64,9 @@ final class VoiceCallVisualStage {
         String displayTypeLabel() {
             if ("timeline".equals(type)) return "流程时间线";
             if ("metrics".equals(type)) return "数据图解";
-            if ("graph".equals(type)) return "知识星图";
+            if ("graph".equals(type)) return "知识关联";
             if ("compare".equals(type)) return "对比视图";
-            return "要点幻灯片";
+            return "要点卡片";
         }
     }
 
@@ -126,31 +131,32 @@ final class VoiceCallVisualStage {
 
         LinearLayout outer = new LinearLayout(ctx);
         outer.setOrientation(LinearLayout.VERTICAL);
-        outer.setPadding(dp(ctx, 14), dp(ctx, 12), dp(ctx, 14), dp(ctx, 12));
-        outer.setBackground(rounded(ctx, BG_CARD, BORDER, 20));
+        outer.setPadding(dp(ctx, 18), dp(ctx, 16), dp(ctx, 18), dp(ctx, 14));
+        outer.setBackground(rounded(ctx, BG_CARD, BORDER, 22));
+        outer.setElevation(dp(ctx, 2));
 
-        // Top slide header bar: type badge + page badge + question snippet
+        // Top header bar: soft pastel type pill + page counter
         LinearLayout hdr = new LinearLayout(ctx);
         hdr.setOrientation(LinearLayout.HORIZONTAL);
         hdr.setGravity(Gravity.CENTER_VERTICAL);
 
         TextView typePill = new TextView(ctx);
-        String typeLabel = spec != null ? spec.displayTypeLabel() : "要点幻灯片";
-        typePill.setText("✦ " + typeLabel);
-        typePill.setTextColor(ACCENT_CYAN);
-        typePill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        String typeLabel = spec != null ? spec.displayTypeLabel() : "要点卡片";
+        typePill.setText(typeLabel);
+        typePill.setTextColor(ACCENT_INDIGO);
+        typePill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         typePill.setTypeface(Typeface.DEFAULT_BOLD);
-        typePill.setPadding(dp(ctx, 9), dp(ctx, 4), dp(ctx, 9), dp(ctx, 4));
-        typePill.setBackground(rounded(ctx, 0xFF152A4A, 0xFF2F5E94, 10));
+        typePill.setPadding(dp(ctx, 10), dp(ctx, 4), dp(ctx, 10), dp(ctx, 4));
+        typePill.setBackground(rounded(ctx, ACCENT_INDIGO_BG, 0, 10));
         hdr.addView(typePill);
 
         View sp = new View(ctx);
         hdr.addView(sp, new LinearLayout.LayoutParams(0, dp(ctx, 1), 1f));
 
         TextView qTag = new TextView(ctx);
-        qTag.setText("第 " + (pageIndex + 1) + "/" + Math.max(1, totalPages) + " 页");
-        qTag.setTextColor(TEXT_SUB);
-        qTag.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        qTag.setText((pageIndex + 1) + " / " + Math.max(1, totalPages));
+        qTag.setTextColor(TEXT_MUTED);
+        qTag.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         hdr.addView(qTag);
 
         outer.addView(hdr);
@@ -160,12 +166,12 @@ final class VoiceCallVisualStage {
             TextView titleTv = new TextView(ctx);
             titleTv.setText(spec.title);
             titleTv.setTextColor(TEXT_MAIN);
-            titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f);
+            titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f);
             titleTv.setTypeface(Typeface.DEFAULT_BOLD);
-            titleTv.setLineSpacing(dp(ctx, 2), 1f);
+            titleTv.setLineSpacing(dp(ctx, 3), 1f);
             LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            tlp.topMargin = dp(ctx, 9);
+            tlp.topMargin = dp(ctx, 10);
             outer.addView(titleTv, tlp);
         }
 
@@ -173,21 +179,18 @@ final class VoiceCallVisualStage {
             TextView subTv = new TextView(ctx);
             subTv.setText(spec.subtitle);
             subTv.setTextColor(TEXT_SUB);
-            subTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+            subTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
             LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            slp.topMargin = dp(ctx, 2);
+            slp.topMargin = dp(ctx, 3);
             outer.addView(subTv, slp);
         }
 
-        // Scrollable visual body
+        // Scrollable visual content
         ScrollView bodyScroll = new ScrollView(ctx);
         bodyScroll.setVerticalScrollBarEnabled(false);
         LinearLayout body = new LinearLayout(ctx);
         body.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        blp.topMargin = dp(ctx, 10);
 
         if (spec != null) {
             try {
@@ -216,34 +219,34 @@ final class VoiceCallVisualStage {
             actBox.setOrientation(LinearLayout.VERTICAL);
             LinearLayout.LayoutParams abLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            abLp.topMargin = dp(ctx, 10);
+            abLp.topMargin = dp(ctx, 12);
             for (int i = 0; i < turn.actionBadges.size(); i++) {
                 TextView badge = new TextView(ctx);
                 badge.setText(turn.actionBadges.get(i));
-                badge.setTextColor(0xFFA7F3D0);
-                badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+                badge.setTextColor(ACCENT_EMERALD);
+                badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
                 badge.setTypeface(Typeface.DEFAULT_BOLD);
-                badge.setPadding(dp(ctx, 10), dp(ctx, 7), dp(ctx, 10), dp(ctx, 7));
-                badge.setBackground(rounded(ctx, 0xFF0E2F26, 0xFF10B981, 12));
+                badge.setPadding(dp(ctx, 12), dp(ctx, 8), dp(ctx, 12), dp(ctx, 8));
+                badge.setBackground(rounded(ctx, ACCENT_EMERALD_BG, 0xFFC5EAD4, 12));
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                 if (i < turn.actionBadges.size() - 1) lp.bottomMargin = dp(ctx, 6);
                 actBox.addView(badge, lp);
-                animateSlideIn(badge, 240L + i * 90L, dp(ctx, 12));
+                animateFadeUp(badge, 180L + i * 70L, dp(ctx, 8));
             }
             body.addView(actBox, abLp);
         }
 
         // Matched knowledge files strip
         if (turn.refTitles != null && !turn.refTitles.isEmpty()) {
-            StringBuilder refSb = new StringBuilder("📄 命中：");
+            StringBuilder refSb = new StringBuilder("参考知识：");
             for (int i = 0; i < turn.refTitles.size(); i++) {
                 if (i > 0) refSb.append(" · ");
                 refSb.append(turn.refTitles.get(i));
             }
             TextView refsTv = new TextView(ctx);
             refsTv.setText(refSb.toString());
-            refsTv.setTextColor(0xFF93C5FD);
+            refsTv.setTextColor(TEXT_MUTED);
             refsTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
             refsTv.setMaxLines(2);
             refsTv.setEllipsize(TextUtils.TruncateAt.END);
@@ -260,15 +263,15 @@ final class VoiceCallVisualStage {
         transcriptDrawer.setTextColor(TEXT_SUB);
         transcriptDrawer.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         transcriptDrawer.setLineSpacing(dp(ctx, 3), 1f);
-        transcriptDrawer.setPadding(dp(ctx, 11), dp(ctx, 9), dp(ctx, 11), dp(ctx, 9));
-        transcriptDrawer.setBackground(rounded(ctx, 0xFF0E1428, 0xFF27345E, 12));
+        transcriptDrawer.setPadding(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 10));
+        transcriptDrawer.setBackground(rounded(ctx, BG_ITEM, BORDER_SOFT, 12));
 
         final TextView toggleBtn = new TextView(ctx);
         toggleBtn.setText("查看原文字幕 ▾");
-        toggleBtn.setTextColor(TEXT_SUB);
+        toggleBtn.setTextColor(TEXT_MUTED);
         toggleBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         toggleBtn.setGravity(Gravity.CENTER);
-        toggleBtn.setPadding(dp(ctx, 10), dp(ctx, 6), dp(ctx, 10), dp(ctx, 6));
+        toggleBtn.setPadding(dp(ctx, 10), dp(ctx, 7), dp(ctx, 10), dp(ctx, 6));
         toggleBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -289,23 +292,25 @@ final class VoiceCallVisualStage {
         body.addView(transcriptDrawer, tdLp);
 
         bodyScroll.addView(body);
-        outer.addView(bodyScroll, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        LinearLayout.LayoutParams bsLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        bsLp.topMargin = dp(ctx, 10);
+        outer.addView(bodyScroll, bsLp);
+
         outer.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // Card entry animation
+        // Subtle, refined card fade-in
         outer.setAlpha(0f);
-        outer.setScaleX(0.96f);
-        outer.setScaleY(0.96f);
-        outer.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(300)
+        outer.setTranslationY(dp(ctx, 10));
+        outer.animate().alpha(1f).translationY(0f).setDuration(260L)
                 .setInterpolator(new DecelerateInterpolator()).start();
         return outer;
     }
 
     private static void populateSlidePoints(Context ctx, LinearLayout parent, JSONArray points) {
         if (points == null || points.length() == 0) return;
-        int[] accents = new int[] { ACCENT_BLUE, ACCENT_EMERALD, ACCENT_AMBER, ACCENT_INDIGO };
+        int[] accents = new int[] { ACCENT_INDIGO, ACCENT_EMERALD, ACCENT_AMBER, ACCENT_CYAN };
         for (int i = 0; i < points.length() && i < 5; i++) {
             JSONObject p = points.optJSONObject(i);
             if (p == null) continue;
@@ -316,14 +321,14 @@ final class VoiceCallVisualStage {
             LinearLayout card = new LinearLayout(ctx);
             card.setOrientation(LinearLayout.HORIZONTAL);
             card.setGravity(Gravity.CENTER_VERTICAL);
-            card.setPadding(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 10));
-            card.setBackground(rounded(ctx, BG_ITEM, 0xFF28355E, 14));
+            card.setPadding(dp(ctx, 12), dp(ctx, 11), dp(ctx, 12), dp(ctx, 11));
+            card.setBackground(rounded(ctx, BG_ITEM, BORDER_SOFT, 14));
 
             int c = accents[i % accents.length];
             View bar = new View(ctx);
             bar.setBackground(rounded(ctx, c, 0, 3));
-            LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(dp(ctx, 4), dp(ctx, 28));
-            barLp.rightMargin = dp(ctx, 10);
+            LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(dp(ctx, 3), dp(ctx, 26));
+            barLp.rightMargin = dp(ctx, 11);
             card.addView(bar, barLp);
 
             LinearLayout col = new LinearLayout(ctx);
@@ -340,7 +345,7 @@ final class VoiceCallVisualStage {
                 TextView dtv = new TextView(ctx);
                 dtv.setText(detail);
                 dtv.setTextColor(TEXT_MAIN);
-                dtv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+                dtv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
                 dtv.setLineSpacing(dp(ctx, 2), 1f);
                 col.addView(dtv);
             }
@@ -348,10 +353,10 @@ final class VoiceCallVisualStage {
 
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.topMargin = (i == 0 ? dp(ctx, 6) : dp(ctx, 8));
+            lp.topMargin = (i == 0 ? dp(ctx, 4) : dp(ctx, 8));
             parent.addView(card, lp);
 
-            animateSlideIn(card, 90L + i * 110L, dp(ctx, 18));
+            animateFadeUp(card, 70L + i * 85L, dp(ctx, 10));
         }
     }
 
@@ -370,13 +375,12 @@ final class VoiceCallVisualStage {
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.TOP);
 
-            // Node + connector column
             LinearLayout rail = new LinearLayout(ctx);
             rail.setOrientation(LinearLayout.VERTICAL);
             rail.setGravity(Gravity.CENTER_HORIZONTAL);
             TextView dot = new TextView(ctx);
             dot.setText("done".equals(state) ? "✓" : String.valueOf(i + 1));
-            dot.setTextColor(0xFF0B0F1E);
+            dot.setTextColor(0xFFFFFFFF);
             dot.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
             dot.setTypeface(Typeface.DEFAULT_BOLD);
             dot.setGravity(Gravity.CENTER);
@@ -385,7 +389,7 @@ final class VoiceCallVisualStage {
 
             if (i < steps.length() - 1) {
                 View line = new View(ctx);
-                line.setBackgroundColor(0xFF33416E);
+                line.setBackgroundColor(BORDER);
                 LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(dp(ctx, 2), dp(ctx, 28));
                 llp.topMargin = dp(ctx, 3);
                 rail.addView(line, llp);
@@ -398,12 +402,12 @@ final class VoiceCallVisualStage {
             LinearLayout box = new LinearLayout(ctx);
             box.setOrientation(LinearLayout.VERTICAL);
             box.setPadding(dp(ctx, 12), dp(ctx, 9), dp(ctx, 12), dp(ctx, 9));
-            box.setBackground(rounded(ctx, BG_ITEM, "active".equals(state) ? ACCENT_AMBER : 0xFF28355E, 14));
+            box.setBackground(rounded(ctx, BG_ITEM, "active".equals(state) ? 0xFFF4DDB0 : BORDER_SOFT, 14));
 
             TextView tv = new TextView(ctx);
             tv.setText(title);
             tv.setTextColor(TEXT_MAIN);
-            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
             tv.setTypeface(Typeface.DEFAULT_BOLD);
             box.addView(tv);
 
@@ -411,7 +415,7 @@ final class VoiceCallVisualStage {
                 TextView dv = new TextView(ctx);
                 dv.setText(detail);
                 dv.setTextColor(TEXT_SUB);
-                dv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+                dv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
                 box.addView(dv);
             }
             LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -420,13 +424,13 @@ final class VoiceCallVisualStage {
 
             parent.addView(row, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            animateSlideIn(row, 80L + i * 120L, dp(ctx, 14));
+            animateFadeUp(row, 60L + i * 90L, dp(ctx, 10));
         }
     }
 
     private static void populateMetrics(Context ctx, LinearLayout parent, JSONArray items) {
         if (items == null || items.length() == 0) return;
-        int[] colors = new int[] { ACCENT_CYAN, ACCENT_EMERALD, ACCENT_AMBER, ACCENT_INDIGO };
+        int[] colors = new int[] { ACCENT_INDIGO, ACCENT_EMERALD, ACCENT_AMBER, ACCENT_CYAN };
         for (int i = 0; i < items.length() && i < 5; i++) {
             JSONObject it = items.optJSONObject(i);
             if (it == null) continue;
@@ -438,7 +442,7 @@ final class VoiceCallVisualStage {
             LinearLayout box = new LinearLayout(ctx);
             box.setOrientation(LinearLayout.VERTICAL);
             box.setPadding(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 10));
-            box.setBackground(rounded(ctx, BG_ITEM, 0xFF28355E, 14));
+            box.setBackground(rounded(ctx, BG_ITEM, BORDER_SOFT, 14));
 
             LinearLayout top = new LinearLayout(ctx);
             top.setOrientation(LinearLayout.HORIZONTAL);
@@ -446,7 +450,7 @@ final class VoiceCallVisualStage {
             TextView ltv = new TextView(ctx);
             ltv.setText(label);
             ltv.setTextColor(TEXT_MAIN);
-            ltv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+            ltv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
             top.addView(ltv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
             TextView vtv = new TextView(ctx);
@@ -458,31 +462,30 @@ final class VoiceCallVisualStage {
             box.addView(top);
 
             final View trackBg = new View(ctx);
-            trackBg.setBackground(rounded(ctx, 0xFF0E1428, 0, 5));
+            trackBg.setBackground(rounded(ctx, 0xFFEAE5DA, 0, 5));
             final View fillBar = new View(ctx);
             fillBar.setBackground(rounded(ctx, color, 0, 5));
 
-            android.widget.FrameLayout barWrap = new android.widget.FrameLayout(ctx);
-            barWrap.addView(trackBg, new android.widget.FrameLayout.LayoutParams(
+            FrameLayout barWrap = new FrameLayout(ctx);
+            barWrap.addView(trackBg, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 8)));
-            final android.widget.FrameLayout.LayoutParams flp =
-                    new android.widget.FrameLayout.LayoutParams(0, dp(ctx, 8));
+            final FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(0, dp(ctx, 8));
             barWrap.addView(fillBar, flp);
 
             LinearLayout.LayoutParams bwlp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            bwlp.topMargin = dp(ctx, 7);
+            bwlp.topMargin = dp(ctx, 8);
             box.addView(barWrap, bwlp);
 
             final int targetPct = pct;
-            final long delay = 140L + i * 110L;
+            final long delay = 120L + i * 90L;
             barWrap.post(new Runnable() {
                 @Override
                 public void run() {
                     final int maxW = barWrap.getWidth();
                     if (maxW <= 0) return;
                     ValueAnimator anim = ValueAnimator.ofInt(0, Math.round(maxW * (targetPct / 100f)));
-                    anim.setDuration(680L);
+                    anim.setDuration(620L);
                     anim.setStartDelay(delay);
                     anim.setInterpolator(new DecelerateInterpolator());
                     anim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
@@ -498,9 +501,9 @@ final class VoiceCallVisualStage {
 
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.topMargin = (i == 0 ? dp(ctx, 6) : dp(ctx, 8));
+            lp.topMargin = (i == 0 ? dp(ctx, 4) : dp(ctx, 8));
             parent.addView(box, lp);
-            animateSlideIn(box, 80L + i * 90L, dp(ctx, 12));
+            animateFadeUp(box, 60L + i * 75L, dp(ctx, 8));
         }
     }
 
@@ -513,12 +516,12 @@ final class VoiceCallVisualStage {
         hdr.setOrientation(LinearLayout.HORIZONTAL);
         TextView lt = new TextView(ctx);
         lt.setText(leftT);
-        lt.setTextColor(ACCENT_CYAN);
+        lt.setTextColor(ACCENT_INDIGO);
         lt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         lt.setTypeface(Typeface.DEFAULT_BOLD);
         lt.setGravity(Gravity.CENTER);
         lt.setPadding(dp(ctx, 8), dp(ctx, 7), dp(ctx, 8), dp(ctx, 7));
-        lt.setBackground(rounded(ctx, 0xFF152A4A, 0xFF2F5E94, 10));
+        lt.setBackground(rounded(ctx, ACCENT_INDIGO_BG, 0, 10));
         LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         lLp.rightMargin = dp(ctx, 6);
         hdr.addView(lt, lLp);
@@ -530,11 +533,11 @@ final class VoiceCallVisualStage {
         rt.setTypeface(Typeface.DEFAULT_BOLD);
         rt.setGravity(Gravity.CENTER);
         rt.setPadding(dp(ctx, 8), dp(ctx, 7), dp(ctx, 8), dp(ctx, 7));
-        rt.setBackground(rounded(ctx, 0xFF0E2F26, 0xFF10B981, 10));
+        rt.setBackground(rounded(ctx, ACCENT_EMERALD_BG, 0, 10));
         hdr.addView(rt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        hlp.topMargin = dp(ctx, 6);
+        hlp.topMargin = dp(ctx, 4);
         parent.addView(hdr, hlp);
 
         if (rows == null) return;
@@ -543,14 +546,14 @@ final class VoiceCallVisualStage {
             if (r == null) continue;
             LinearLayout card = new LinearLayout(ctx);
             card.setOrientation(LinearLayout.VERTICAL);
-            card.setPadding(dp(ctx, 10), dp(ctx, 8), dp(ctx, 10), dp(ctx, 8));
-            card.setBackground(rounded(ctx, BG_ITEM, 0xFF28355E, 12));
+            card.setPadding(dp(ctx, 11), dp(ctx, 9), dp(ctx, 11), dp(ctx, 9));
+            card.setBackground(rounded(ctx, BG_ITEM, BORDER_SOFT, 12));
 
             String topic = r.optString("topic", "").trim();
             if (!topic.isEmpty()) {
                 TextView ttv = new TextView(ctx);
                 ttv.setText(topic);
-                ttv.setTextColor(ACCENT_AMBER);
+                ttv.setTextColor(TEXT_MUTED);
                 ttv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
                 ttv.setTypeface(Typeface.DEFAULT_BOLD);
                 ttv.setGravity(Gravity.CENTER);
@@ -562,7 +565,7 @@ final class VoiceCallVisualStage {
             TextView lv = new TextView(ctx);
             lv.setText(r.optString("left", ""));
             lv.setTextColor(TEXT_MAIN);
-            lv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            lv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
             LinearLayout.LayoutParams lvLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             lvLp.rightMargin = dp(ctx, 8);
             cols.addView(lv, lvLp);
@@ -570,7 +573,7 @@ final class VoiceCallVisualStage {
             TextView rv = new TextView(ctx);
             rv.setText(r.optString("right", ""));
             rv.setTextColor(TEXT_MAIN);
-            rv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            rv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
             cols.addView(rv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
             LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
@@ -582,7 +585,7 @@ final class VoiceCallVisualStage {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             wrapLp.topMargin = dp(ctx, 7);
             parent.addView(card, wrapLp);
-            animateSlideIn(card, 90L + i * 100L, dp(ctx, 14));
+            animateFadeUp(card, 70L + i * 80L, dp(ctx, 10));
         }
     }
 
@@ -600,8 +603,8 @@ final class VoiceCallVisualStage {
         }
         KnowledgeStarGraphView gv = new KnowledgeStarGraphView(ctx, center, nodeLabels);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 210));
-        lp.topMargin = dp(ctx, 6);
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 200));
+        lp.topMargin = dp(ctx, 4);
         parent.addView(gv, lp);
 
         if (nodes != null) {
@@ -614,7 +617,7 @@ final class VoiceCallVisualStage {
                 TextView noteTv = new TextView(ctx);
                 noteTv.setText("• " + lbl + "：" + detail);
                 noteTv.setTextColor(TEXT_SUB);
-                noteTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+                noteTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
                 LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                 nlp.topMargin = dp(ctx, 4);
@@ -627,20 +630,20 @@ final class VoiceCallVisualStage {
         TextView tv = new TextView(ctx);
         tv.setText(text == null ? "" : text);
         tv.setTextColor(TEXT_MAIN);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
         tv.setLineSpacing(dp(ctx, 4), 1f);
         parent.addView(tv);
     }
 
-    private static void animateSlideIn(View v, long delayMs, float offsetY) {
+    private static void animateFadeUp(View v, long delayMs, float offsetY) {
         v.setAlpha(0f);
         v.setTranslationY(offsetY);
         v.animate()
                 .alpha(1f)
                 .translationY(0f)
                 .setStartDelay(delayMs)
-                .setDuration(320L)
-                .setInterpolator(new OvershootInterpolator(1.05f))
+                .setDuration(260L)
+                .setInterpolator(new DecelerateInterpolator())
                 .start();
     }
 
@@ -658,15 +661,16 @@ final class VoiceCallVisualStage {
     }
 
     /**
-     * Animated Canvas star-graph displaying central topic & connected knowledge nodes.
+     * Clean warm-paper Canvas graph displaying central topic & connected knowledge nodes.
      */
     private static final class KnowledgeStarGraphView extends View {
         private final String center;
         private final List<String> nodes;
         private final Paint edgePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint nodePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint corePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint nodeFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint coreFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint coreTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private float progress = 0f;
         private ValueAnimator anim;
 
@@ -675,19 +679,26 @@ final class VoiceCallVisualStage {
             this.center = center == null ? "" : center;
             this.nodes = nodes == null ? new ArrayList<String>() : nodes;
             edgePaint.setStyle(Paint.Style.STROKE);
-            edgePaint.setStrokeWidth(3f);
+            edgePaint.setStrokeWidth(2.6f);
+
             textPaint.setTextAlign(Paint.Align.CENTER);
             textPaint.setColor(TEXT_MAIN);
             textPaint.setTypeface(Typeface.DEFAULT_BOLD);
             textPaint.setTextSize(TypedValue.applyDimension(
-                    TypedValue.COMPLEX_UNIT_SP, 11.5f, ctx.getResources().getDisplayMetrics()));
+                    TypedValue.COMPLEX_UNIT_SP, 11f, ctx.getResources().getDisplayMetrics()));
+
+            coreTextPaint.setTextAlign(Paint.Align.CENTER);
+            coreTextPaint.setColor(0xFFFFFFFF);
+            coreTextPaint.setTypeface(Typeface.DEFAULT_BOLD);
+            coreTextPaint.setTextSize(TypedValue.applyDimension(
+                    TypedValue.COMPLEX_UNIT_SP, 12f, ctx.getResources().getDisplayMetrics()));
         }
 
         @Override
         protected void onAttachedToWindow() {
             super.onAttachedToWindow();
             anim = ValueAnimator.ofFloat(0f, 1f);
-            anim.setDuration(750L);
+            anim.setDuration(680L);
             anim.setInterpolator(new DecelerateInterpolator());
             anim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
                 @Override
@@ -712,18 +723,19 @@ final class VoiceCallVisualStage {
             float cy = getHeight() * 0.5f;
             float orbit = Math.min(cx, cy) * 0.68f * progress;
             int count = nodes.size();
-            int[] palette = new int[] { ACCENT_CYAN, ACCENT_EMERALD, ACCENT_AMBER, ACCENT_INDIGO, ACCENT_BLUE };
+            int[] strokes = new int[] { ACCENT_INDIGO, ACCENT_EMERALD, ACCENT_AMBER, ACCENT_CYAN };
+            int[] fills = new int[] { ACCENT_INDIGO_BG, ACCENT_EMERALD_BG, ACCENT_AMBER_BG, ACCENT_CYAN_BG };
 
             for (int i = 0; i < count; i++) {
                 double angle = (2.0 * Math.PI * i / Math.max(1, count)) - Math.PI / 2.0;
                 float nx = cx + (float) Math.cos(angle) * orbit;
                 float ny = cy + (float) Math.sin(angle) * orbit;
-                int c = palette[i % palette.length];
-                edgePaint.setColor((0x88 << 24) | (c & 0x00FFFFFF));
+                int c = strokes[i % strokes.length];
+                edgePaint.setColor((0x55 << 24) | (c & 0x00FFFFFF));
                 canvas.drawLine(cx, cy, nx, ny, edgePaint);
 
-                nodePaint.setColor(0xFF1A2548);
-                canvas.drawCircle(nx, ny, 38f * progress, nodePaint);
+                nodeFillPaint.setColor(fills[i % fills.length]);
+                canvas.drawCircle(nx, ny, 38f * progress, nodeFillPaint);
                 edgePaint.setColor(c);
                 canvas.drawCircle(nx, ny, 38f * progress, edgePaint);
 
@@ -733,13 +745,11 @@ final class VoiceCallVisualStage {
                 canvas.drawText(lbl, nx, ny - (fm.ascent + fm.descent) * 0.5f, textPaint);
             }
 
-            corePaint.setColor(0xFF4F46E5);
-            canvas.drawCircle(cx, cy, 46f, corePaint);
-            edgePaint.setColor(ACCENT_CYAN);
-            canvas.drawCircle(cx, cy, 46f, edgePaint);
+            coreFillPaint.setColor(ACCENT_INDIGO);
+            canvas.drawCircle(cx, cy, 46f, coreFillPaint);
             String cLbl = center.length() > 6 ? center.substring(0, 6) : center;
-            Paint.FontMetrics fm = textPaint.getFontMetrics();
-            canvas.drawText(cLbl, cx, cy - (fm.ascent + fm.descent) * 0.5f, textPaint);
+            Paint.FontMetrics fm = coreTextPaint.getFontMetrics();
+            canvas.drawText(cLbl, cx, cy - (fm.ascent + fm.descent) * 0.5f, coreTextPaint);
         }
     }
 }

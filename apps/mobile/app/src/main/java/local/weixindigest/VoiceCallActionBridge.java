@@ -394,10 +394,10 @@ final class VoiceCallActionBridge {
                             + "提取所有根据用户最新反馈应该自动同步到待办清单的变更（包括：已完成、进行中、已延期、不再需要/取消、修改标题或备注、新增待办、以及采纳/拒绝/暂缓AI小建议）。"
                             + "已经执行过的操作不要重复输出。如果对话中没有涉及任何待办或建议变更，请直接返回空数组 []。"
                             + "只输出严格合法的 JSON 数组，不要输出任何解释文字或 Markdown 代码块："
-                            + "[{"op":"set_todo_status","id":"待办id或标题","status":"completed|in_progress|delayed|closed_unnecessary|not_started"},"
-                            + "{"op":"add_todo","scope":"daily|weekly","title":"新待办标题","note":"可选备注"},"
-                            + "{"op":"update_todo","id":"待办id或标题","title":"新标题","note":"新备注"},"
-                            + "{"op":"handle_suggestion","id":"建议id或标题","status":"accepted|rejected|deferred","addToTodo":true}]";
+                            + "[{\"op\":\"set_todo_status\",\"id\":\"待办id或标题\",\"status\":\"completed|in_progress|delayed|closed_unnecessary|not_started\"},"
+                            + "{\"op\":\"add_todo\",\"scope\":\"daily|weekly\",\"title\":\"新待办标题\",\"note\":\"可选备注\"},"
+                            + "{\"op\":\"update_todo\",\"id\":\"待办id或标题\",\"title\":\"新标题\",\"note\":\"新备注\"},"
+                            + "{\"op\":\"handle_suggestion\",\"id\":\"建议id或标题\",\"status\":\"accepted|rejected|deferred\",\"addToTodo\":true}]";
 
                     StringBuilder userSb = new StringBuilder();
                     if (!currentCtx.isEmpty()) {

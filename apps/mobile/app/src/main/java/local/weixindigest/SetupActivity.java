@@ -442,6 +442,17 @@ public final class SetupActivity extends Activity {
         setContentView(rootShell);
         rootShell.requestApplyInsets();
         handleIncomingShareIntent(getIntent());
+        VoiceCallActionBridge.setOnTodosMutatedListener(new VoiceCallActionBridge.OnTodosMutatedListener() {
+            @Override
+            public void onTodosMutated(int changeCount, String summary) {
+                if (isFinishing() || isDestroyed()) return;
+                refreshTodoList();
+                Toast.makeText(
+                        SetupActivity.this,
+                        "已根据通话反馈自动更新 " + changeCount + " 项待办",
+                        Toast.LENGTH_SHORT).show();
+            }
+        });
     }
 
     @Override
@@ -1859,6 +1870,17 @@ public final class SetupActivity extends Activity {
         todoHeroSubText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         titleCol.addView(todoHeroSubText);
         quickHeader.addView(titleCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button quickVoiceTodoBtn = UiStyle.createChipButton(this, "语音更新");
+        quickVoiceTodoBtn.setBackground(UiStyle.rippleRounded(
+                this, UiStyle.OK_BG, UiStyle.OK_BORDER, 1, 12, UiStyle.PRIMARY_RIPPLE));
+        quickVoiceTodoBtn.setTextColor(UiStyle.OK_TEXT);
+        quickVoiceTodoBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                startActivity(new Intent(SetupActivity.this, VoiceCallActivity.class));
+            }
+        });
+        quickHeader.addView(quickVoiceTodoBtn);
 
         Button quickEvolveBtn = UiStyle.createChipButton(this, "梳理");
         UiStyle.setLeadingIcon(this, quickEvolveBtn, "sparkles", 14, 0xFFFFFFFF);
@@ -5203,6 +5225,11 @@ public final class SetupActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        try {
+            EventQueue.get(this).applyAutoDateAging(SyncScheduler.todayDay(System.currentTimeMillis()));
+        } catch (Throwable ignored) {
+        }
+        refreshTodoList();
         WeixinListener.addStateListener(listenerStateCallback);
         Runnable voiceRefreshCb = new Runnable() {
             @Override

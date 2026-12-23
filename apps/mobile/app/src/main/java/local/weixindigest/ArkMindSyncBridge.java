@@ -1445,4 +1445,34 @@ final class ArkMindSyncBridge {
                 1100);
         return new QaResult(answer, live);
     }
+
+    static String completeQuickJsonPrompt(Context ctx, String sysPrompt, String userPrompt) {
+        AppConfig cfg = AppConfig.get(ctx.getApplicationContext());
+        // Try Desktop Agent first if LAN/Tailscale is configured
+        try {
+            QaResult desktopRes = tryDirectDesktopAgentChat(
+                    cfg,
+                    sysPrompt + "\n\n" + userPrompt,
+                    null);
+            if (desktopRes != null && desktopRes.answer != null && !desktopRes.answer.trim().isEmpty()) {
+                return desktopRes.answer.trim();
+            }
+        } catch (Throwable ignored) {
+        }
+        // Fallback to mobile LLM if configured
+        try {
+            if (cfg.isLlmEnabled() && cfg.hasLlmCredentials()) {
+                return LlmClient.complete(
+                        cfg.getLlmBaseUrl(),
+                        cfg.getLlmModel(),
+                        cfg.getLlmApiKey(),
+                        cfg.getLlmApiFormat(),
+                        sysPrompt,
+                        userPrompt,
+                        800);
+            }
+        } catch (Throwable ignored) {
+        }
+        return "";
+    }
 }

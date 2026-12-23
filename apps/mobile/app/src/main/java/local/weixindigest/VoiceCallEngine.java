@@ -228,6 +228,7 @@ final class VoiceCallEngine {
         }
         if (!archived.compareAndSet(false, true)) return false;
         VoiceCallActionBridge.archiveCallMarkdownAsync(appCtx, snapshot, callStartMs);
+        VoiceCallActionBridge.reconcileTodosAfterCallAsync(appCtx, snapshot);
         return true;
     }
 

@@ -1,6 +1,8 @@
 package local.weixindigest;
 
 import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
@@ -36,6 +38,30 @@ final class VoiceCallActionBridge {
         }
     }
 
+    interface OnTodosMutatedListener {
+        void onTodosMutated(int changeCount, String summary);
+    }
+
+    private static volatile OnTodosMutatedListener sMutationListener;
+
+    static void setOnTodosMutatedListener(OnTodosMutatedListener listener) {
+        sMutationListener = listener;
+    }
+
+    private static void notifyTodosMutated(final int changeCount, final String summary) {
+        final OnTodosMutatedListener l = sMutationListener;
+        if (l == null || changeCount <= 0) return;
+        new Handler(Looper.getMainLooper()).post(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    l.onTodosMutated(changeCount, summary);
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+    }
+
     private VoiceCallActionBridge() {}
 
     static String buildLiveTodoAndSuggestionContext(Context ctx) {
@@ -47,23 +73,13 @@ final class VoiceCallActionBridge {
 
         StringBuilder sb = new StringBuilder();
         try {
-            List<EventQueue.TodoItem> daily = eq.openTodosForScopeAndTarget(EventQueue.TodoItem.SCOPE_DAILY, today);
-            List<EventQueue.TodoItem> weekly = eq.openTodosForScopeAndTarget(EventQueue.TodoItem.SCOPE_WEEKLY, weekKey);
-
-            if (!daily.isEmpty() || !weekly.isEmpty()) {
-                sb.append("【当前待办事项】\n");
-                for (int i = 0; i < daily.size() && i < 15; i++) {
-                    EventQueue.TodoItem t = daily.get(i);
-                    sb.append("- [今日待办 id=").append(t.id).append("] ")
-                            .append(t.title).append("（状态：").append(statusZh(t.status)).append("）");
-                    if (t.note != null && !t.note.trim().isEmpty()) {
-                        sb.append(" 备注：").append(t.note.trim());
-                    }
-                    sb.append("\n");
-                }
-                for (int i = 0; i < weekly.size() && i < 10; i++) {
-                    EventQueue.TodoItem t = weekly.get(i);
-                    sb.append("- [本周待办 id=").append(t.id).append("] ")
+            List<EventQueue.TodoItem> activeAll = eq.listAllActiveTodos();
+            if (!activeAll.isEmpty()) {
+                sb.append("【当前全部活跃待办事项】\n");
+                for (int i = 0; i < activeAll.size() && i < 25; i++) {
+                    EventQueue.TodoItem t = activeAll.get(i);
+                    String tag = EventQueue.TodoItem.SCOPE_WEEKLY.equals(t.scope) ? "本周待办" : ("待办 " + t.targetKey);
+                    sb.append("- [").append(tag).append(" id=").append(t.id).append("] ")
                             .append(t.title).append("（状态：").append(statusZh(t.status)).append("）");
                     if (t.note != null && !t.note.trim().isEmpty()) {
                         sb.append(" 备注：").append(t.note.trim());
@@ -196,8 +212,7 @@ final class VoiceCallActionBridge {
 
         List<EventQueue.TodoItem> allActive = new ArrayList<EventQueue.TodoItem>();
         try {
-            allActive.addAll(eq.openTodosForScopeAndTarget(EventQueue.TodoItem.SCOPE_DAILY, today));
-            allActive.addAll(eq.openTodosForScopeAndTarget(EventQueue.TodoItem.SCOPE_WEEKLY, weekKey));
+            allActive.addAll(eq.listAllActiveTodos());
         } catch (Throwable ignored) {
         }
 
@@ -279,11 +294,14 @@ final class VoiceCallActionBridge {
         }
 
         if (mutated) {
+            String firstSummary = badges.isEmpty() ? "已更新待办清单" : badges.get(0);
+            notifyTodosMutated(badges.size(), firstSummary);
             new Thread(new Runnable() {
                 @Override
                 public void run() {
                     try {
                         ArkMindSyncBridge.syncTodos(appCtx);
+                        notifyTodosMutated(badges.size(), firstSummary);
                     } catch (Throwable ignored) {
                     }
                 }
@@ -344,6 +362,71 @@ final class VoiceCallActionBridge {
      * - Today's VoiceStore timeline entry
      * - Knowledge Base upload under raw/sources/知识通话/YYYY-MM/YYYY-MM-DD_HHmm_知识通话.md
      */
+    /**
+     * Automatically reconciles the user's Todo list and AI Suggestions after every voice call ends,
+     * extracting any status changes, completions, cancellations, edits, or new tasks implied by the
+     * user's latest feedback during the conversation so the user never has to maintain todos manually.
+     */
+    static void reconcileTodosAfterCallAsync(Context ctx, final List<VoiceCallEngine.CallTurn> turns) {
+        if (turns == null || turns.isEmpty()) return;
+        final Context appCtx = ctx.getApplicationContext();
+        final List<VoiceCallEngine.CallTurn> snapshot = new ArrayList<VoiceCallEngine.CallTurn>(turns);
+
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    String currentCtx = buildLiveTodoAndSuggestionContext(appCtx);
+                    StringBuilder convSb = new StringBuilder();
+                    StringBuilder alreadySb = new StringBuilder();
+                    for (int i = 0; i < snapshot.size(); i++) {
+                        VoiceCallEngine.CallTurn t = snapshot.get(i);
+                        convSb.append("用户：").append(t.userText).append("\n");
+                        convSb.append("助手：").append(t.assistantText).append("\n");
+                        if (t.actionBadges != null) {
+                            for (String b : t.actionBadges) {
+                                alreadySb.append("- ").append(b).append("\n");
+                            }
+                        }
+                    }
+
+                    String sysPrompt = "你是 ArkMind 待办清单自动对账引擎。请阅读用户刚才与助手的完整对话记录以及当前活跃待办和AI小建议，"
+                            + "提取所有根据用户最新反馈应该自动同步到待办清单的变更（包括：已完成、进行中、已延期、不再需要/取消、修改标题或备注、新增待办、以及采纳/拒绝/暂缓AI小建议）。"
+                            + "已经执行过的操作不要重复输出。如果对话中没有涉及任何待办或建议变更，请直接返回空数组 []。"
+                            + "只输出严格合法的 JSON 数组，不要输出任何解释文字或 Markdown 代码块："
+                            + "[{"op":"set_todo_status","id":"待办id或标题","status":"completed|in_progress|delayed|closed_unnecessary|not_started"},"
+                            + "{"op":"add_todo","scope":"daily|weekly","title":"新待办标题","note":"可选备注"},"
+                            + "{"op":"update_todo","id":"待办id或标题","title":"新标题","note":"新备注"},"
+                            + "{"op":"handle_suggestion","id":"建议id或标题","status":"accepted|rejected|deferred","addToTodo":true}]";
+
+                    StringBuilder userSb = new StringBuilder();
+                    if (!currentCtx.isEmpty()) {
+                        userSb.append(currentCtx).append("\n\n");
+                    }
+                    if (alreadySb.length() > 0) {
+                        userSb.append("【通话中已执行过的操作（勿重复）】\n").append(alreadySb).append("\n");
+                    }
+                    userSb.append("【本次完整通话记录】\n").append(convSb);
+
+                    String raw = ArkMindSyncBridge.completeQuickJsonPrompt(appCtx, sysPrompt, userSb.toString());
+                    if (raw == null || raw.trim().isEmpty()) return;
+
+                    String clean = raw.trim();
+                    int l = clean.indexOf('[');
+                    int r = clean.lastIndexOf(']');
+                    if (l < 0 || r <= l) return;
+                    String jsonArrStr = clean.substring(l, r + 1);
+                    JSONArray arr = new JSONArray(jsonArrStr);
+                    if (arr.length() == 0) return;
+
+                    List<String> badges = new ArrayList<String>();
+                    executeActionArray(appCtx, arr, badges);
+                } catch (Throwable ignored) {
+                }
+            }
+        }, "ArkMindPostCallReconcile").start();
+    }
+
     static void archiveCallMarkdownAsync(
             Context ctx, final List<VoiceCallEngine.CallTurn> turns, final long callStartMs) {
         if (turns == null || turns.isEmpty()) return;

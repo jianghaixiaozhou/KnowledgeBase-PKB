@@ -1379,8 +1379,8 @@ final class EventQueue extends SQLiteOpenHelper {
                 long untouchedDays = Math.max(0L, (now - it.updatedAtMs) / 86_400_000L);
                 boolean isManual = TodoItem.ORIGIN_MANUAL.equals(it.origin);
                 String nextStatus = null;
-                if (!isManual && ageDays >= 5L && untouchedDays >= 3L) {
-                    // Auto-fade untouched stale auto-generated todos so they never pile up
+                if (!isManual && ageDays >= 3L && untouchedDays >= 2L) {
+                    // Auto-fade untouched stale auto-generated todos so they never require manual daily cleanup
                     nextStatus = TodoItem.STATUS_CLOSED_UNNECESSARY;
                 } else if (ageDays >= 3L && (TodoItem.STATUS_NOT_STARTED.equals(it.status) || TodoItem.STATUS_INCOMPLETE.equals(it.status))) {
                     nextStatus = TodoItem.STATUS_DELAYED;
@@ -1391,7 +1391,7 @@ final class EventQueue extends SQLiteOpenHelper {
                     ContentValues cv = new ContentValues();
                     cv.put("status", nextStatus);
                     if (TodoItem.STATUS_CLOSED_UNNECESSARY.equals(nextStatus)) {
-                        cv.put("note", "逾 5 天未更新，自动归档以防堆积");
+                        cv.put("note", "逾 3 天未更新，自动归档免手动清理");
                     }
                     cv.put("updated_at_ms", now);
                     getWritableDatabase().update("todo_items", cv, "id=?", new String[]{it.id});
@@ -1430,6 +1430,22 @@ final class EventQueue extends SQLiteOpenHelper {
                 return Long.compare(b.updatedAtMs, a.updatedAtMs);
             }
         });
+        return result;
+    }
+
+    List<TodoItem> listAllActiveTodos() {
+        List<TodoItem> result = new ArrayList<TodoItem>();
+        try (Cursor c = getReadableDatabase().rawQuery(
+                "SELECT id, scope, target_key, title, norm_title, note, status, origin, source_days, "
+                        + "created_at_ms, updated_at_ms, completed_at_ms "
+                        + "FROM todo_items WHERE status IN ('not_started', 'open', 'incomplete', 'in_progress', 'delayed', 'pending_confirm') "
+                        + "ORDER BY updated_at_ms DESC LIMIT 30",
+                null)) {
+            while (c.moveToNext()) {
+                result.add(readTodoRow(c));
+            }
+        } catch (Exception ignored) {
+        }
         return result;
     }
 

@@ -2015,4 +2015,27 @@ final class EventQueue extends SQLiteOpenHelper {
             return c.getInt(0);
         }
     }
+
+    /**
+     * Returns recent distinct notification senders / chat titles (for building the known-people roster).
+     */
+    List<String> listRecentSenders(int limit) {
+        int cap = Math.max(10, Math.min(limit, 200));
+        java.util.LinkedHashSet<String> out = new java.util.LinkedHashSet<String>();
+        try (Cursor c = getReadableDatabase().rawQuery(
+                "SELECT sender, title FROM events ORDER BY at_ms DESC LIMIT ?",
+                new String[]{String.valueOf(cap * 4)})) {
+            while (c.moveToNext() && out.size() < cap) {
+                String sender = c.getString(0);
+                String title = c.getString(1);
+                if (sender != null && !sender.trim().isEmpty()) {
+                    out.add(sender.trim());
+                } else if (title != null && !title.trim().isEmpty()) {
+                    out.add(title.trim());
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return new ArrayList<String>(out);
+    }
 }

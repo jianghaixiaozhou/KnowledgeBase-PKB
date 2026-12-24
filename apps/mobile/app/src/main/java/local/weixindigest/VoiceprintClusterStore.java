@@ -9,15 +9,19 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
  * Automatic clustering of unidentified speaker embeddings from all-day voice capture.
  *
- * Groups recurring unknown voices by cosine similarity, surfaces high-signal clusters as
- * actionable "Who is this?" claim cards inside the Todo tab, and on user confirmation:
+ * Groups recurring unknown voices by cosine similarity, accumulates conversational semantic
+ * name hints (from SpeakerSemanticResolver), surfaces high-signal clusters as actionable
+ * claim cards inside the Todo tab, and on user confirmation:
  * 1. Enrolls all diverse cluster embeddings into VoiceprintStore (strengthening future accuracy).
  * 2. Retroactively labels all historical segments in that cluster with the claimed speaker name.
  * 3. Re-checks remaining unknown clusters and auto-merges any newly matching ones.
@@ -81,6 +85,8 @@ public final class VoiceprintClusterStore {
         public float[] centroid;
         public final List<float[]> embeddings;
         public final List<SampleRef> samples;
+        public final Map<String, Integer> nameVotes;
+        public String hintReason;
 
         public UnknownCluster(
                 String id,
@@ -89,7 +95,9 @@ public final class VoiceprintClusterStore {
                 boolean dismissed,
                 float[] centroid,
                 List<float[]> embeddings,
-                List<SampleRef> samples) {
+                List<SampleRef> samples,
+                Map<String, Integer> nameVotes,
+                String hintReason) {
             this.id = id == null ? "" : id;
             this.createdMs = createdMs;
             this.lastSeenMs = lastSeenMs;
@@ -97,6 +105,29 @@ public final class VoiceprintClusterStore {
             this.centroid = centroid == null ? new float[0] : centroid;
             this.embeddings = embeddings == null ? new ArrayList<float[]>() : embeddings;
             this.samples = samples == null ? new ArrayList<SampleRef>() : samples;
+            this.nameVotes = nameVotes == null ? new HashMap<String, Integer>() : nameVotes;
+            this.hintReason = hintReason == null ? "" : hintReason;
+        }
+
+        public String topSuggestedName() {
+            String bestName = "";
+            int bestVotes = 0;
+            for (Map.Entry<String, Integer> e : nameVotes.entrySet()) {
+                if (e.getKey() == null || e.getKey().trim().isEmpty()) continue;
+                int v = e.getValue() != null ? e.getValue() : 0;
+                if (v > bestVotes) {
+                    bestVotes = v;
+                    bestName = e.getKey().trim();
+                }
+            }
+            return bestName;
+        }
+
+        public int topSuggestedVotes() {
+            String top = topSuggestedName();
+            if (top.isEmpty()) return 0;
+            Integer v = nameVotes.get(top);
+            return v != null ? v : 0;
         }
 
         /** Picks the clearest playable sample (valid WAV file, longest speech) for user preview. */
@@ -152,10 +183,6 @@ public final class VoiceprintClusterStore {
         return new File(VoiceStore.rootDir(ctx), "unknown_voice_clusters.json");
     }
 
-    /**
-     * Records an unidentified speaker's CAM++ embedding and merges it into the closest
-     * existing unknown cluster (or starts a new cluster if distinct).
-     */
     public static void recordUnknownEmbedding(
             Context ctx,
             String day,
@@ -165,11 +192,31 @@ public final class VoiceprintClusterStore {
             String audioPath,
             String text,
             float[] rawEmbedding) {
+        recordUnknownEmbedding(ctx, day, segId, timestampMs, durationMs, audioPath, text, rawEmbedding, "", "");
+    }
+
+    /**
+     * Records an unidentified speaker's CAM++ embedding (plus optional conversational semantic
+     * candidate hint) and merges it into the closest existing unknown cluster.
+     */
+    public static void recordUnknownEmbedding(
+            Context ctx,
+            String day,
+            String segId,
+            long timestampMs,
+            int durationMs,
+            String audioPath,
+            String text,
+            float[] rawEmbedding,
+            String suggestedName,
+            String hintReason) {
         if (ctx == null || rawEmbedding == null || rawEmbedding.length == 0) return;
         // Skip ultra-short clips (< 1.2s) whose voiceprint embeddings are noisy
         if (durationMs > 0 && durationMs < 1200) return;
         float[] norm = VoiceprintStore.l2Normalize(rawEmbedding);
         if (norm.length == 0) return;
+        String cleanHint = suggestedName == null ? "" : suggestedName.trim();
+        String cleanReason = hintReason == null ? "" : hintReason.trim();
 
         synchronized (LOCK) {
             List<UnknownCluster> clusters = loadLocked(ctx);
@@ -186,7 +233,6 @@ public final class VoiceprintClusterStore {
 
             SampleRef ref = new SampleRef(day, segId, timestampMs, durationMs, audioPath, text);
             if (best != null && bestSim >= CLUSTER_MERGE_THRESHOLD) {
-                // Avoid duplicate segment reference
                 boolean exists = false;
                 for (SampleRef s : best.samples) {
                     if (s.segId.equals(segId) && s.day.equals(day)) {
@@ -201,7 +247,6 @@ public final class VoiceprintClusterStore {
                     }
                 }
                 best.lastSeenMs = Math.max(best.lastSeenMs, timestampMs);
-                // Add embedding if diverse enough or under cap
                 if (best.embeddings.size() < MAX_EMBEDDINGS_PER_CLUSTER) {
                     best.embeddings.add(norm);
                 } else {
@@ -209,23 +254,33 @@ public final class VoiceprintClusterStore {
                     best.embeddings.add(norm);
                 }
                 best.centroid = computeCentroid(best.embeddings);
-                // Re-surface a previously dismissed cluster only if many new samples arrive? Keep dismissed respected.
+                if (!cleanHint.isEmpty()) {
+                    Integer cur = best.nameVotes.get(cleanHint);
+                    best.nameVotes.put(cleanHint, (cur != null ? cur : 0) + 1);
+                    if (!cleanReason.isEmpty()) best.hintReason = cleanReason;
+                }
             } else {
                 List<float[]> embs = new ArrayList<float[]>();
                 embs.add(norm);
                 List<SampleRef> refs = new ArrayList<SampleRef>();
                 refs.add(ref);
+                Map<String, Integer> votes = new HashMap<String, Integer>();
+                if (!cleanHint.isEmpty()) {
+                    votes.put(cleanHint, 1);
+                }
                 String cid = "unk_" + timestampMs + "_" + (int) (Math.random() * 1000);
-                clusters.add(new UnknownCluster(cid, timestampMs, timestampMs, false, norm, embs, refs));
+                clusters.add(new UnknownCluster(
+                        cid, timestampMs, timestampMs, false, norm, embs, refs, votes, cleanReason));
             }
 
-            // Cap total clusters by evicting oldest single-sample or dismissed clusters
             while (clusters.size() > MAX_CLUSTERS) {
                 int evictIdx = 0;
                 long oldest = Long.MAX_VALUE;
                 for (int i = 0; i < clusters.size(); i++) {
                     UnknownCluster c = clusters.get(i);
-                    long score = c.lastSeenMs + (c.samples.size() >= MIN_SAMPLES_FOR_TODO_PROMPT && !c.dismissed ? 86400000L * 3L : 0L);
+                    boolean actionable = !c.dismissed
+                            && (c.samples.size() >= MIN_SAMPLES_FOR_TODO_PROMPT || !c.topSuggestedName().isEmpty());
+                    long score = c.lastSeenMs + (actionable ? 86400000L * 3L : 0L);
                     if (score < oldest) {
                         oldest = score;
                         evictIdx = i;
@@ -238,7 +293,8 @@ public final class VoiceprintClusterStore {
     }
 
     /**
-     * Returns recurring unknown voice clusters ready to be claimed in the Todo tab.
+     * Returns unknown voice clusters ready to be claimed in the Todo tab:
+     * either recurring voices (>= 2 merged clips) or any voice with a clear semantic name hint.
      */
     public static List<UnknownCluster> listActionableClusters(Context ctx) {
         if (ctx == null) return new ArrayList<UnknownCluster>();
@@ -246,13 +302,17 @@ public final class VoiceprintClusterStore {
             List<UnknownCluster> all = loadLocked(ctx);
             List<UnknownCluster> out = new ArrayList<UnknownCluster>();
             for (UnknownCluster c : all) {
-                if (!c.dismissed && c.samples.size() >= MIN_SAMPLES_FOR_TODO_PROMPT) {
+                if (c.dismissed) continue;
+                if (c.samples.size() >= MIN_SAMPLES_FOR_TODO_PROMPT || !c.topSuggestedName().isEmpty()) {
                     out.add(c);
                 }
             }
             Collections.sort(out, new Comparator<UnknownCluster>() {
                 @Override
                 public int compare(UnknownCluster a, UnknownCluster b) {
+                    int aHint = a.topSuggestedName().isEmpty() ? 0 : 1;
+                    int bHint = b.topSuggestedName().isEmpty() ? 0 : 1;
+                    if (aHint != bHint) return Integer.compare(bHint, aHint);
                     int cmp = Integer.compare(b.samples.size(), a.samples.size());
                     if (cmp != 0) return cmp;
                     return Long.compare(b.lastSeenMs, a.lastSeenMs);
@@ -287,7 +347,6 @@ public final class VoiceprintClusterStore {
             }
             if (target == null) return new ClaimResult(0, 0, 0);
 
-            // 1. Enroll all diverse embeddings from this cluster into VoiceprintStore
             for (float[] emb : target.embeddings) {
                 if (emb != null && emb.length > 0) {
                     VoiceprintStore.enrollSample(ctx, cleanName, emb);
@@ -298,7 +357,6 @@ public final class VoiceprintClusterStore {
             clusters.remove(target);
             merged = 1;
 
-            // 2. Re-evaluate remaining unknown clusters against the freshly strengthened VoiceprintStore
             for (int i = clusters.size() - 1; i >= 0; i--) {
                 UnknownCluster other = clusters.get(i);
                 if (other.centroid == null || other.centroid.length == 0) continue;
@@ -318,7 +376,6 @@ public final class VoiceprintClusterStore {
             saveLocked(ctx, clusters);
         }
 
-        // 3. Retroactively label all matched historical VoiceStore segments
         int labeled = 0;
         for (SampleRef s : toBackfill) {
             if (s == null || s.day.isEmpty() || s.segId.isEmpty()) continue;
@@ -332,9 +389,6 @@ public final class VoiceprintClusterStore {
         return new ClaimResult(labeled, enrolled, merged);
     }
 
-    /**
-     * Marks an unknown cluster as external media / noise and removes it from Todo prompts.
-     */
     public static void dismissCluster(Context ctx, String clusterId, boolean markAsMedia) {
         if (ctx == null || clusterId == null) return;
         List<SampleRef> mediaSamples = new ArrayList<SampleRef>();
@@ -362,10 +416,6 @@ public final class VoiceprintClusterStore {
         }
     }
 
-    /**
-     * Re-checks all pending unknown clusters after any manual speaker enrollment,
-     * auto-labeling any clusters that now confidently match a known speaker.
-     */
     public static int reconcileWithKnownProfiles(Context ctx) {
         if (ctx == null) return 0;
         List<SampleRef> matchedRefs = new ArrayList<SampleRef>();
@@ -461,10 +511,24 @@ public final class VoiceprintClusterStore {
                         if (sr != null) samples.add(sr);
                     }
                 }
+                Map<String, Integer> votes = new HashMap<String, Integer>();
+                JSONObject vo = o.optJSONObject("nameVotes");
+                if (vo != null) {
+                    Iterator<String> keys = vo.keys();
+                    while (keys.hasNext()) {
+                        String k = keys.next();
+                        int cnt = vo.optInt(k, 0);
+                        if (k != null && !k.trim().isEmpty() && cnt > 0) {
+                            votes.put(k.trim(), cnt);
+                        }
+                    }
+                }
+                String hintReason = o.optString("hintReason", "");
                 if (centroid.length == 0 && !embs.isEmpty()) {
                     centroid = computeCentroid(embs);
                 }
-                out.add(new UnknownCluster(id, created, lastSeen, dismissed, centroid, embs, samples));
+                out.add(new UnknownCluster(
+                        id, created, lastSeen, dismissed, centroid, embs, samples, votes, hintReason));
             }
         } catch (Throwable ignored) {
         }
@@ -487,6 +551,14 @@ public final class VoiceprintClusterStore {
                 JSONArray sa = new JSONArray();
                 for (SampleRef s : c.samples) sa.put(s.toJson());
                 o.put("samples", sa);
+                JSONObject vo = new JSONObject();
+                for (Map.Entry<String, Integer> e : c.nameVotes.entrySet()) {
+                    if (e.getKey() != null && !e.getKey().trim().isEmpty() && e.getValue() != null) {
+                        vo.put(e.getKey().trim(), e.getValue().intValue());
+                    }
+                }
+                o.put("nameVotes", vo);
+                o.put("hintReason", c.hintReason == null ? "" : c.hintReason);
                 arr.put(o);
             }
             File target = storeFile(ctx);

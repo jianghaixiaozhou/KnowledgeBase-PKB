@@ -98,6 +98,7 @@ public final class VoiceTranscriber {
                         text = VoiceStore.applyHotwords(text, cfg.getVoiceHotwords());
                         String detectedSpeaker = "";
                         float[] extractedEmb = null;
+                        SpeakerSemanticResolver.SemanticHint semanticHint = null;
                         try {
                             extractedEmb = SherpaOnnxEngine.extractSpeakerEmbedding(ctx, wav);
                             if (extractedEmb != null) {
@@ -111,12 +112,32 @@ public final class VoiceTranscriber {
                                     }
                                 }
                             }
+                            // Track 2: Conversational semantic turn-taking inference + soft voiceprint fusion
+                            if (detectedSpeaker.isEmpty() && !detectedMediaBgm) {
+                                boolean likelySelf = extractedEmb != null
+                                        && VoiceprintStore.isLikelyUserSelf(ctx, extractedEmb);
+                                if (!likelySelf) {
+                                    VoiceStore.Segment prevSeg = findPreviousTranscribedSegment(ctx, day, seg);
+                                    semanticHint = SpeakerSemanticResolver.inferSpeakerHint(
+                                            ctx, prevSeg, seg.timestampMs, text);
+                                    if (semanticHint != null && !semanticHint.name.isEmpty() && extractedEmb != null) {
+                                        float boostedScore = VoiceprintStore.scoreForSpeaker(
+                                                ctx, semanticHint.name, extractedEmb);
+                                        if (boostedScore >= VoiceprintStore.SEMANTIC_BOOST_THRESHOLD) {
+                                            detectedSpeaker = semanticHint.name;
+                                        }
+                                    }
+                                }
+                            }
                         } catch (Throwable ignored) {}
                         VoiceStore.markTranscribed(ctx, day, seg.id, text, usedEngine, detectedSpeaker, detectedMediaBgm);
                         if (detectedSpeaker.isEmpty() && !detectedMediaBgm && extractedEmb != null) {
                             try {
                                 VoiceprintClusterStore.recordUnknownEmbedding(
-                                        ctx, day, seg.id, seg.timestampMs, seg.durationMs, seg.audioPath, text, extractedEmb);
+                                        ctx, day, seg.id, seg.timestampMs, seg.durationMs, seg.audioPath, text,
+                                        extractedEmb,
+                                        semanticHint != null ? semanticHint.name : "",
+                                        semanticHint != null ? semanticHint.reason : "");
                             } catch (Throwable ignored) {}
                         }
                         doneCount++;
@@ -142,6 +163,27 @@ public final class VoiceTranscriber {
             notifyUi();
         }
         return doneCount;
+    }
+
+    private static VoiceStore.Segment findPreviousTranscribedSegment(
+            Context ctx, String day, VoiceStore.Segment current) {
+        if (ctx == null || current == null) return null;
+        try {
+            List<VoiceStore.Segment> all = VoiceStore.loadSegments(ctx, day);
+            VoiceStore.Segment prev = null;
+            for (VoiceStore.Segment s : all) {
+                if (s == null || s.id.equals(current.id)) continue;
+                if (s.timestampMs >= current.timestampMs) continue;
+                if (!VoiceStore.STATUS_DONE.equals(s.status)) continue;
+                if (s.text == null || s.text.trim().isEmpty()) continue;
+                if (prev == null || s.timestampMs > prev.timestampMs) {
+                    prev = s;
+                }
+            }
+            return prev;
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     /**

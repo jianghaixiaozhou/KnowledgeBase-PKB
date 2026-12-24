@@ -18,6 +18,7 @@ import org.json.JSONObject;
  */
 public final class VoiceprintStore {
     public static final float DEFAULT_MATCH_THRESHOLD = 0.56f;
+    public static final float SEMANTIC_BOOST_THRESHOLD = 0.44f;
     private static final int MAX_SAMPLES_PER_SPEAKER = 32;
     private static final Object LOCK = new Object();
 
@@ -185,6 +186,47 @@ public final class VoiceprintStore {
         synchronized (LOCK) {
             return identifyInProfiles(loadProfilesLocked(ctx), rawEmbedding, threshold);
         }
+    }
+
+    /**
+     * Scores a raw embedding directly against a specific enrolled speaker profile.
+     * Returns -1f if the speaker is not yet enrolled.
+     */
+    static float scoreForSpeaker(Context ctx, String speakerName, float[] rawEmbedding) {
+        if (ctx == null || speakerName == null || speakerName.trim().isEmpty()
+                || rawEmbedding == null || rawEmbedding.length == 0) {
+            return -1f;
+        }
+        String clean = speakerName.trim();
+        float[] query = l2Normalize(rawEmbedding);
+        synchronized (LOCK) {
+            List<SpeakerProfile> profiles = loadProfilesLocked(ctx);
+            for (SpeakerProfile p : profiles) {
+                if (p == null || !p.name.equalsIgnoreCase(clean) || p.embeddings.isEmpty()) continue;
+                float profileMax = -1f;
+                float sum = 0f;
+                int valid = 0;
+                for (float[] emb : p.embeddings) {
+                    if (emb == null || emb.length != query.length) continue;
+                    float sim = cosineDot(query, emb);
+                    if (sim > profileMax) profileMax = sim;
+                    sum += sim;
+                    valid++;
+                }
+                if (valid == 0) return -1f;
+                return profileMax * 0.65f + (sum / valid) * 0.35f;
+            }
+        }
+        return -1f;
+    }
+
+    /**
+     * Checks if the embedding acoustically resembles the user ("我") to prevent attributing
+     * the user's own follow-up sentence to the person they just addressed.
+     */
+    static boolean isLikelyUserSelf(Context ctx, float[] rawEmbedding) {
+        float selfScore = scoreForSpeaker(ctx, "我", rawEmbedding);
+        return selfScore >= 0.50f;
     }
 
     /**

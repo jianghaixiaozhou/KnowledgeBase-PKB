@@ -11778,8 +11778,17 @@ public final class SetupActivity extends Activity {
             card.setPadding(dp(12), dp(11), dp(12), dp(11));
             card.setBackground(UiStyle.rounded(this, UiStyle.PRIMARY_SOFT, UiStyle.PRIMARY_BORDER, 1, 14));
 
+            final String suggestedName = cluster.topSuggestedName();
+            boolean hasSuggestion = !suggestedName.isEmpty();
+
             TextView titleTv = new TextView(this);
-            titleTv.setText("这是谁的声音？ · 已自动合并 " + cluster.samples.size() + " 条同声录音");
+            if (hasSuggestion) {
+                String reason = (cluster.hintReason != null && !cluster.hintReason.isEmpty())
+                        ? (" · " + cluster.hintReason) : "";
+                titleTv.setText("疑似「" + suggestedName + "」的声音？（" + cluster.samples.size() + " 条" + reason + "）");
+            } else {
+                titleTv.setText("这是谁的声音？ · 已自动合并 " + cluster.samples.size() + " 条同声录音");
+            }
             titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
             titleTv.setTypeface(Typeface.DEFAULT_BOLD);
             titleTv.setTextColor(UiStyle.TEXT_PRIMARY);
@@ -11795,20 +11804,30 @@ public final class SetupActivity extends Activity {
 
             LinearLayout actions = new LinearLayout(this);
             actions.setOrientation(LinearLayout.HORIZONTAL);
+            if (hasSuggestion) {
+                TextView quickConfirmBtn = makeVoiceMiniChip("✓ 确认是" + suggestedName, new View.OnClickListener() {
+                    @Override public void onClick(View v) { claimVoiceClusterAsync(cluster.id, suggestedName); }
+                });
+                quickConfirmBtn.setTextColor(0xFFFFFFFF);
+                quickConfirmBtn.setBackground(UiStyle.rounded(this, UiStyle.OK_TEXT, 0, 0, 14));
+                actions.addView(quickConfirmBtn);
+            }
             final String previewAudio = cluster.bestPreviewAudioPath();
             if (!previewAudio.isEmpty()) {
-                TextView playBtn = makeVoiceMiniChip("▶ 试听原声", new View.OnClickListener() {
+                TextView playBtn = makeVoiceMiniChip("▶ 试听", new View.OnClickListener() {
                     @Override public void onClick(View v) { playVoiceClip(previewAudio); }
                 });
                 playBtn.setTextColor(UiStyle.PRIMARY_TEXT);
                 actions.addView(playBtn);
             }
 
-            TextView claimBtn = makeVoiceMiniChip("👤 认领人名", new View.OnClickListener() {
+            TextView claimBtn = makeVoiceMiniChip(hasSuggestion ? "换个人名" : "👤 认领人名", new View.OnClickListener() {
                 @Override public void onClick(View v) { showClaimVoiceClusterDialog(cluster); }
             });
-            claimBtn.setTextColor(0xFFFFFFFF);
-            claimBtn.setBackground(UiStyle.rounded(this, UiStyle.PRIMARY, 0, 0, 14));
+            if (!hasSuggestion) {
+                claimBtn.setTextColor(0xFFFFFFFF);
+                claimBtn.setBackground(UiStyle.rounded(this, UiStyle.PRIMARY, 0, 0, 14));
+            }
             actions.addView(claimBtn);
 
             TextView ignoreBtn = makeVoiceMiniChip("外放/忽略", new View.OnClickListener() {

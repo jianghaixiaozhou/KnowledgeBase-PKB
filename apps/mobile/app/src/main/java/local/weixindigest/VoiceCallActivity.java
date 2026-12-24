@@ -570,7 +570,7 @@ public final class VoiceCallActivity extends Activity implements VoiceCallEngine
         welcomeCard.addView(wTitle);
 
         TextView wBody = new TextView(this);
-        wBody.setText("• “帮我看看今天的待办和 AI 小建议”\n• “XX 事项我已经做完了，帮我划掉并记个新待办”\n• “我最近关于某项目的笔记里有哪些关键结论？”\n\n通话结束后自动归档 Markdown 存入知识库「知识通话」");
+        wBody.setText("• “帮我看看今天的待办和 AI 小建议”\n• “XX 事项我已经做完了，帮我划掉并记个新待办”\n• “我最近关于某项目的笔记里有哪些关键结论？”\n\n当天多次通话自动合并至「知识通话」独立文档并实时同步电脑端（断网自动排队补传）");
         wBody.setTextColor(TEXT_SECONDARY);
         wBody.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
         wBody.setLineSpacing(dp(4), 1f);
@@ -902,7 +902,7 @@ public final class VoiceCallActivity extends Activity implements VoiceCallEngine
             engine.archiveCallAutomatically();
             Toast.makeText(
                     VoiceCallActivity.this,
-                    "已自动归档至「" + SyncPathResolver.CAT_VOICE_CALL + "」并同步更新待办",
+                    "已合并归档至当日「" + SyncPathResolver.CAT_VOICE_CALL + "」并实时同步电脑端（断网自动补传）",
                     Toast.LENGTH_LONG).show();
         }
         finish();

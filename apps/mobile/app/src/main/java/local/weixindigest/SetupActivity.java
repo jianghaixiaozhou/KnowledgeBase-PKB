@@ -5229,6 +5229,10 @@ public final class SetupActivity extends Activity {
             EventQueue.get(this).applyAutoDateAging(SyncScheduler.todayDay(System.currentTimeMillis()));
         } catch (Throwable ignored) {
         }
+        try {
+            VoiceCallActionBridge.flushPendingVoiceCallsAsync(this);
+        } catch (Throwable ignored) {
+        }
         refreshTodoList();
         WeixinListener.addStateListener(listenerStateCallback);
         Runnable voiceRefreshCb = new Runnable() {

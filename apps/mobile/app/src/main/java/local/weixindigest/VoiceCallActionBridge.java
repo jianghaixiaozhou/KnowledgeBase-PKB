@@ -1,16 +1,26 @@
 package local.weixindigest;
 
 import android.content.Context;
+import android.content.SharedPreferences;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -427,6 +437,12 @@ final class VoiceCallActionBridge {
         }, "ArkMindPostCallReconcile").start();
     }
 
+    private static final Object ARCHIVE_LOCK = new Object();
+    private static final String SYNC_QUEUE_PREFS = "arkmind_voice_call_sync_queue";
+    private static final String KEY_PENDING_DAYS = "pending_days";
+    private static final AtomicBoolean FLUSH_IN_FLIGHT = new AtomicBoolean(false);
+    private static volatile ConnectivityManager.NetworkCallback sNetworkCallback;
+
     static void archiveCallMarkdownAsync(
             Context ctx, final List<VoiceCallEngine.CallTurn> turns, final long callStartMs) {
         if (turns == null || turns.isEmpty()) return;
@@ -438,70 +454,28 @@ final class VoiceCallActionBridge {
             public void run() {
                 try {
                     long now = System.currentTimeMillis();
+                    long effectiveStart = callStartMs > 0 ? callStartMs : now;
                     String day = VoiceStore.todayString();
-                    SimpleDateFormat hmFmt = new SimpleDateFormat("HH-mm", Locale.CHINA);
-                    SimpleDateFormat hmColonFmt = new SimpleDateFormat("HH:mm", Locale.CHINA);
-                    String timeSlug = hmFmt.format(new Date(callStartMs > 0 ? callStartMs : now));
-                    String timeLabel = hmColonFmt.format(new Date(callStartMs > 0 ? callStartMs : now));
-                    String fileSlug = day + "_" + timeSlug + "_知识通话";
 
-                    String md = buildCallMarkdown(day, timeLabel, snapshot, now - callStartMs);
+                    // 1. Append session into today's dedicated daily JSON & render merged daily Markdown.
+                    //    Strictly isolated from VoiceStore (all-day audio recording / 语音日记).
+                    synchronized (ARCHIVE_LOCK) {
+                        JSONArray sessions = loadDailySessionsLocked(appCtx, day);
+                        JSONObject sessionObj = buildSessionJson(effectiveStart, now, snapshot);
+                        sessions.put(sessionObj);
+                        saveDailySessionsLocked(appCtx, day, sessions);
 
-                    // 1. Save local backup Markdown
-                    try {
-                        File dir = new File(appCtx.getFilesDir(), "voice_calls");
-                        if (!dir.exists()) dir.mkdirs();
-                        File out = new File(dir, fileSlug + ".md");
-                        FileOutputStream fos = new FileOutputStream(out);
-                        fos.write(md.getBytes(StandardCharsets.UTF_8));
-                        fos.close();
-                    } catch (Throwable ignored) {
+                        String mergedMd = buildMergedDailyMarkdown(day, sessions, now);
+                        writeUtf8File(getDailyMarkdownFile(appCtx, day), mergedMd);
+                        enqueuePendingDayLocked(appCtx, day);
                     }
 
-                    // 2. Save concise entry to today's VoiceStore timeline
-                    try {
-                        int durMs = (int) Math.max(1000L, now - callStartMs);
-                        StringBuilder vsb = new StringBuilder();
-                        vsb.append("【知识通话归档（共 ").append(snapshot.size()).append(" 轮 · ")
-                                .append(SyncPathResolver.CAT_VOICE_CALL).append("）】\n");
-                        for (int i = 0; i < snapshot.size(); i++) {
-                            VoiceCallEngine.CallTurn t = snapshot.get(i);
-                            vsb.append("问：").append(t.userText).append("\n");
-                            vsb.append("答：").append(t.assistantText);
-                            if (i < snapshot.size() - 1) vsb.append("\n");
-                        }
-                        VoiceStore.Segment seg = VoiceStore.addPendingSegment(
-                                appCtx, day, now, durMs, null, true, SyncPathResolver.CAT_VOICE_CALL, false);
-                        VoiceStore.markTranscribed(
-                                appCtx, day, seg.id, vsb.toString(), "voice-call", "知识通话", false);
-                    } catch (Throwable ignored) {
-                    }
-
-                    // 3. Upload Markdown to Personal Knowledge Base (raw/sources/知识通话/)
-                    AppConfig cfg = AppConfig.get(appCtx);
-                    boolean uploaded = false;
-                    if (cfg.hasDesktopApi()) {
-                        try {
-                            String lanDir = SyncPathResolver.resolveLanCategoryDir(
-                                    cfg.getDesktopLanTargetDir(), SyncPathResolver.CAT_VOICE_CALL);
-                            ArkMindSyncBridge.uploadDailyViaLan(cfg, fileSlug, true, md, lanDir);
-                            uploaded = true;
-                        } catch (Throwable ignored) {
-                        }
-                    }
-                    if (!uploaded && cfg.hasWebdav()) {
-                        try {
-                            String davDir = SyncPathResolver.resolveWebDavCategoryUrl(
-                                    cfg.getWebdavUrl(), SyncPathResolver.CAT_VOICE_CALL);
-                            WebDavClient.uploadMarkdown(
-                                    davDir,
-                                    cfg.getWebdavUser(),
-                                    cfg.getWebdavPass(),
-                                    fileSlug,
-                                    true,
-                                    md);
-                        } catch (Throwable ignored) {
-                        }
+                    // 2. Immediately push today's merged Markdown to Desktop (or WebDAV fallback).
+                    //    If offline / unreachable, keep in persistent queue and auto-flush on reconnect.
+                    boolean allSynced = flushPendingVoiceCallsSync(appCtx);
+                    if (!allSynced) {
+                        UploadJob.scheduleVoiceCallFlush(appCtx);
+                        ensureNetworkRetryWatcher(appCtx);
                     }
                 } catch (Throwable ignored) {
                 }
@@ -509,61 +483,432 @@ final class VoiceCallActionBridge {
         }, "ArkMindVoiceCallArchive").start();
     }
 
-    private static String buildCallMarkdown(
-            String day, String timeLabel, List<VoiceCallEngine.CallTurn> turns, long durationMs) {
+    static int pendingVoiceCallSyncCount(Context ctx) {
+        if (ctx == null) return 0;
+        synchronized (ARCHIVE_LOCK) {
+            return getPendingDaysLocked(ctx.getApplicationContext()).size();
+        }
+    }
+
+    static void flushPendingVoiceCallsAsync(Context ctx) {
+        if (ctx == null) return;
+        final Context appCtx = ctx.getApplicationContext();
+        if (pendingVoiceCallSyncCount(appCtx) <= 0) return;
+        ensureNetworkRetryWatcher(appCtx);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                boolean allDone = flushPendingVoiceCallsSync(appCtx);
+                if (!allDone) {
+                    UploadJob.scheduleVoiceCallFlush(appCtx);
+                }
+            }
+        }, "ArkMindVoiceCallFlush").start();
+    }
+
+    static boolean flushPendingVoiceCallsSync(Context ctx) {
+        if (ctx == null) return true;
+        final Context appCtx = ctx.getApplicationContext();
+        if (!FLUSH_IN_FLIGHT.compareAndSet(false, true)) {
+            return pendingVoiceCallSyncCount(appCtx) == 0;
+        }
+        try {
+            List<String> days;
+            synchronized (ARCHIVE_LOCK) {
+                days = new ArrayList<String>(getPendingDaysLocked(appCtx));
+            }
+            if (days.isEmpty()) {
+                unregisterNetworkRetryWatcher(appCtx);
+                return true;
+            }
+            Collections.sort(days);
+
+            AppConfig cfg = AppConfig.get(appCtx);
+            boolean allOk = true;
+            for (String day : days) {
+                String md;
+                synchronized (ARCHIVE_LOCK) {
+                    md = readUtf8File(getDailyMarkdownFile(appCtx, day));
+                    if (md == null || md.trim().isEmpty()) {
+                        JSONArray sessions = loadDailySessionsLocked(appCtx, day);
+                        if (sessions.length() == 0) {
+                            removePendingDayLocked(appCtx, day);
+                            continue;
+                        }
+                        md = buildMergedDailyMarkdown(day, sessions, System.currentTimeMillis());
+                        writeUtf8File(getDailyMarkdownFile(appCtx, day), md);
+                    }
+                }
+
+                boolean uploaded = uploadDailyVoiceCallMarkdown(appCtx, cfg, day, md);
+                if (uploaded) {
+                    synchronized (ARCHIVE_LOCK) {
+                        removePendingDayLocked(appCtx, day);
+                    }
+                } else {
+                    allOk = false;
+                }
+            }
+
+            if (allOk && pendingVoiceCallSyncCount(appCtx) == 0) {
+                unregisterNetworkRetryWatcher(appCtx);
+                return true;
+            }
+            ensureNetworkRetryWatcher(appCtx);
+            return false;
+        } finally {
+            FLUSH_IN_FLIGHT.set(false);
+        }
+    }
+
+    private static boolean uploadDailyVoiceCallMarkdown(
+            Context appCtx, AppConfig cfg, String day, String md) {
+        boolean uploaded = false;
+        String lastErr = "";
+
+        if (cfg.hasDesktopApi()) {
+            try {
+                String lanDir = SyncPathResolver.resolveLanCategoryDir(
+                        cfg.getDesktopLanTargetDir(), SyncPathResolver.CAT_VOICE_CALL);
+                String path = ArkMindSyncBridge.uploadDailyViaLan(cfg, day, true, md, lanDir);
+                PushLogStore.record(
+                        appCtx,
+                        day,
+                        PushLogStore.CAT_VOICE_CALL,
+                        PushLogStore.CH_LAN,
+                        true,
+                        path != null && !path.isEmpty() ? path : (lanDir + "/" + day + ".md"),
+                        "实时同步知识通话日报");
+                uploaded = true;
+            } catch (Throwable e) {
+                lastErr = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+            }
+        }
+
+        if (!uploaded && cfg.hasWebdav()) {
+            try {
+                String davDir = SyncPathResolver.resolveWebDavCategoryUrl(
+                        cfg.getWebdavUrl(), SyncPathResolver.CAT_VOICE_CALL);
+                String relPath = WebDavClient.uploadMarkdown(
+                        davDir,
+                        cfg.getWebdavUser(),
+                        cfg.getWebdavPass(),
+                        day,
+                        true,
+                        md);
+                PushLogStore.record(
+                        appCtx,
+                        day,
+                        PushLogStore.CAT_VOICE_CALL,
+                        PushLogStore.CH_WEBDAV,
+                        true,
+                        SyncPathResolver.CAT_VOICE_CALL + "/" + relPath,
+                        "WebDAV 同步知识通话日报");
+                uploaded = true;
+            } catch (Throwable e) {
+                lastErr = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+            }
+        }
+
+        if (!uploaded && (cfg.hasDesktopApi() || cfg.hasWebdav())) {
+            PushLogStore.record(
+                    appCtx,
+                    day,
+                    PushLogStore.CAT_VOICE_CALL,
+                    cfg.hasDesktopApi() ? PushLogStore.CH_LAN : PushLogStore.CH_WEBDAV,
+                    false,
+                    SyncPathResolver.CAT_VOICE_CALL + "/" + day + ".md",
+                    "待网络恢复自动补传: " + lastErr);
+        }
+        return uploaded;
+    }
+
+    static void ensureNetworkRetryWatcher(Context ctx) {
+        if (ctx == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return;
+        final Context appCtx = ctx.getApplicationContext();
+        synchronized (ARCHIVE_LOCK) {
+            if (sNetworkCallback != null) return;
+            try {
+                ConnectivityManager cm =
+                        (ConnectivityManager) appCtx.getSystemService(Context.CONNECTIVITY_SERVICE);
+                if (cm == null) return;
+                ConnectivityManager.NetworkCallback cb = new ConnectivityManager.NetworkCallback() {
+                    @Override
+                    public void onAvailable(Network network) {
+                        if (pendingVoiceCallSyncCount(appCtx) > 0) {
+                            flushPendingVoiceCallsAsync(appCtx);
+                        }
+                    }
+                };
+                cm.registerDefaultNetworkCallback(cb);
+                sNetworkCallback = cb;
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static void unregisterNetworkRetryWatcher(Context ctx) {
+        if (ctx == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return;
+        synchronized (ARCHIVE_LOCK) {
+            if (sNetworkCallback == null) return;
+            try {
+                ConnectivityManager cm =
+                        (ConnectivityManager) ctx.getApplicationContext()
+                                .getSystemService(Context.CONNECTIVITY_SERVICE);
+                if (cm != null) {
+                    cm.unregisterNetworkCallback(sNetworkCallback);
+                }
+            } catch (Throwable ignored) {
+            }
+            sNetworkCallback = null;
+        }
+    }
+
+    private static Set<String> getPendingDaysLocked(Context appCtx) {
+        SharedPreferences sp = appCtx.getSharedPreferences(SYNC_QUEUE_PREFS, Context.MODE_PRIVATE);
+        Set<String> stored = sp.getStringSet(KEY_PENDING_DAYS, null);
+        return stored == null ? new HashSet<String>() : new HashSet<String>(stored);
+    }
+
+    private static void enqueuePendingDayLocked(Context appCtx, String day) {
+        SharedPreferences sp = appCtx.getSharedPreferences(SYNC_QUEUE_PREFS, Context.MODE_PRIVATE);
+        Set<String> next = getPendingDaysLocked(appCtx);
+        next.add(day);
+        sp.edit().putStringSet(KEY_PENDING_DAYS, next).commit();
+    }
+
+    private static void removePendingDayLocked(Context appCtx, String day) {
+        SharedPreferences sp = appCtx.getSharedPreferences(SYNC_QUEUE_PREFS, Context.MODE_PRIVATE);
+        Set<String> next = getPendingDaysLocked(appCtx);
+        if (next.remove(day)) {
+            sp.edit().putStringSet(KEY_PENDING_DAYS, next).commit();
+        }
+    }
+
+    private static File getVoiceCallsDir(Context appCtx) {
+        File dir = new File(appCtx.getFilesDir(), "voice_calls");
+        if (!dir.exists()) dir.mkdirs();
+        return dir;
+    }
+
+    private static File getDailySessionsFile(Context appCtx, String day) {
+        return new File(getVoiceCallsDir(appCtx), day + ".json");
+    }
+
+    private static File getDailyMarkdownFile(Context appCtx, String day) {
+        return new File(getVoiceCallsDir(appCtx), day + ".md");
+    }
+
+    private static JSONArray loadDailySessionsLocked(Context appCtx, String day) {
+        String raw = readUtf8File(getDailySessionsFile(appCtx, day));
+        if (raw == null || raw.trim().isEmpty()) return new JSONArray();
+        try {
+            return new JSONArray(raw);
+        } catch (Throwable ignored) {
+            return new JSONArray();
+        }
+    }
+
+    private static void saveDailySessionsLocked(Context appCtx, String day, JSONArray sessions) {
+        writeUtf8File(getDailySessionsFile(appCtx, day), sessions.toString());
+    }
+
+    private static JSONObject buildSessionJson(
+            long startMs, long endMs, List<VoiceCallEngine.CallTurn> turns) {
+        JSONObject obj = new JSONObject();
+        try {
+            long mins = Math.max(1L, Math.round(Math.max(0L, endMs - startMs) / 60000.0));
+            obj.put("startMs", startMs);
+            obj.put("endMs", endMs);
+            obj.put("durationMinutes", mins);
+            JSONArray tArr = new JSONArray();
+            for (VoiceCallEngine.CallTurn t : turns) {
+                JSONObject to = new JSONObject();
+                to.put("timestampMs", t.timestampMs);
+                to.put("userText", t.userText == null ? "" : t.userText);
+                to.put("assistantText", t.assistantText == null ? "" : t.assistantText);
+                JSONArray refs = new JSONArray();
+                if (t.refTitles != null) {
+                    for (String r : t.refTitles) refs.put(r);
+                }
+                to.put("refTitles", refs);
+                JSONArray badges = new JSONArray();
+                if (t.actionBadges != null) {
+                    for (String b : t.actionBadges) badges.put(b);
+                }
+                to.put("actionBadges", badges);
+                tArr.put(to);
+            }
+            obj.put("turns", tArr);
+        } catch (Throwable ignored) {
+        }
+        return obj;
+    }
+
+    private static String buildMergedDailyMarkdown(String day, JSONArray sessions, long updatedMs) {
         SimpleDateFormat hhmm = new SimpleDateFormat("HH:mm", Locale.CHINA);
-        long mins = Math.max(1L, Math.round(Math.max(0L, durationMs) / 60000.0));
+        SimpleDateFormat fullFmt = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA);
+
+        int sessionCount = sessions.length();
+        int totalTurns = 0;
+        long totalMins = 0L;
+        List<String> allActions = new ArrayList<String>();
+
+        for (int s = 0; s < sessionCount; s++) {
+            JSONObject sess = sessions.optJSONObject(s);
+            if (sess == null) continue;
+            totalMins += Math.max(1L, sess.optLong("durationMinutes", 1L));
+            JSONArray tArr = sess.optJSONArray("turns");
+            if (tArr == null) continue;
+            totalTurns += tArr.length();
+            for (int i = 0; i < tArr.length(); i++) {
+                JSONObject to = tArr.optJSONObject(i);
+                if (to == null) continue;
+                JSONArray badges = to.optJSONArray("actionBadges");
+                if (badges != null) {
+                    for (int j = 0; j < badges.length(); j++) {
+                        String b = badges.optString(j, "").trim();
+                        if (!b.isEmpty()) allActions.add(b);
+                    }
+                }
+            }
+        }
 
         StringBuilder sb = new StringBuilder();
-        sb.append("---\n");
-        sb.append("type: voice-call\n");
-        sb.append("category: ").append(SyncPathResolver.CAT_VOICE_CALL).append("\n");
-        sb.append("date: ").append(day).append("\n");
-        sb.append("time: \"").append(timeLabel).append("\"\n");
-        sb.append("turns: ").append(turns.size()).append("\n");
-        sb.append("duration_minutes: ").append(mins).append("\n");
-        sb.append("tags: [知识通话, 语音对话, 个人知识库]\n");
-        sb.append("---\n\n");
-        sb.append("# 知识库实时通话 · ").append(day).append(" ").append(timeLabel).append("\n\n");
+        sb.append("---
+");
+        sb.append("type: voice-call
+");
+        sb.append("category: ").append(SyncPathResolver.CAT_VOICE_CALL).append("
+");
+        sb.append("date: ").append(day).append("
+");
+        sb.append("sessions: ").append(sessionCount).append("
+");
+        sb.append("turns: ").append(totalTurns).append("
+");
+        sb.append("duration_minutes: ").append(totalMins).append("
+");
+        sb.append("updated_at: "").append(fullFmt.format(new Date(updatedMs))).append(""
+");
+        sb.append("tags: [知识通话, 语音对话, 个人知识库]
+");
+        sb.append("---
 
-        List<String> allActions = new ArrayList<String>();
-        for (VoiceCallEngine.CallTurn t : turns) {
-            if (t.actionBadges != null) allActions.addAll(t.actionBadges);
-        }
+");
+        sb.append("# 知识通话 · ").append(day).append("
+
+");
+
         if (!allActions.isEmpty()) {
-            sb.append("## 通话中执行的待办与建议更新\n\n");
+            sb.append("## 今日通话执行的待办与建议更新
+
+");
             for (String a : allActions) {
-                sb.append("- ").append(a).append("\n");
+                sb.append("- ").append(a).append("
+");
             }
-            sb.append("\n");
+            sb.append("
+");
         }
 
-        sb.append("## 对话全文\n\n");
-        for (int i = 0; i < turns.size(); i++) {
-            VoiceCallEngine.CallTurn t = turns.get(i);
-            sb.append("### 第 ").append(i + 1).append(" 轮（")
-                    .append(hhmm.format(new Date(t.timestampMs))).append("）\n\n");
-            sb.append("- **我**：").append(t.userText).append("\n");
-            sb.append("- **ArkMind**：").append(t.assistantText).append("\n");
-            if (t.refTitles != null && !t.refTitles.isEmpty()) {
-                sb.append("- **命中知识文件**：");
-                for (int j = 0; j < t.refTitles.size(); j++) {
-                    if (j > 0) sb.append("、");
-                    sb.append("`").append(t.refTitles.get(j)).append("`");
+        for (int s = 0; s < sessionCount; s++) {
+            JSONObject sess = sessions.optJSONObject(s);
+            if (sess == null) continue;
+            long startMs = sess.optLong("startMs", updatedMs);
+            long mins = Math.max(1L, sess.optLong("durationMinutes", 1L));
+            JSONArray tArr = sess.optJSONArray("turns");
+            int tLen = tArr != null ? tArr.length() : 0;
+
+            sb.append("## 第 ").append(s + 1).append(" 次通话（")
+                    .append(hhmm.format(new Date(startMs)))
+                    .append(" · ").append(mins).append(" 分钟 · ")
+                    .append(tLen).append(" 轮）
+
+");
+
+            if (tArr == null) continue;
+            for (int i = 0; i < tLen; i++) {
+                JSONObject to = tArr.optJSONObject(i);
+                if (to == null) continue;
+                long ts = to.optLong("timestampMs", startMs);
+                sb.append("### 第 ").append(i + 1).append(" 轮（")
+                        .append(hhmm.format(new Date(ts))).append("）
+
+");
+                sb.append("- **我**：").append(to.optString("userText", "")).append("
+");
+                sb.append("- **ArkMind**：").append(to.optString("assistantText", "")).append("
+");
+
+                JSONArray refs = to.optJSONArray("refTitles");
+                if (refs != null && refs.length() > 0) {
+                    sb.append("- **命中知识文件**：");
+                    for (int j = 0; j < refs.length(); j++) {
+                        if (j > 0) sb.append("、");
+                        sb.append("`").append(refs.optString(j, "")).append("`");
+                    }
+                    sb.append("
+");
                 }
-                sb.append("\n");
-            }
-            if (t.actionBadges != null && !t.actionBadges.isEmpty()) {
-                sb.append("- **实时执行**：");
-                for (int j = 0; j < t.actionBadges.size(); j++) {
-                    if (j > 0) sb.append("；");
-                    sb.append(t.actionBadges.get(j));
+                JSONArray badges = to.optJSONArray("actionBadges");
+                if (badges != null && badges.length() > 0) {
+                    sb.append("- **实时执行**：");
+                    for (int j = 0; j < badges.length(); j++) {
+                        if (j > 0) sb.append("；");
+                        sb.append(badges.optString(j, ""));
+                    }
+                    sb.append("
+");
                 }
-                sb.append("\n");
+                sb.append("
+");
             }
-            sb.append("\n");
         }
         return sb.toString();
+    }
+
+    private static String readUtf8File(File file) {
+        if (file == null || !file.exists()) return null;
+        FileInputStream fis = null;
+        try {
+            fis = new FileInputStream(file);
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = fis.read(buf)) >= 0) {
+                baos.write(buf, 0, n);
+            }
+            return new String(baos.toByteArray(), StandardCharsets.UTF_8);
+        } catch (Throwable ignored) {
+            return null;
+        } finally {
+            if (fis != null) {
+                try {
+                    fis.close();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
+    private static void writeUtf8File(File file, String content) {
+        if (file == null || content == null) return;
+        FileOutputStream fos = null;
+        try {
+            File parent = file.getParentFile();
+            if (parent != null && !parent.exists()) parent.mkdirs();
+            fos = new FileOutputStream(file);
+            fos.write(content.getBytes(StandardCharsets.UTF_8));
+        } catch (Throwable ignored) {
+        } finally {
+            if (fos != null) {
+                try {
+                    fos.close();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
     }
 
     private static String statusZh(String status) {

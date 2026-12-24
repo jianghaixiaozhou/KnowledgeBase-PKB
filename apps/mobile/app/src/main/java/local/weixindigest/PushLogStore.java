@@ -23,6 +23,7 @@ import org.json.JSONObject;
 final class PushLogStore {
     static final String CAT_DAILY = "daily";
     static final String CAT_VOICE = "voice";
+    static final String CAT_VOICE_CALL = "voice_call";
     static final String CAT_CAMERA = "camera";
     static final String CAT_WEBHOOK = "webhook";
 
@@ -83,6 +84,7 @@ final class PushLogStore {
 
     static String categoryLabel(String cat) {
         if (CAT_VOICE.equals(cat)) return "语音日记";
+        if (CAT_VOICE_CALL.equals(cat)) return "知识通话";
         if (CAT_CAMERA.equals(cat)) return "随身相机";
         if (CAT_WEBHOOK.equals(cat)) return "Webhook";
         return "通知日报";

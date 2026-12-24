@@ -27,6 +27,7 @@ public final class UploadJob extends JobService {
     private static final int JOB_INTERVAL = 2001;
     private static final int JOB_DAILY = 2002;
     private static final int LEGACY_JOB_SUMMARY_DAILY = 2003;
+    private static final int JOB_VOICE_CALL_FLUSH = 2004;
     private static final Object LOCK = new Object();
 
     private final AtomicBoolean cancelled = new AtomicBoolean(false);
@@ -68,6 +69,24 @@ public final class UploadJob extends JobService {
                     .setPersisted(true)
                     .build();
             scheduler.schedule(job);
+        }
+    }
+
+
+    static void scheduleVoiceCallFlush(Context context) {
+        if (context == null) return;
+        JobScheduler scheduler = (JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
+        if (scheduler == null) return;
+        try {
+            ComponentName comp = new ComponentName(context, UploadJob.class);
+            JobInfo job = new JobInfo.Builder(JOB_VOICE_CALL_FLUSH, comp)
+                    .setMinimumLatency(3_000L)
+                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                    .setBackoffCriteria(30_000L, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
+                    .setPersisted(true)
+                    .build();
+            scheduler.schedule(job);
+        } catch (Throwable ignored) {
         }
     }
 
@@ -598,6 +617,12 @@ public final class UploadJob extends JobService {
                 }
             } catch (Throwable ignored) {
             }
+            try {
+                if (VoiceCallActionBridge.pendingVoiceCallSyncCount(appCtx) > 0) {
+                    VoiceCallActionBridge.flushPendingVoiceCallsSync(appCtx);
+                }
+            } catch (Throwable ignored) {
+            }
             return new SyncResult(true, lastDetail);
         }
     }
@@ -608,9 +633,15 @@ public final class UploadJob extends JobService {
         final Context appCtx = getApplicationContext();
         final int jobId = params.getJobId();
         final boolean isDailyJob = (jobId == JOB_DAILY);
+        final boolean isVoiceCallFlush = (jobId == JOB_VOICE_CALL_FLUSH);
         Thread t = new Thread(new Runnable() {
             @Override
             public void run() {
+                if (isVoiceCallFlush) {
+                    boolean allDone = VoiceCallActionBridge.flushPendingVoiceCallsSync(appCtx);
+                    jobFinished(params, !allDone && !cancelled.get());
+                    return;
+                }
                 SyncResult res = syncAuto(appCtx, cancelled);
                 if (isDailyJob) {
                     reschedule(appCtx);

@@ -97,15 +97,28 @@ public final class VoiceTranscriber {
                     } else {
                         text = VoiceStore.applyHotwords(text, cfg.getVoiceHotwords());
                         String detectedSpeaker = "";
+                        float[] extractedEmb = null;
                         try {
-                            float[] emb = SherpaOnnxEngine.extractSpeakerEmbedding(ctx, wav);
-                            if (emb != null) {
+                            extractedEmb = SherpaOnnxEngine.extractSpeakerEmbedding(ctx, wav);
+                            if (extractedEmb != null) {
                                 VoiceprintStore.MatchResult mr = VoiceprintStore.identify(
-                                        ctx, emb, VoiceprintStore.DEFAULT_MATCH_THRESHOLD);
-                                if (!mr.speaker.isEmpty()) detectedSpeaker = mr.speaker;
+                                        ctx, extractedEmb, VoiceprintStore.DEFAULT_MATCH_THRESHOLD);
+                                if (!mr.speaker.isEmpty()) {
+                                    detectedSpeaker = mr.speaker;
+                                    // Adaptive self-learning: strengthen speaker profile on unambiguous high-confidence hits
+                                    if (!detectedMediaBgm && mr.score >= 0.72f && (mr.score - mr.secondBestScore) >= 0.10f) {
+                                        VoiceprintStore.enrollSampleIfDiverse(ctx, detectedSpeaker, extractedEmb);
+                                    }
+                                }
                             }
                         } catch (Throwable ignored) {}
                         VoiceStore.markTranscribed(ctx, day, seg.id, text, usedEngine, detectedSpeaker, detectedMediaBgm);
+                        if (detectedSpeaker.isEmpty() && !detectedMediaBgm && extractedEmb != null) {
+                            try {
+                                VoiceprintClusterStore.recordUnknownEmbedding(
+                                        ctx, day, seg.id, seg.timestampMs, seg.durationMs, seg.audioPath, text, extractedEmb);
+                            } catch (Throwable ignored) {}
+                        }
                         doneCount++;
                     }
                     cfg.setVoiceLastStatus("已转写 " + VoiceStore.formatClockTime(seg.timestampMs)

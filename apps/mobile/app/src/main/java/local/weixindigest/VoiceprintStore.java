@@ -34,10 +34,16 @@ public final class VoiceprintStore {
     public static final class MatchResult {
         public final String speaker;
         public final float score;
+        public final float secondBestScore;
 
         public MatchResult(String speaker, float score) {
+            this(speaker, score, 0f);
+        }
+
+        public MatchResult(String speaker, float score, float secondBestScore) {
             this.speaker = speaker == null ? "" : speaker;
             this.score = score;
+            this.secondBestScore = secondBestScore;
         }
     }
 
@@ -88,6 +94,43 @@ public final class VoiceprintStore {
                 target.embeddings.remove(0);
             }
             saveProfilesLocked(ctx, profiles);
+        }
+    }
+
+    /**
+     * Adaptive self-learning: adds a high-confidence embedding to an existing speaker only if it
+     * brings acoustic diversity (cosine similarity < 0.88 to existing samples), preventing drift.
+     */
+    static boolean enrollSampleIfDiverse(Context ctx, String speakerName, float[] rawEmbedding) {
+        if (speakerName == null || speakerName.trim().isEmpty() || rawEmbedding == null || rawEmbedding.length == 0) {
+            return false;
+        }
+        String cleanName = speakerName.trim();
+        float[] norm = l2Normalize(rawEmbedding);
+        synchronized (LOCK) {
+            List<SpeakerProfile> profiles = loadProfilesLocked(ctx);
+            SpeakerProfile target = null;
+            for (SpeakerProfile p : profiles) {
+                if (p.name.equalsIgnoreCase(cleanName)) {
+                    target = p;
+                    break;
+                }
+            }
+            if (target == null) return false;
+            float maxSim = -1f;
+            for (float[] emb : target.embeddings) {
+                if (emb != null && emb.length == norm.length) {
+                    float sim = cosineDot(norm, emb);
+                    if (sim > maxSim) maxSim = sim;
+                }
+            }
+            if (maxSim >= 0.88f) return false;
+            target.embeddings.add(norm);
+            while (target.embeddings.size() > MAX_SAMPLES_PER_SPEAKER) {
+                target.embeddings.remove(0);
+            }
+            saveProfilesLocked(ctx, profiles);
+            return true;
         }
     }
 
@@ -155,6 +198,7 @@ public final class VoiceprintStore {
         float[] query = l2Normalize(rawEmbedding);
         String bestName = "";
         float bestScore = -1f;
+        float secondScore = -1f;
         for (SpeakerProfile p : profiles) {
             if (p == null || p.embeddings.isEmpty()) continue;
             float profileMax = -1f;
@@ -171,14 +215,17 @@ public final class VoiceprintStore {
             // Blend best sample & mean sample so multi-sample speakers stay accurate and stable
             float score = profileMax * 0.65f + (sum / valid) * 0.35f;
             if (score > bestScore) {
+                secondScore = bestScore;
                 bestScore = score;
                 bestName = p.name;
+            } else if (score > secondScore) {
+                secondScore = score;
             }
         }
         if (bestScore >= threshold) {
-            return new MatchResult(bestName, bestScore);
+            return new MatchResult(bestName, bestScore, Math.max(0f, secondScore));
         }
-        return new MatchResult("", Math.max(0f, bestScore));
+        return new MatchResult("", Math.max(0f, bestScore), Math.max(0f, secondScore));
     }
 
     public static float[] l2Normalize(float[] v) {

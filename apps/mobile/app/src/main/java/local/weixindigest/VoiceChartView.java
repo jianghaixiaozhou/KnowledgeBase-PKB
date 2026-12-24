@@ -27,7 +27,12 @@ public final class VoiceChartView extends View {
     private final int mode;
     private int[] values = new int[24];
     private String emptyHint = "暂无数据";
+    public interface OnHourSelectedListener {
+        void onHourSelected(int hour);
+    }
+
     private int selectedIdx = -1;
+    private OnHourSelectedListener hourSelectedListener;
 
     private final Paint gridPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint barPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -80,10 +85,21 @@ public final class VoiceChartView extends View {
         dotPaint.setStyle(Paint.Style.FILL);
     }
 
+    public void setOnHourSelectedListener(OnHourSelectedListener listener) {
+        this.hourSelectedListener = listener;
+    }
+
+    public void setSelectedIndex(int idx) {
+        this.selectedIdx = idx;
+        invalidate();
+    }
+
     public void setValues(int[] data, String emptyMessage) {
         this.values = (data == null) ? new int[0] : data;
         if (emptyMessage != null) this.emptyHint = emptyMessage;
-        this.selectedIdx = -1;
+        if (this.selectedIdx >= this.values.length) {
+            this.selectedIdx = -1;
+        }
         invalidate();
     }
 
@@ -100,10 +116,18 @@ public final class VoiceChartView extends View {
             int idx = (int) Math.floor((relX / chartW) * values.length);
             if (idx < 0) idx = 0;
             if (idx >= values.length) idx = values.length - 1;
-            if (idx != selectedIdx) {
+            if (action == MotionEvent.ACTION_DOWN && idx == selectedIdx && mode == MODE_HOURLY_ACTIVITY) {
+                selectedIdx = -1;
+                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                invalidate();
+                if (hourSelectedListener != null) hourSelectedListener.onHourSelected(-1);
+            } else if (idx != selectedIdx) {
                 selectedIdx = idx;
                 performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
                 invalidate();
+                if (mode == MODE_HOURLY_ACTIVITY && hourSelectedListener != null) {
+                    hourSelectedListener.onHourSelected(selectedIdx);
+                }
             }
             if (getParent() != null) {
                 getParent().requestDisallowInterceptTouchEvent(action == MotionEvent.ACTION_MOVE);

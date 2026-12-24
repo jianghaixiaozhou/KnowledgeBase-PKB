@@ -156,6 +156,10 @@ public final class SetupActivity extends Activity {
     private TextView voiceTopicTileLabel;
     private VoiceChartView voiceHourlyChart;
     private TextView voiceChartMetaText;
+    private int selectedVoiceHour = -1;
+    private int voiceVisibleLimit = 40;
+    private LinearLayout voiceHourFilterBar;
+    private TextView voiceHourFilterText;
     private TextView voiceStatSegments;
     private TextView voiceStatMinutes;
     private TextView voiceStatSpeakers;
@@ -8652,7 +8656,17 @@ public final class SetupActivity extends Activity {
         todoScopeHeaderText.setText("今天做 " + todayCnt + " · 以后/等待 " + laterCnt + " · 已完成 " + doneCnt2);
 
         todoListContainer.removeAllViews();
+        boolean showVoiceClusters = !"history".equals(selectedTodoFilter) && !"weekly".equals(selectedTodoFilter);
+        List<VoiceprintClusterStore.UnknownCluster> voiceClusters = showVoiceClusters
+                ? VoiceprintClusterStore.listActionableClusters(this)
+                : new ArrayList<VoiceprintClusterStore.UnknownCluster>();
+        if (!voiceClusters.isEmpty()) {
+            renderVoiceClusterClaimCards(voiceClusters);
+        }
         if (list.isEmpty()) {
+            if (!voiceClusters.isEmpty()) {
+                return;
+            }
             String emptyTitle = baseList.isEmpty() ? "暂无待办事项" : "当前状态下暂无待办";
             String emptyHint = baseList.isEmpty()
                     ? "点击上方「与电脑端双向同步 7 状态待办」或手动新增一条"
@@ -10983,8 +10997,22 @@ public final class SetupActivity extends Activity {
 
         voiceHourlyChart = new VoiceChartView(this, VoiceChartView.MODE_HOURLY_ACTIVITY);
         voiceHourlyChart.setBackground(UiStyle.rounded(this, UiStyle.BG_SUBTLE, UiStyle.BORDER, 1, 12));
+        voiceHourlyChart.setOnHourSelectedListener(new VoiceChartView.OnHourSelectedListener() {
+            @Override
+            public void onHourSelected(int hour) {
+                selectedVoiceHour = hour;
+                voiceVisibleLimit = 40;
+                updateVoiceUi();
+            }
+        });
         chartCard.addView(voiceHourlyChart, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(104)));
+        TextView chartTip = UiStyle.createSubtleText(this, "点按任意柱子即可筛选对应时段的全部录音，再次点击取消筛选");
+        chartTip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        LinearLayout.LayoutParams ctlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ctlp.setMargins(0, dp(6), 0, 0);
+        chartCard.addView(chartTip, ctlp);
         root.addView(chartCard, UiStyle.cardParams(this));
 
         // Card 3: Cross-day transcript timeline with search & speaker recognition
@@ -11024,6 +11052,33 @@ public final class SetupActivity extends Activity {
         });
         timelineCard.addView(voiceSearchInput, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        voiceHourFilterBar = new LinearLayout(this);
+        voiceHourFilterBar.setOrientation(LinearLayout.HORIZONTAL);
+        voiceHourFilterBar.setGravity(Gravity.CENTER_VERTICAL);
+        voiceHourFilterBar.setPadding(dp(10), dp(7), dp(10), dp(7));
+        voiceHourFilterBar.setBackground(UiStyle.rounded(this, UiStyle.PRIMARY_SOFT, UiStyle.PRIMARY_BORDER, 1, 10));
+        voiceHourFilterText = new TextView(this);
+        voiceHourFilterText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        voiceHourFilterText.setTypeface(Typeface.DEFAULT_BOLD);
+        voiceHourFilterText.setTextColor(UiStyle.PRIMARY_TEXT);
+        voiceHourFilterBar.addView(voiceHourFilterText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView clearHourChip = makeVoiceMiniChip("显示全天", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                selectedVoiceHour = -1;
+                voiceVisibleLimit = 40;
+                if (voiceHourlyChart != null) voiceHourlyChart.setSelectedIndex(-1);
+                updateVoiceUi();
+            }
+        });
+        clearHourChip.setTextColor(UiStyle.PRIMARY_TEXT);
+        voiceHourFilterBar.addView(clearHourChip);
+        LinearLayout.LayoutParams hflp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hflp.setMargins(0, dp(8), 0, 0);
+        voiceHourFilterBar.setVisibility(View.GONE);
+        timelineCard.addView(voiceHourFilterBar, hflp);
 
         voiceTimelineContainer = new LinearLayout(this);
         voiceTimelineContainer.setOrientation(LinearLayout.VERTICAL);
@@ -11276,13 +11331,45 @@ public final class SetupActivity extends Activity {
         if (voiceTimelineContainer == null) return;
         voiceTimelineContainer.removeAllViews();
         if (segments == null || segments.isEmpty()) {
+            if (voiceHourFilterBar != null) voiceHourFilterBar.setVisibility(View.GONE);
             voiceTimelineContainer.addView(UiStyle.createEmptyState(
                     this, "暂无语音片段", "先下载本机离线模型，开启全天收音或点「导入音频」即可开始记录。"));
             return;
         }
+
+        final List<VoiceStore.Segment> filtered = new ArrayList<VoiceStore.Segment>();
+        if (selectedVoiceHour >= 0 && selectedVoiceHour < 24) {
+            java.util.Calendar cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Shanghai"));
+            for (VoiceStore.Segment s : segments) {
+                cal.setTimeInMillis(s.timestampMs);
+                if (cal.get(java.util.Calendar.HOUR_OF_DAY) == selectedVoiceHour) {
+                    filtered.add(s);
+                }
+            }
+            if (voiceHourFilterBar != null && voiceHourFilterText != null) {
+                String hrStr = (selectedVoiceHour < 10 ? "0" : "") + selectedVoiceHour;
+                voiceHourFilterText.setText("已筛选 " + hrStr + ":00 - " + hrStr + ":59（共 " + filtered.size() + " 条）");
+                voiceHourFilterBar.setVisibility(View.VISIBLE);
+            }
+            if (filtered.isEmpty()) {
+                String hrStr = (selectedVoiceHour < 10 ? "0" : "") + selectedVoiceHour;
+                voiceTimelineContainer.addView(UiStyle.createEmptyState(
+                        this,
+                        hrStr + ":00 时段暂无录音",
+                        "点击上方 24 小时柱状图其他有记录的时段，或点击「显示全天」查看全部。"));
+                return;
+            }
+        } else {
+            if (voiceHourFilterBar != null) voiceHourFilterBar.setVisibility(View.GONE);
+            filtered.addAll(segments);
+        }
+
+        // When a specific hour is selected, show ALL segments in that hour;
+        // when viewing whole day, show up to voiceVisibleLimit with "Load More / Show All" controls.
+        int maxToShow = (selectedVoiceHour >= 0) ? filtered.size() : Math.min(filtered.size(), Math.max(40, voiceVisibleLimit));
         int shown = 0;
-        for (int i = segments.size() - 1; i >= 0 && shown < 30; i--) {
-            final VoiceStore.Segment seg = segments.get(i);
+        for (int i = filtered.size() - 1; i >= 0 && shown < maxToShow; i--) {
+            final VoiceStore.Segment seg = filtered.get(i);
             shown++;
             LinearLayout card = new LinearLayout(this);
             card.setOrientation(LinearLayout.VERTICAL);
@@ -11384,6 +11471,36 @@ public final class SetupActivity extends Activity {
             rlp.setMargins(0, 0, 0, dp(9));
             voiceTimelineContainer.addView(card, rlp);
         }
+
+        if (selectedVoiceHour < 0 && filtered.size() > maxToShow) {
+            final int remaining = filtered.size() - maxToShow;
+            LinearLayout moreRow = new LinearLayout(this);
+            moreRow.setOrientation(LinearLayout.HORIZONTAL);
+            moreRow.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams mrlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            mrlp.setMargins(0, dp(4), 0, dp(4));
+
+            TextView loadMoreBtn = makeVoiceMiniChip("展开更多（剩余 " + remaining + " 条）", new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    voiceVisibleLimit += 60;
+                    updateVoiceUi();
+                }
+            });
+            loadMoreBtn.setTextColor(UiStyle.PRIMARY_TEXT);
+            moreRow.addView(loadMoreBtn);
+
+            TextView showAllBtn = makeVoiceMiniChip("显示全天全部（" + filtered.size() + " 条）", new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    voiceVisibleLimit = filtered.size() + 100;
+                    updateVoiceUi();
+                }
+            });
+            moreRow.addView(showAllBtn);
+            voiceTimelineContainer.addView(moreRow, mrlp);
+        }
     }
 
     private TextView makeVoiceMiniChip(String label, View.OnClickListener listener) {
@@ -11466,6 +11583,9 @@ public final class SetupActivity extends Activity {
         if (next < 0) next = 0;
         if (next >= days.size()) next = days.size() - 1;
         selectedVoiceDay = days.get(next);
+        selectedVoiceHour = -1;
+        voiceVisibleLimit = 40;
+        if (voiceHourlyChart != null) voiceHourlyChart.setSelectedIndex(-1);
         voiceSearchQuery = "";
         if (voiceSearchInput != null) voiceSearchInput.setText("");
         updateVoiceUi();
@@ -11607,22 +11727,173 @@ public final class SetupActivity extends Activity {
             public void run() {
                 float[] emb = SherpaOnnxEngine.extractSpeakerEmbedding(SetupActivity.this, new java.io.File(seg.audioPath));
                 final boolean learned = (emb != null && emb.length > 0);
+                int autoMatched = 0;
                 if (learned) {
                     VoiceprintStore.enrollSample(SetupActivity.this, speakerName, emb);
+                    autoMatched = VoiceprintClusterStore.reconcileWithKnownProfiles(SetupActivity.this);
                 }
+                final int finalAutoMatched = autoMatched;
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
                         if (isFinishing() || isDestroyed()) return;
+                        if (finalAutoMatched > 0) {
+                            updateVoiceUi();
+                            refreshTodoList();
+                        }
                         Toast.makeText(SetupActivity.this,
                                 learned
-                                        ? ("已学会「" + speakerName + "」的声纹，后续将自动识别")
+                                        ? (finalAutoMatched > 0
+                                                ? ("已学会「" + speakerName + "」声纹，并自动归并识别了 " + finalAutoMatched + " 条历史录音")
+                                                : ("已学会「" + speakerName + "」的声纹，后续将自动识别"))
                                         : ("已标记为「" + speakerName + "」（请先下载 CAM++ 声纹模型或选≥1秒片段）"),
                                 Toast.LENGTH_LONG).show();
                     }
                 });
             }
         }, "arkmind-spk-learn").start();
+    }
+
+    private void renderVoiceClusterClaimCards(List<VoiceprintClusterStore.UnknownCluster> clusters) {
+        if (todoListContainer == null || clusters == null || clusters.isEmpty()) return;
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        TextView hdrTv = new TextView(this);
+        hdrTv.setText("🎙 声纹待认领（" + clusters.size() + " 位未识别声音 · 认领后自动学习并批量回填）");
+        hdrTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        hdrTv.setTypeface(Typeface.DEFAULT_BOLD);
+        hdrTv.setTextColor(UiStyle.PRIMARY_TEXT);
+        header.addView(hdrTv);
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hlp.setMargins(0, 0, 0, dp(8));
+        todoListContainer.addView(header, hlp);
+
+        int maxCards = Math.min(clusters.size(), 5);
+        for (int i = 0; i < maxCards; i++) {
+            final VoiceprintClusterStore.UnknownCluster cluster = clusters.get(i);
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setPadding(dp(12), dp(11), dp(12), dp(11));
+            card.setBackground(UiStyle.rounded(this, UiStyle.PRIMARY_SOFT, UiStyle.PRIMARY_BORDER, 1, 14));
+
+            TextView titleTv = new TextView(this);
+            titleTv.setText("这是谁的声音？ · 已自动合并 " + cluster.samples.size() + " 条同声录音");
+            titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+            titleTv.setTypeface(Typeface.DEFAULT_BOLD);
+            titleTv.setTextColor(UiStyle.TEXT_PRIMARY);
+            card.addView(titleTv);
+
+            TextView quoteTv = UiStyle.createSubtleText(this,
+                    "「" + cluster.bestPreviewExcerpt() + "」 · 最近 " + VoiceStore.formatClockTime(cluster.lastSeenMs));
+            quoteTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+            LinearLayout.LayoutParams qlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            qlp.setMargins(0, dp(4), 0, dp(9));
+            card.addView(quoteTv, qlp);
+
+            LinearLayout actions = new LinearLayout(this);
+            actions.setOrientation(LinearLayout.HORIZONTAL);
+            final String previewAudio = cluster.bestPreviewAudioPath();
+            if (!previewAudio.isEmpty()) {
+                TextView playBtn = makeVoiceMiniChip("▶ 试听原声", new View.OnClickListener() {
+                    @Override public void onClick(View v) { playVoiceClip(previewAudio); }
+                });
+                playBtn.setTextColor(UiStyle.PRIMARY_TEXT);
+                actions.addView(playBtn);
+            }
+
+            TextView claimBtn = makeVoiceMiniChip("👤 认领人名", new View.OnClickListener() {
+                @Override public void onClick(View v) { showClaimVoiceClusterDialog(cluster); }
+            });
+            claimBtn.setTextColor(0xFFFFFFFF);
+            claimBtn.setBackground(UiStyle.rounded(this, UiStyle.PRIMARY, 0, 0, 14));
+            actions.addView(claimBtn);
+
+            TextView ignoreBtn = makeVoiceMiniChip("外放/忽略", new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    VoiceprintClusterStore.dismissCluster(SetupActivity.this, cluster.id, true);
+                    refreshTodoList();
+                    updateVoiceUi();
+                    Toast.makeText(SetupActivity.this, "已归为外放/忽略，不再提示该声音", Toast.LENGTH_SHORT).show();
+                }
+            });
+            ignoreBtn.setTextColor(UiStyle.TEXT_MUTED);
+            actions.addView(ignoreBtn);
+
+            card.addView(actions);
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            clp.setMargins(0, 0, 0, dp(9));
+            todoListContainer.addView(card, clp);
+        }
+    }
+
+    private void showClaimVoiceClusterDialog(final VoiceprintClusterStore.UnknownCluster cluster) {
+        List<String> names = VoiceprintStore.listSpeakerNames(this);
+        final List<String> choices = new ArrayList<String>();
+        choices.add("我");
+        for (String n : names) {
+            if (!"我".equals(n)) choices.add(n);
+        }
+        final String NEW_PERSON = "➕ 输入新人名并建立声纹...";
+        choices.add(NEW_PERSON);
+        final String[] arr = choices.toArray(new String[0]);
+
+        new AlertDialog.Builder(this)
+                .setTitle("确认说话人（将合并学习 " + cluster.samples.size() + " 条录音）")
+                .setItems(arr, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        if (NEW_PERSON.equals(arr[which])) {
+                            final EditText et = new EditText(SetupActivity.this);
+                            et.setHint("输入人名（如：老王 / 妈妈 / 产品经理）");
+                            new AlertDialog.Builder(SetupActivity.this)
+                                    .setTitle("新建人物并自动学习声纹")
+                                    .setView(et)
+                                    .setPositiveButton("确认认领", new DialogInterface.OnClickListener() {
+                                        @Override
+                                        public void onClick(DialogInterface d, int w) {
+                                            String name = et.getText().toString().trim();
+                                            if (!name.isEmpty()) {
+                                                claimVoiceClusterAsync(cluster.id, name);
+                                            }
+                                        }
+                                    })
+                                    .setNegativeButton("取消", null)
+                                    .show();
+                        } else {
+                            claimVoiceClusterAsync(cluster.id, arr[which]);
+                        }
+                    }
+                })
+                .show();
+    }
+
+    private void claimVoiceClusterAsync(final String clusterId, final String speakerName) {
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final VoiceprintClusterStore.ClaimResult res =
+                        VoiceprintClusterStore.claimCluster(SetupActivity.this, clusterId, speakerName);
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (isFinishing() || isDestroyed()) return;
+                        refreshTodoList();
+                        updateVoiceUi();
+                        refreshHomeDigestAndFeed();
+                        Toast.makeText(
+                                SetupActivity.this,
+                                "已将 " + res.labeledSegments + " 条录音归入「" + speakerName
+                                        + "」，并录入 " + res.enrolledSamples + " 组声纹样本持续优化识别",
+                                Toast.LENGTH_LONG).show();
+                    }
+                });
+            }
+        }, "arkmind-cluster-claim").start();
     }
 
     private void showVoiceprintManagerDialog() {

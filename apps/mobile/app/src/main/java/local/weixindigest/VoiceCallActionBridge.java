@@ -775,41 +775,24 @@ final class VoiceCallActionBridge {
         }
 
         StringBuilder sb = new StringBuilder();
-        sb.append("---
-");
-        sb.append("type: voice-call
-");
-        sb.append("category: ").append(SyncPathResolver.CAT_VOICE_CALL).append("
-");
-        sb.append("date: ").append(day).append("
-");
-        sb.append("sessions: ").append(sessionCount).append("
-");
-        sb.append("turns: ").append(totalTurns).append("
-");
-        sb.append("duration_minutes: ").append(totalMins).append("
-");
-        sb.append("updated_at: "").append(fullFmt.format(new Date(updatedMs))).append(""
-");
-        sb.append("tags: [知识通话, 语音对话, 个人知识库]
-");
-        sb.append("---
-
-");
-        sb.append("# 知识通话 · ").append(day).append("
-
-");
+        sb.append("---\n");
+        sb.append("type: voice-call\n");
+        sb.append("category: ").append(SyncPathResolver.CAT_VOICE_CALL).append("\n");
+        sb.append("date: ").append(day).append("\n");
+        sb.append("sessions: ").append(sessionCount).append("\n");
+        sb.append("turns: ").append(totalTurns).append("\n");
+        sb.append("duration_minutes: ").append(totalMins).append("\n");
+        sb.append("updated_at: \"").append(fullFmt.format(new Date(updatedMs))).append("\"\n");
+        sb.append("tags: [知识通话, 语音对话, 个人知识库]\n");
+        sb.append("---\n\n");
+        sb.append("# 知识通话 · ").append(day).append("\n\n");
 
         if (!allActions.isEmpty()) {
-            sb.append("## 今日通话执行的待办与建议更新
-
-");
+            sb.append("## 今日通话执行的待办与建议更新\n\n");
             for (String a : allActions) {
-                sb.append("- ").append(a).append("
-");
+                sb.append("- ").append(a).append("\n");
             }
-            sb.append("
-");
+            sb.append("\n");
         }
 
         for (int s = 0; s < sessionCount; s++) {
@@ -823,9 +806,7 @@ final class VoiceCallActionBridge {
             sb.append("## 第 ").append(s + 1).append(" 次通话（")
                     .append(hhmm.format(new Date(startMs)))
                     .append(" · ").append(mins).append(" 分钟 · ")
-                    .append(tLen).append(" 轮）
-
-");
+                    .append(tLen).append(" 轮）\n\n");
 
             if (tArr == null) continue;
             for (int i = 0; i < tLen; i++) {
@@ -833,13 +814,9 @@ final class VoiceCallActionBridge {
                 if (to == null) continue;
                 long ts = to.optLong("timestampMs", startMs);
                 sb.append("### 第 ").append(i + 1).append(" 轮（")
-                        .append(hhmm.format(new Date(ts))).append("）
-
-");
-                sb.append("- **我**：").append(to.optString("userText", "")).append("
-");
-                sb.append("- **ArkMind**：").append(to.optString("assistantText", "")).append("
-");
+                        .append(hhmm.format(new Date(ts))).append("）\n\n");
+                sb.append("- **我**：").append(to.optString("userText", "")).append("\n");
+                sb.append("- **ArkMind**：").append(to.optString("assistantText", "")).append("\n");
 
                 JSONArray refs = to.optJSONArray("refTitles");
                 if (refs != null && refs.length() > 0) {
@@ -848,8 +825,7 @@ final class VoiceCallActionBridge {
                         if (j > 0) sb.append("、");
                         sb.append("`").append(refs.optString(j, "")).append("`");
                     }
-                    sb.append("
-");
+                    sb.append("\n");
                 }
                 JSONArray badges = to.optJSONArray("actionBadges");
                 if (badges != null && badges.length() > 0) {
@@ -858,11 +834,9 @@ final class VoiceCallActionBridge {
                         if (j > 0) sb.append("；");
                         sb.append(badges.optString(j, ""));
                     }
-                    sb.append("
-");
+                    sb.append("\n");
                 }
-                sb.append("
-");
+                sb.append("\n");
             }
         }
         return sb.toString();

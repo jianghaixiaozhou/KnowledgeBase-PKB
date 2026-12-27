@@ -221,7 +221,15 @@ public final class VisionRelayService extends Service {
         ensureNotificationChannel();
         Notification notif = buildNotification("蓝牙免热点 + 局域网接收准备中...");
         if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(NOTIFICATION_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+            if (VisionBluetoothRelay.hasConnectPermission(this)) {
+                try {
+                    startForeground(NOTIFICATION_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
+                } catch (SecurityException secEx) {
+                    startForeground(NOTIFICATION_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+                }
+            } else {
+                startForeground(NOTIFICATION_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+            }
         } else {
             startForeground(NOTIFICATION_ID, notif);
         }

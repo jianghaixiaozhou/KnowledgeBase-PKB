@@ -12,10 +12,10 @@
 #include "sync_client.h"
 
 #ifndef ARKMIND_FW_VER_CODE
-#define ARKMIND_FW_VER_CODE 2
+#define ARKMIND_FW_VER_CODE 3
 #endif
 #ifndef ARKMIND_FW_VER_NAME
-#define ARKMIND_FW_VER_NAME "2.0.0"
+#define ARKMIND_FW_VER_NAME "2.0.1"
 #endif
 
 namespace {
@@ -24,8 +24,13 @@ constexpr uint32_t kOtaChunkSize = 480;  // Header (~18B) + 480B payload fits in
 constexpr size_t kOtaMinBytes = 200 * 1024;
 constexpr int16_t kOtaMinBatteryMv = 3550;
 
+constexpr const char* kPhoneServiceName = "ArkMindVisionRelay";
+
 volatile bool sHasPeerBda = false;
 uint8_t sPeerBda[6] = {0};
+volatile uint8_t sDiscCount = 0;
+uint8_t sDiscScn[ESP_SPP_MAX_SCN] = {0};
+char sDiscName[ESP_SPP_MAX_SCN][48] = {{0}};
 
 void onSppEvent(esp_spp_cb_event_t event, esp_spp_cb_param_t* param) {
     if (!param) return;
@@ -35,7 +40,27 @@ void onSppEvent(esp_spp_cb_event_t event, esp_spp_cb_param_t* param) {
     } else if (event == ESP_SPP_OPEN_EVT && param->open.status == ESP_SPP_SUCCESS) {
         memcpy(sPeerBda, param->open.rem_bda, 6);
         sHasPeerBda = true;
+    } else if (event == ESP_SPP_DISCOVERY_COMP_EVT && param->disc_comp.status == ESP_SPP_SUCCESS) {
+        uint8_t n = param->disc_comp.scn_num;
+        if (n > ESP_SPP_MAX_SCN) n = ESP_SPP_MAX_SCN;
+        for (uint8_t i = 0; i < n; ++i) {
+            sDiscScn[i] = param->disc_comp.scn[i];
+            sDiscName[i][0] = '\0';
+            if (param->disc_comp.service_name[i] != nullptr) {
+                strncpy(sDiscName[i], param->disc_comp.service_name[i], sizeof(sDiscName[i]) - 1);
+                sDiscName[i][sizeof(sDiscName[i]) - 1] = '\0';
+            }
+        }
+        sDiscCount = n;
     }
+}
+
+bool tryConnectChannel(BluetoothSerial& bt, uint8_t macBytes[6], int channel) {
+    if (bt.connect(macBytes, channel, ESP_SPP_SEC_NONE, ESP_SPP_ROLE_MASTER)) {
+        return true;
+    }
+    Serial.printf("[BT] Channel %d SEC_NONE failed, retrying encrypted SPP...\n", channel);
+    return bt.connect(macBytes, channel, ESP_SPP_SEC_ENCRYPT | ESP_SPP_SEC_AUTHENTICATE, ESP_SPP_ROLE_MASTER);
 }
 
 bool isValidEpoch(uint32_t epochUtc) {
@@ -526,6 +551,7 @@ BtSyncReport BtSync::pushToBoundPhone(const CamConfig& cfg, int16_t batteryMv) {
     }
 
     sHasPeerBda = false;
+    sDiscCount = 0;
     BluetoothSerial bt;
     bt.register_callback(onSppEvent);
     const String devName = ConfigStore::btDeviceName();
@@ -533,25 +559,85 @@ BtSyncReport BtSync::pushToBoundPhone(const CamConfig& cfg, int16_t batteryMv) {
         rep.lastError = "BT Master init failed";
         return rep;
     }
+    bt.isReady(true, 3000);
 
-    Serial.printf("[BT] Connecting as Master to bound phone %s...\n", cfg.phoneBtMac.c_str());
-    bool ok = bt.connect(macBytes, 0, ESP_SPP_SEC_NONE, ESP_SPP_ROLE_MASTER);
-    if (!ok) {
-        // Fallback if phone bonded and requires encrypted RFCOMM link
-        Serial.println("[BT] Retrying with encrypted SPP security...");
-        ok = bt.connect(macBytes, 0, ESP_SPP_SEC_ENCRYPT | ESP_SPP_SEC_AUTHENTICATE, ESP_SPP_ROLE_MASTER);
+    // Discover all SPP (0x1101) RFCOMM channels on the phone instead of relying on BluetoothSerial's
+    // channel=0 shortcut, which only connects to scn[0] and fails when Android exposes multiple SPP services.
+    Serial.printf("[BT] Discovering SPP channels on bound phone %s...\n", cfg.phoneBtMac.c_str());
+    bt.getChannels(BTAddress(macBytes));
+
+    uint8_t orderedScn[ESP_SPP_MAX_SCN] = {0};
+    uint8_t orderedCount = 0;
+    const uint8_t discCount = sDiscCount;
+    for (uint8_t i = 0; i < discCount; ++i) {
+        Serial.printf("[BT] SDP[%u]: scn=%u name='%s'\n",
+                      (unsigned)i, (unsigned)sDiscScn[i], sDiscName[i]);
     }
 
-    if (!ok) {
-        rep.lastError = "BT connect to bound phone failed";
-        shutdownBt(bt);
-        rep.remaining = PhotoQueue::count();
-        return rep;
+    auto appendUniqueScn = [&](uint8_t ch) {
+        if (ch == 0 || orderedCount >= ESP_SPP_MAX_SCN) return;
+        for (uint8_t k = 0; k < orderedCount; ++k) {
+            if (orderedScn[k] == ch) return;
+        }
+        orderedScn[orderedCount++] = ch;
+    };
+
+    // Pass 1: exact or prefix match on ArkMindVisionRelay service name
+    for (uint8_t i = 0; i < discCount; ++i) {
+        if (strstr(sDiscName[i], kPhoneServiceName) != nullptr ||
+            strstr(sDiscName[i], "ArkMind") != nullptr) {
+            appendUniqueScn(sDiscScn[i]);
+        }
+    }
+    // Pass 2: remaining discovered SPP channels in case OEM strips SDP service names
+    for (uint8_t i = 0; i < discCount; ++i) {
+        appendUniqueScn(sDiscScn[i]);
     }
 
-    CamConfig mutableCfg = cfg;
-    runTransferSession(bt, mutableCfg, batteryMv, /*isMaster=*/true, /*saveLearnedMac=*/false, rep);
+    bool handled = false;
+    if (orderedCount > 0) {
+        for (uint8_t i = 0; i < orderedCount; ++i) {
+            const uint8_t ch = orderedScn[i];
+            Serial.printf("[BT] Connecting as Master to %s channel %u (%u/%u)...\n",
+                          cfg.phoneBtMac.c_str(), (unsigned)ch,
+                          (unsigned)(i + 1), (unsigned)orderedCount);
+            if (!tryConnectChannel(bt, macBytes, ch)) {
+                continue;
+            }
+            BtSyncReport attemptRep = {false, false, cfg.phoneBtMac, 0, 0, PhotoQueue::count(), ""};
+            CamConfig mutableCfg = cfg;
+            runTransferSession(bt, mutableCfg, batteryMv, /*isMaster=*/true, /*saveLearnedMac=*/false, attemptRep);
+            const bool wrongService =
+                attemptRep.uploaded == 0 &&
+                (attemptRep.lastError.startsWith("BT handshake timeout") ||
+                 attemptRep.lastError.startsWith("Unexpected BT peer greeting"));
+            if (!wrongService || (i + 1 >= orderedCount)) {
+                rep = attemptRep;
+                handled = true;
+                break;
+            }
+            Serial.printf("[BT] Channel %u is not ArkMind (%s), trying next channel...\n",
+                          (unsigned)ch, attemptRep.lastError.c_str());
+            bt.disconnect();
+            delay(80);
+        }
+    } else {
+        Serial.printf("[BT] SDP returned 0 channels, falling back to auto-connect on %s...\n",
+                      cfg.phoneBtMac.c_str());
+        if (tryConnectChannel(bt, macBytes, 0)) {
+            CamConfig mutableCfg = cfg;
+            runTransferSession(bt, mutableCfg, batteryMv, /*isMaster=*/true, /*saveLearnedMac=*/false, rep);
+            handled = true;
+        }
+    }
+
+    if (!handled) {
+        rep.lastError = (discCount == 0)
+                            ? "BT SDP found no ArkMind SPP service on phone"
+                            : "BT connect to bound phone failed";
+    }
     shutdownBt(bt);
+    rep.remaining = PhotoQueue::count();
     return rep;
 }
 

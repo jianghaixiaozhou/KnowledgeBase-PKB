@@ -202,17 +202,19 @@ void setup() {
     TimerCAM.begin(true);
     esp_ota_mark_app_valid_cancel_rollback();
 
-    const bool isRtcWake = TimerCAM.Rtc.getIRQstatus();
+    const esp_sleep_wakeup_cause_t wakeCause = esp_sleep_get_wakeup_cause();
+    const bool rtcIrq = TimerCAM.Rtc.getIRQstatus();
+    const bool isRtcWake = rtcIrq || (wakeCause == ESP_SLEEP_WAKEUP_TIMER);
     TimerCAM.Rtc.clearIRQ();
     TimerCAM.Rtc.disableIRQ();
 
     const int16_t batMv = TimerCAM.Power.getBatteryVoltage();
     const int16_t batPct = TimerCAM.Power.getBatteryLevel();
     const esp_partition_t* runningPart = esp_ota_get_running_partition();
-    Serial.printf("\n[ArkMindCam] Boot fw=%s(%d) slot=%s (rtcWake=%d, bat=%dmV/%d%%)\n",
+    Serial.printf("\n[ArkMindCam] Boot fw=%s(%d) slot=%s (rtcWake=%d, rtcIrq=%d, cause=%d, bat=%dmV/%d%%)\n",
                   ARKMIND_FW_VER_NAME, ARKMIND_FW_VER_CODE,
                   runningPart ? runningPart->label : "?",
-                  isRtcWake ? 1 : 0, (int)batMv, (int)batPct);
+                  isRtcWake ? 1 : 0, rtcIrq ? 1 : 0, (int)wakeCause, (int)batMv, (int)batPct);
 
     if (!PhotoQueue::begin()) {
         Serial.println("[FS] LittleFS mount failed!");
@@ -281,8 +283,7 @@ void setup() {
     const size_t qCount = PhotoQueue::count();
     const bool isCharging = (batMv >= kUsbChargingMv);
     const bool storageNearFull = PhotoQueue::isNearFull(0) || storagePressure;
-    const bool batchDue =
-        (qCount >= cfg.syncBatchSize) && (((qCount - cfg.syncBatchSize) % 3) == 0);
+    const bool batchDue = (qCount >= cfg.syncBatchSize);
     const bool shouldTrySync =
         (qCount > 0) && (!isRtcWake || isCharging || storageNearFull || batchDue || epochUtc == 0);
 

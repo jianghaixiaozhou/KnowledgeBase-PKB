@@ -39,9 +39,16 @@ export const PROVIDERS_WITHOUT_KEY: ReadonlySet<LlmProvider> = new Set<LlmProvid
  * `has-usable-llm.test.ts` ensures future provider additions
  * land in exactly one bucket and don't slip through.
  */
-export function hasUsableLlm(
+function isSingleLlmUsable(
   cfg: Pick<LlmConfig, "provider" | "apiKey">,
 ): boolean {
   if (PROVIDERS_WITHOUT_KEY.has(cfg.provider)) return true
   return (cfg.apiKey ?? "").trim().length > 0
+}
+
+export function hasUsableLlm(
+  cfg: Pick<LlmConfig, "provider" | "apiKey" | "fallbackConfigs">,
+): boolean {
+  if (isSingleLlmUsable(cfg)) return true
+  return (cfg.fallbackConfigs ?? []).some((fb) => isSingleLlmUsable(fb))
 }

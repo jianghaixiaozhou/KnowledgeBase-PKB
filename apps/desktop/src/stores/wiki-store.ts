@@ -60,6 +60,8 @@ interface LlmConfig {
   customHeaders?: Record<string, string>
   /** Optional provider-specific fields merged into custom OpenAI-compatible request bodies. */
   extraRequestBody?: Record<string, unknown>
+  /** Ordered backup model configs tried sequentially if the primary model fails before emitting content. */
+  fallbackConfigs?: LlmConfig[]
 }
 
 export type SearchProvider =
@@ -376,6 +378,11 @@ export interface TaskModelRoutingConfig {
   verifyPresetId?: string | null
   /** Optional strong reasoning model for deep research, orchestration & conflict arbitration; falls back to chatPresetId -> global. */
   orchestratePresetId?: string | null
+  /** Ordered multi-model fallback chains per task (first entry mirrors the corresponding *PresetId). */
+  chatPresetIds?: string[]
+  ingestPresetIds?: string[]
+  verifyPresetIds?: string[]
+  orchestratePresetIds?: string[]
 }
 
 export interface ProjectLlmOverride {
@@ -389,7 +396,7 @@ export interface ProjectLlmOverride {
    * providerConfigs[presetId], so rotating a key never requires rewriting
    * every project override and credentials are not duplicated per project.
    */
-  profile?: Omit<LlmConfig, "apiKey" | "customHeaders">
+  profile?: Omit<LlmConfig, "apiKey" | "customHeaders" | "fallbackConfigs">
 }
 
 export interface ExternalPreview {

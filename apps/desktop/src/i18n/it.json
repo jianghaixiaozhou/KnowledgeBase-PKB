@@ -556,7 +556,11 @@
           "chat": "Modello per la chat",
           "ingest": "Modello per l'elaborazione",
           "activeDefault": "Usa il modello attivo",
-          "hint": "Scegli modelli distinti per la chat interattiva e per l'elaborazione dei documenti. Il modello attivo resta il fallback."
+          "hint": "Seleziona uno o più modelli in ordine di priorità per ogni attività. Se un modello non è disponibile prima di rispondere, il successivo subentra automaticamente, con il modello attivo come fallback finale.",
+          "addModel": "+ Aggiungi modello di riserva...",
+          "moveUp": "Sposta su",
+          "moveDown": "Sposta giù",
+          "remove": "Rimuovi modello"
         },
         "projectOverride": {
           "enabled": "Usa un modello specifico per il progetto",

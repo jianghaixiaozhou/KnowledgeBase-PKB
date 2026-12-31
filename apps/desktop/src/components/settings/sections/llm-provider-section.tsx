@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react"
-import { ChevronDown, ChevronRight, AlertCircle, CheckCircle2, Loader2, XCircle, Plus, Trash2 } from "lucide-react"
+import { ChevronDown, ChevronRight, AlertCircle, CheckCircle2, Loader2, XCircle, Plus, Trash2, ArrowUp, ArrowDown, X } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { invoke } from "@tauri-apps/api/core"
 import { Input } from "@/components/ui/input"
@@ -12,7 +12,7 @@ import { disabledLlmConfig, resolveConfig } from "../preset-resolver"
 import { normalizeEndpoint } from "@/lib/endpoint-normalizer"
 import { AZURE_OPENAI_API_VERSION } from "@/lib/azure-openai"
 import { testLlmConnection, testLlmFunction, type ProviderTestResult } from "@/lib/connection-tests"
-import { projectLlmProfile, resolveProjectLlmConfig } from "@/lib/llm-task-routing"
+import { getDirectTaskPresetIds, projectLlmProfile, resolveProjectLlmConfig, type LlmTaskKind } from "@/lib/llm-task-routing"
 import { saveProjectLlmOverride } from "@/lib/project-store"
 import { normalizeReasoningForProvider, resolveReasoningCapabilities } from "@/lib/reasoning-capabilities"
 
@@ -125,16 +125,26 @@ export function LlmProviderSection() {
     persist(state.providerConfigs, next).catch(() => {})
   }
 
-  async function updateTaskRouting(task: "chat" | "ingest" | "verify" | "orchestrate", value: string) {
-    const keyMap = {
+  async function updateTaskRoutingChain(task: LlmTaskKind, presetIds: string[]) {
+    const deduped = Array.from(new Set(presetIds.map((id) => id.trim()).filter(Boolean)))
+    const state = useWikiStore.getState()
+    const current = state.taskModelRouting
+    const singleKeyMap = {
       chat: "chatPresetId",
       ingest: "ingestPresetId",
       verify: "verifyPresetId",
       orchestrate: "orchestratePresetId",
     } as const
+    const listKeyMap = {
+      chat: "chatPresetIds",
+      ingest: "ingestPresetIds",
+      verify: "verifyPresetIds",
+      orchestrate: "orchestratePresetIds",
+    } as const
     const next = {
-      ...taskModelRouting,
-      [keyMap[task]]: value || null,
+      ...current,
+      [singleKeyMap[task]]: deduped[0] ?? null,
+      [listKeyMap[task]]: deduped,
     }
     setTaskModelRouting(next)
     const { saveTaskModelRouting } = await import("@/lib/project-store")
@@ -172,11 +182,19 @@ export function LlmProviderSection() {
     if (state.activePresetId === id) return
     const nextPresets = state.customLlmPresets.filter((preset) => preset.id !== id)
     const { [id]: _removed, ...nextConfigs } = state.providerConfigs
+    const chatPresetIds = getDirectTaskPresetIds("chat", state.taskModelRouting).filter((item) => item !== id)
+    const ingestPresetIds = getDirectTaskPresetIds("ingest", state.taskModelRouting).filter((item) => item !== id)
+    const verifyPresetIds = getDirectTaskPresetIds("verify", state.taskModelRouting).filter((item) => item !== id)
+    const orchestratePresetIds = getDirectTaskPresetIds("orchestrate", state.taskModelRouting).filter((item) => item !== id)
     const nextRouting = {
-      chatPresetId: state.taskModelRouting.chatPresetId === id ? null : state.taskModelRouting.chatPresetId,
-      ingestPresetId: state.taskModelRouting.ingestPresetId === id ? null : state.taskModelRouting.ingestPresetId,
-      verifyPresetId: state.taskModelRouting.verifyPresetId === id ? null : (state.taskModelRouting.verifyPresetId ?? null),
-      orchestratePresetId: state.taskModelRouting.orchestratePresetId === id ? null : (state.taskModelRouting.orchestratePresetId ?? null),
+      chatPresetId: chatPresetIds[0] ?? null,
+      ingestPresetId: ingestPresetIds[0] ?? null,
+      verifyPresetId: verifyPresetIds[0] ?? null,
+      orchestratePresetId: orchestratePresetIds[0] ?? null,
+      chatPresetIds,
+      ingestPresetIds,
+      verifyPresetIds,
+      orchestratePresetIds,
     }
     setCustomLlmPresets(nextPresets)
     setProviderConfigs(nextConfigs)
@@ -265,44 +283,60 @@ export function LlmProviderSection() {
       )}
 
       <div className="grid gap-3 rounded-md border bg-muted/20 p-3 sm:grid-cols-2">
-        <TaskModelSelect
+        <TaskModelChainSelect
           id="chat-task-model"
           label={t("settings.sections.llm.taskRouting.chat")}
-          value={taskModelRouting.chatPresetId ?? ""}
-          onChange={(value) => void updateTaskRouting("chat", value).catch((error) => {
+          values={getDirectTaskPresetIds("chat", taskModelRouting)}
+          onChange={(values) => void updateTaskRoutingChain("chat", values).catch((error) => {
             console.error("Failed to save chat model routing:", error)
           })}
           fallbackLabel={t("settings.sections.llm.taskRouting.activeDefault")}
+          addLabel={t("settings.sections.llm.taskRouting.addModel")}
+          moveUpLabel={t("settings.sections.llm.taskRouting.moveUp")}
+          moveDownLabel={t("settings.sections.llm.taskRouting.moveDown")}
+          removeLabel={t("settings.sections.llm.taskRouting.remove")}
           presets={presets}
         />
-        <TaskModelSelect
+        <TaskModelChainSelect
           id="ingest-task-model"
           label={t("settings.sections.llm.taskRouting.ingest")}
-          value={taskModelRouting.ingestPresetId ?? ""}
-          onChange={(value) => void updateTaskRouting("ingest", value).catch((error) => {
+          values={getDirectTaskPresetIds("ingest", taskModelRouting)}
+          onChange={(values) => void updateTaskRoutingChain("ingest", values).catch((error) => {
             console.error("Failed to save ingest model routing:", error)
           })}
           fallbackLabel={t("settings.sections.llm.taskRouting.activeDefault")}
+          addLabel={t("settings.sections.llm.taskRouting.addModel")}
+          moveUpLabel={t("settings.sections.llm.taskRouting.moveUp")}
+          moveDownLabel={t("settings.sections.llm.taskRouting.moveDown")}
+          removeLabel={t("settings.sections.llm.taskRouting.remove")}
           presets={presets}
         />
-        <TaskModelSelect
+        <TaskModelChainSelect
           id="verify-task-model"
           label="事实核对与轻量抽取（推荐快/省模型）"
-          value={taskModelRouting.verifyPresetId ?? ""}
-          onChange={(value) => void updateTaskRouting("verify", value).catch((error) => {
+          values={getDirectTaskPresetIds("verify", taskModelRouting)}
+          onChange={(values) => void updateTaskRoutingChain("verify", values).catch((error) => {
             console.error("Failed to save verify model routing:", error)
           })}
           fallbackLabel="跟随摄入模型 / 全局默认"
+          addLabel={t("settings.sections.llm.taskRouting.addModel")}
+          moveUpLabel={t("settings.sections.llm.taskRouting.moveUp")}
+          moveDownLabel={t("settings.sections.llm.taskRouting.moveDown")}
+          removeLabel={t("settings.sections.llm.taskRouting.remove")}
           presets={presets}
         />
-        <TaskModelSelect
+        <TaskModelChainSelect
           id="orchestrate-task-model"
           label="深度编排与冲突仲裁（推荐强推理模型）"
-          value={taskModelRouting.orchestratePresetId ?? ""}
-          onChange={(value) => void updateTaskRouting("orchestrate", value).catch((error) => {
+          values={getDirectTaskPresetIds("orchestrate", taskModelRouting)}
+          onChange={(values) => void updateTaskRoutingChain("orchestrate", values).catch((error) => {
             console.error("Failed to save orchestrate model routing:", error)
           })}
           fallbackLabel="跟随问答模型 / 全局默认"
+          addLabel={t("settings.sections.llm.taskRouting.addModel")}
+          moveUpLabel={t("settings.sections.llm.taskRouting.moveUp")}
+          moveDownLabel={t("settings.sections.llm.taskRouting.moveDown")}
+          removeLabel={t("settings.sections.llm.taskRouting.remove")}
           presets={presets}
         />
         <p className="text-xs text-muted-foreground sm:col-span-2">
@@ -369,6 +403,127 @@ function TaskModelSelect({
       >
         <option value="">{fallbackLabel}</option>
         {presets.map((preset) => (
+          <option key={preset.id} value={preset.id}>{preset.label}</option>
+        ))}
+      </select>
+    </div>
+  )
+}
+
+function TaskModelChainSelect({
+  id,
+  label,
+  values,
+  onChange,
+  fallbackLabel,
+  addLabel,
+  moveUpLabel,
+  moveDownLabel,
+  removeLabel,
+  presets,
+}: {
+  id: string
+  label: string
+  values: string[]
+  onChange: (values: string[]) => void
+  fallbackLabel: string
+  addLabel: string
+  moveUpLabel: string
+  moveDownLabel: string
+  removeLabel: string
+  presets: LlmPreset[]
+}) {
+  const presetById = useMemo(
+    () => new Map(presets.map((preset) => [preset.id, preset])),
+    [presets],
+  )
+  const selectedSet = useMemo(() => new Set(values), [values])
+  const availableToAdd = useMemo(
+    () => presets.filter((preset) => !selectedSet.has(preset.id)),
+    [presets, selectedSet],
+  )
+
+  function handleAdd(presetId: string) {
+    if (!presetId || selectedSet.has(presetId)) return
+    onChange([...values, presetId])
+  }
+
+  function handleMove(index: number, delta: -1 | 1) {
+    const target = index + delta
+    if (target < 0 || target >= values.length) return
+    const next = [...values]
+    const [item] = next.splice(index, 1)
+    next.splice(target, 0, item)
+    onChange(next)
+  }
+
+  function handleRemove(presetId: string) {
+    onChange(values.filter((item) => item !== presetId))
+  }
+
+  return (
+    <div className="space-y-1.5">
+      <Label htmlFor={id}>{label}</Label>
+      {values.length > 0 && (
+        <div className="space-y-1">
+          {values.map((presetId, index) => {
+            const preset = presetById.get(presetId)
+            return (
+              <div
+                key={presetId}
+                className="flex items-center justify-between gap-1.5 rounded-md border border-input bg-background px-2.5 py-1 text-sm"
+              >
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span className="inline-flex h-4 min-w-4 items-center justify-center rounded bg-muted px-1 text-[11px] font-medium text-muted-foreground">
+                    {index + 1}
+                  </span>
+                  <span className="truncate">{preset?.label ?? presetId}</span>
+                </div>
+                <div className="flex shrink-0 items-center gap-0.5">
+                  <button
+                    type="button"
+                    title={moveUpLabel}
+                    aria-label={moveUpLabel}
+                    disabled={index === 0}
+                    onClick={() => handleMove(index, -1)}
+                    className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
+                  >
+                    <ArrowUp className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    title={moveDownLabel}
+                    aria-label={moveDownLabel}
+                    disabled={index === values.length - 1}
+                    onClick={() => handleMove(index, 1)}
+                    className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
+                  >
+                    <ArrowDown className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    title={removeLabel}
+                    aria-label={removeLabel}
+                    onClick={() => handleRemove(presetId)}
+                    className="rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      )}
+      <select
+        id={id}
+        value=""
+        disabled={availableToAdd.length === 0}
+        onChange={(event) => handleAdd(event.target.value)}
+        className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm disabled:opacity-60"
+      >
+        <option value="">{values.length === 0 ? fallbackLabel : addLabel}</option>
+        {availableToAdd.map((preset) => (
           <option key={preset.id} value={preset.id}>{preset.label}</option>
         ))}
       </select>

@@ -564,3 +564,150 @@ describe("streamChat — mid-stream abort mapping", () => {
     }
   })
 })
+
+describe("streamChat multi-model sequential fallback", () => {
+  const primaryCfg: LlmConfig = {
+    provider: "openai",
+    apiKey: "key-primary",
+    model: "gpt-4o",
+    ollamaUrl: "http://localhost:11434",
+    customEndpoint: "",
+    maxContextSize: 128000,
+    fallbackConfigs: [
+      {
+        provider: "openai",
+        apiKey: "key-backup-1",
+        model: "gpt-4o-mini",
+        ollamaUrl: "http://localhost:11434",
+        customEndpoint: "",
+        maxContextSize: 128000,
+      },
+      {
+        provider: "openai",
+        apiKey: "key-backup-2",
+        model: "gpt-4.1-mini",
+        ollamaUrl: "http://localhost:11434",
+        customEndpoint: "",
+        maxContextSize: 128000,
+      },
+    ],
+  }
+
+  function okSseResponse(text: string): Response {
+    const chunk = new TextEncoder().encode(
+      `data: ${JSON.stringify({ choices: [{ delta: { content: text }, finish_reason: null }] })}\n\ndata: [DONE]\n\n`,
+    )
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(chunk)
+        controller.close()
+      },
+    })
+    return new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } })
+  }
+
+  it("falls back sequentially when earlier models fail before emitting content", async () => {
+    mockHttpFetch.mockReset()
+    mockHttpFetch
+      .mockResolvedValueOnce(new Response("rate limited", { status: 429, statusText: "Too Many Requests" }))
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce(okSseResponse("answer from backup 2"))
+
+    const tokens: string[] = []
+    const onDone = vi.fn()
+    const onError = vi.fn()
+
+    await streamChat(
+      primaryCfg,
+      [{ role: "user", content: "hello" }],
+      { onToken: (t) => tokens.push(t), onDone, onError },
+    )
+
+    expect(mockHttpFetch).toHaveBeenCalledTimes(3)
+    expect(tokens.join("")).toBe("answer from backup 2")
+    expect(onDone).toHaveBeenCalledTimes(1)
+    expect(onError).not.toHaveBeenCalled()
+  })
+
+  it("surfaces a combined error when all models in the fallback chain fail", async () => {
+    mockHttpFetch.mockReset()
+    mockHttpFetch
+      .mockResolvedValueOnce(new Response("quota exceeded", { status: 429, statusText: "Too Many Requests" }))
+      .mockResolvedValueOnce(new Response("unavailable", { status: 503, statusText: "Service Unavailable" }))
+      .mockResolvedValueOnce(new Response("bad gateway", { status: 502, statusText: "Bad Gateway" }))
+
+    const onDone = vi.fn()
+    const onError = vi.fn()
+
+    await streamChat(
+      primaryCfg,
+      [{ role: "user", content: "hello" }],
+      { onToken: vi.fn(), onDone, onError },
+    )
+
+    expect(mockHttpFetch).toHaveBeenCalledTimes(3)
+    expect(onDone).not.toHaveBeenCalled()
+    expect(onError).toHaveBeenCalledTimes(1)
+    const errMsg = (onError.mock.calls[0][0] as Error).message
+    expect(errMsg).toContain("All 3 models failed")
+    expect(errMsg).toContain("openai/gpt-4o")
+    expect(errMsg).toContain("openai/gpt-4o-mini")
+    expect(errMsg).toContain("openai/gpt-4.1-mini")
+  })
+
+  it("does not fall back when the caller aborts the request", async () => {
+    mockHttpFetch.mockReset()
+    const controller = new AbortController()
+    controller.abort()
+
+    const onDone = vi.fn()
+    const onError = vi.fn()
+
+    await streamChat(
+      primaryCfg,
+      [{ role: "user", content: "hello" }],
+      { onToken: vi.fn(), onDone, onError },
+      controller.signal,
+    )
+
+    expect(mockHttpFetch).not.toHaveBeenCalled()
+    expect(onDone).toHaveBeenCalledTimes(1)
+    expect(onError).not.toHaveBeenCalled()
+  })
+
+  it("does not switch models mid-stream after content tokens were already emitted", async () => {
+    mockHttpFetch.mockReset()
+    const chunk = new TextEncoder().encode(
+      `data: ${JSON.stringify({ choices: [{ delta: { content: "partial " }, finish_reason: null }] })}\n\n`,
+    )
+    let step = 0
+    const brokenStream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (step === 0) {
+          step++
+          controller.enqueue(chunk)
+        } else {
+          controller.error(new TypeError("network error"))
+        }
+      },
+    })
+    mockHttpFetch.mockResolvedValueOnce(
+      new Response(brokenStream, { status: 200, headers: { "Content-Type": "text/event-stream" } }),
+    )
+
+    const tokens: string[] = []
+    const onDone = vi.fn()
+    const onError = vi.fn()
+
+    await streamChat(
+      primaryCfg,
+      [{ role: "user", content: "hello" }],
+      { onToken: (t) => tokens.push(t), onDone, onError },
+    )
+
+    expect(mockHttpFetch).toHaveBeenCalledTimes(1)
+    expect(tokens.join("")).toBe("partial ")
+    expect(onDone).not.toHaveBeenCalled()
+    expect(onError).toHaveBeenCalledTimes(1)
+  })
+})

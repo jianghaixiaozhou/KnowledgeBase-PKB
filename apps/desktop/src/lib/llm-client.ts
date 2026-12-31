@@ -1,6 +1,7 @@
 import type { LlmConfig } from "@/stores/wiki-store"
 import { isAzureOpenAiEndpoint } from "@/lib/azure-openai"
 import { getProviderConfig, type RequestOverrides } from "./llm-providers"
+import { hasUsableLlm } from "./has-usable-llm"
 import { getHttpFetch, isFetchNetworkError } from "./tauri-fetch"
 import { countReasoningCharsInLine, extractReasoningTextFromLine } from "./reasoning-detector"
 
@@ -203,6 +204,17 @@ function shouldRetryWithoutTemperature(
   )
 }
 
+function stripFallbackConfigs(config: LlmConfig): LlmConfig {
+  if (!config.fallbackConfigs) return config
+  const { fallbackConfigs: _fallbackConfigs, ...single } = config
+  return single
+}
+
+function modelLabel(config: LlmConfig): string {
+  const model = config.model.trim()
+  return model ? `${config.provider}/${model}` : config.provider
+}
+
 export async function streamChat(
   config: LlmConfig,
   messages: import("./llm-providers").ChatMessage[],
@@ -216,6 +228,96 @@ export async function streamChat(
    * Previously we spread them onto the body here, which broke Gemini
    * with "Unknown name 'temperature': Cannot find field." HTTP 400.
    */
+  requestOverrides?: RequestOverrides,
+): Promise<void> {
+  const rawChain = [
+    stripFallbackConfigs(config),
+    ...(config.fallbackConfigs ?? []).map(stripFallbackConfigs),
+  ]
+
+  if (rawChain.length <= 1) {
+    return streamChatSingleAttempt(rawChain[0], messages, callbacks, signal, requestOverrides)
+  }
+
+  // Prefer usable candidates when a fallback chain is configured, while keeping
+  // the primary config if none are usable so the normal auth error surfaces.
+  const usableChain = rawChain.filter((candidate) => hasUsableLlm(candidate))
+  const chain = usableChain.length > 0 ? usableChain : [rawChain[0]]
+
+  const failures: Array<{ label: string; message: string }> = []
+
+  for (let i = 0; i < chain.length; i++) {
+    if (signal?.aborted) {
+      callbacks.onDone()
+      return
+    }
+
+    const candidate = chain[i]
+    const hasNext = i + 1 < chain.length
+    const attempt: { emittedContent: boolean; completed: boolean; error: Error | null } = {
+      emittedContent: false,
+      completed: false,
+      error: null,
+    }
+
+    await streamChatSingleAttempt(
+      candidate,
+      messages,
+      {
+        onToken: (token) => {
+          attempt.emittedContent = true
+          callbacks.onToken(token)
+        },
+        onReasoningToken: callbacks.onReasoningToken,
+        onDone: (completion) => {
+          attempt.completed = true
+          callbacks.onDone(completion)
+        },
+        onError: (err) => {
+          attempt.error = err
+        },
+      },
+      signal,
+      requestOverrides,
+    )
+
+    if (attempt.completed || !attempt.error) {
+      return
+    }
+
+    const err = attempt.error
+    if (signal?.aborted) {
+      callbacks.onDone()
+      return
+    }
+
+    // Never switch models mid-answer after visible content tokens have already
+    // been streamed to the caller, or we would stitch two answers together.
+    if (attempt.emittedContent || !hasNext) {
+      if (failures.length > 0 && !attempt.emittedContent) {
+        failures.push({ label: modelLabel(candidate), message: err.message })
+        const summary = failures
+          .map((item, idx) => `[${idx + 1}] ${item.label}: ${item.message}`)
+          .join(" | ")
+        callbacks.onError(new Error(`All ${failures.length} models failed — ${summary}`))
+      } else {
+        callbacks.onError(err)
+      }
+      return
+    }
+
+    failures.push({ label: modelLabel(candidate), message: err.message })
+    console.warn(
+      `[llm-client] Model ${modelLabel(candidate)} failed (${err.message}); falling back to ${modelLabel(chain[i + 1])}`,
+    )
+  }
+}
+
+async function streamChatSingleAttempt(
+  config: LlmConfig,
+  messages: import("./llm-providers").ChatMessage[],
+  callbacks: StreamCallbacks,
+  signal?: AbortSignal,
   requestOverrides?: RequestOverrides,
 ): Promise<void> {
   const { onToken, onDone, onError } = callbacks
@@ -324,7 +426,7 @@ export async function streamChat(
     }
     if (shouldRetryWithoutTemperature(config, response.status, errorDetail, requestOverrides)) {
       const { temperature: _temperature, ...retryOverrides } = requestOverrides ?? {}
-      return streamChat(config, messages, callbacks, signal, retryOverrides)
+      return streamChatSingleAttempt(config, messages, callbacks, signal, retryOverrides)
     }
     if (
       response.status === 404 &&

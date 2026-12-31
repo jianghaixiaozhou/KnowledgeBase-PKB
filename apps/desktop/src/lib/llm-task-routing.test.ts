@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { projectLlmProfile, resolveProjectLlmConfig, resolveTaskLlmConfig } from "./llm-task-routing"
+import { getDirectTaskPresetIds, getTaskPresetIds, projectLlmProfile, resolveProjectLlmConfig, resolveTaskLlmConfig, resolveTaskLlmConfigChain } from "./llm-task-routing"
 import type { LlmConfig } from "@/stores/wiki-store"
 
 const fallback: LlmConfig = {
@@ -118,5 +118,58 @@ describe("resolveProjectLlmConfig", () => {
       { chatPresetId: "openai", ingestPresetId: null },
       { enabled: true, presetId: "anthropic", model: "project-sonnet" },
     )).toMatchObject({ provider: "anthropic", model: "project-sonnet" })
+  })
+})
+
+describe("multi-model task routing fallback chain", () => {
+  it("resolves ordered multi-model chain and appends global active model as final fallback", () => {
+    const configs = {
+      openai: { apiKey: "k-1", model: "gpt-4o" },
+      anthropic: { apiKey: "k-2", model: "claude-sonnet-4-6" },
+      google: { apiKey: "k-3", model: "gemini-2.5-pro" },
+    }
+    const routing = {
+      chatPresetId: "openai",
+      ingestPresetId: null,
+      chatPresetIds: ["openai", "anthropic", "google"],
+    }
+
+    const resolved = resolveTaskLlmConfig("chat", fallback, configs, routing)
+    expect(resolved).toMatchObject({ provider: "openai", model: "gpt-4o" })
+    expect(resolved.fallbackConfigs?.map((c) => `${c.provider}/${c.model}`)).toEqual([
+      "anthropic/claude-sonnet-4-6",
+      "google/gemini-2.5-pro",
+      "openai/global-model",
+    ])
+  })
+
+  it("skips deleted presets, deduplicates ids, and inherits ingest chain for verify", () => {
+    const configs = {
+      openai: { apiKey: "k-1", model: "gpt-4o-mini" },
+      anthropic: { apiKey: "k-2", model: "claude-haiku-4-5" },
+    }
+    const routing = {
+      chatPresetId: null,
+      ingestPresetId: "missing-preset",
+      ingestPresetIds: ["missing-preset", "openai", "openai", "anthropic"],
+    }
+
+    expect(getDirectTaskPresetIds("verify", routing)).toEqual([])
+    expect(getTaskPresetIds("verify", routing)).toEqual(["missing-preset", "openai", "anthropic"])
+
+    const chain = resolveTaskLlmConfigChain("verify", fallback, configs, routing)
+    expect(chain.map((c) => `${c.provider}/${c.model}`)).toEqual([
+      "openai/gpt-4o-mini",
+      "anthropic/claude-haiku-4-5",
+      "openai/global-model",
+    ])
+  })
+
+  it("strips fallbackConfigs from projectLlmProfile", () => {
+    const profile = projectLlmProfile({
+      ...fallback,
+      fallbackConfigs: [{ ...fallback, apiKey: "backup-secret", model: "backup-model" }],
+    })
+    expect(profile).not.toHaveProperty("fallbackConfigs")
   })
 })

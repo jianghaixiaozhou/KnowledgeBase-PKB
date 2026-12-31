@@ -117,15 +117,44 @@ export async function saveTaskModelRouting(config: TaskModelRoutingConfig): Prom
   await store.set(TASK_MODEL_ROUTING_KEY, config)
 }
 
+function normalizePresetIdList(
+  ids: unknown,
+  legacyId: unknown,
+): string[] {
+  const raw = Array.isArray(ids)
+    ? ids.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+    : []
+  if (raw.length === 0 && typeof legacyId === "string" && legacyId.trim().length > 0) {
+    raw.push(legacyId.trim())
+  }
+  const seen = new Set<string>()
+  const unique: string[] = []
+  for (const id of raw) {
+    const trimmed = id.trim()
+    if (!trimmed || seen.has(trimmed)) continue
+    seen.add(trimmed)
+    unique.push(trimmed)
+  }
+  return unique
+}
+
 export async function loadTaskModelRouting(): Promise<TaskModelRoutingConfig | null> {
   const store = await getStore()
   const saved = await store.get<Partial<TaskModelRoutingConfig>>(TASK_MODEL_ROUTING_KEY)
   if (!saved) return null
+  const chatPresetIds = normalizePresetIdList(saved.chatPresetIds, saved.chatPresetId)
+  const ingestPresetIds = normalizePresetIdList(saved.ingestPresetIds, saved.ingestPresetId)
+  const verifyPresetIds = normalizePresetIdList(saved.verifyPresetIds, saved.verifyPresetId)
+  const orchestratePresetIds = normalizePresetIdList(saved.orchestratePresetIds, saved.orchestratePresetId)
   return {
-    chatPresetId: typeof saved.chatPresetId === "string" ? saved.chatPresetId : null,
-    ingestPresetId: typeof saved.ingestPresetId === "string" ? saved.ingestPresetId : null,
-    verifyPresetId: typeof saved.verifyPresetId === "string" ? saved.verifyPresetId : null,
-    orchestratePresetId: typeof saved.orchestratePresetId === "string" ? saved.orchestratePresetId : null,
+    chatPresetId: chatPresetIds[0] ?? null,
+    ingestPresetId: ingestPresetIds[0] ?? null,
+    verifyPresetId: verifyPresetIds[0] ?? null,
+    orchestratePresetId: orchestratePresetIds[0] ?? null,
+    chatPresetIds,
+    ingestPresetIds,
+    verifyPresetIds,
+    orchestratePresetIds,
   }
 }
 

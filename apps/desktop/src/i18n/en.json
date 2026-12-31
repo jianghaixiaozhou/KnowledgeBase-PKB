@@ -556,7 +556,11 @@
           "chat": "Chat model",
           "ingest": "Ingest model",
           "activeDefault": "Use active model",
-          "hint": "Choose separate models for interactive chat and document ingest. The active model remains the fallback."
+          "hint": "Select one or more models in priority order per task. If a model fails or is rate-limited before responding, the next model runs automatically, with the active model as final fallback.",
+          "addModel": "+ Add fallback model...",
+          "moveUp": "Move up",
+          "moveDown": "Move down",
+          "remove": "Remove model"
         },
         "projectOverride": {
           "enabled": "Use a project-specific model",
